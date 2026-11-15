@@ -21,7 +21,10 @@
 // f), VF2_TEST_KEYS="x@f,..." (keys held 8 frames from frame f: the players' controls, not the hotkeys), VF2_WINDOW=WxH
 // (the window's size), VF2_TEST_SAVES=1 (a test run saves its settings and NVRAM), VF2_TEST_ADD_KIDS (main.cpp's:
 // Add Virtua Fighter Kids' picker), VF2_KIDS_3D, VF2_KIDS_SMOOTH, VF2_KIDS_AA, VF2_KIDS_SHARP (=0 or 1: 3D models,
-// smooth motion, antialiasing, texels for the run), VF2_KIDS_TRACE=file (a line a pass: what was drawn for when).
+// smooth motion, antialiasing, texels for the run), VF2_KIDS_TRACE=file (a line a pass: what was drawn for when),
+// VF2_PERF=1 (F9's timings on from the start), VF2_3D=cpu|gpu|auto (3D renderer for the run), VF2_KIDS_CHECK_WRONG=1
+// (the GPU's self-check taken as wrong). VF2's names work too: VF2_RESET_AT for VF2_TEST_RESET_AT, VF2_PACE_LOG for
+// VF2_KIDS_FPS.
 #include "kids.h"
 #include "board.h"
 #include "host_common.h"
@@ -221,6 +224,8 @@ int run(const start &s)
 	if (s.arg_scale) cfg.scale = std::clamp(s.arg_scale, 1, MAX_SCALE);
 	if (s.arg_aspect >= 0) cfg.aspect = s.arg_aspect;
 	if (s.arg_full >= 0) cfg.fullscreen = s.arg_full;
+	if (s.arg_arcade) cfg.arcade = true;   // (--arcade, as VF2's: kept)
+	if (s.arg_volume >= 0) cfg.volume = s.arg_volume;
 	const bool scale_chosen = cfg.scale > 0;   // (VF2's 0: none chosen yet, the one that fits the window: below)
 	cfg.scale = std::clamp(cfg.scale, 1, MAX_SCALE);
 	cfg.aspect = std::clamp(cfg.aspect, 0, N_ASPECTS - 1);
@@ -454,7 +459,7 @@ int run(const start &s)
 
 	// ---- the sound ----
 	SDL_AudioSpec spec{ SDL_AUDIO_F32, 2, b->sound_rate() };
-	SDL_AudioStream *audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+	SDL_AudioStream *audio = s.sound ? SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr) : nullptr;   // (--no-sound: none)
 	if (audio) { SDL_SetAudioStreamGain(audio, hidden ? 0.0f : 1.0f); SDL_ResumeAudioStreamDevice(audio); }   // (the volume's in the level, before the limiter)
 	else fprintf(stderr, "no audio: %s\n", SDL_GetError());
 	FILE *wav = getenv("VF2_TEST_WAV") ? fopen(getenv("VF2_TEST_WAV"), "wb") : nullptr;
@@ -519,6 +524,10 @@ int run(const start &s)
 		if (save_blob(coins_path, t.data(), t.size())) coins_kept = now;
 	};
 	b->set_free_play(!cfg.arcade, coins_kept);
+	// F9's timings, VF2's (the machine's thread counts, the window's shows them every 2 s): the frames' time in the
+	// game, the worst, and the frames run with the sound's queue empty (a dropout heard)
+	struct { std::atomic<uint64_t> work{ 0 }, frames{ 0 }, worst{ 0 }, starved{ 0 }; } perf;
+	if (getenv("VF2_PERF")) cfg.timings = true;   // (VF2_PERF=1: F9's on from the start, as VF1's VF_PERF)
 	std::thread machine([&] {
 #ifdef __APPLE__
 		pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);   // (not the efficiency cores)
@@ -557,7 +566,13 @@ int run(const start &s)
 				if (now != was) fprintf(stderr, "test: frame %llu: cabinet %02x, player 1 %02x, player 2 %02x\n", (unsigned long long)b->frames(), in[0], in[1], in[2]);
 				was = now;
 			}
+			if (audio && !booting && SDL_GetAudioStreamQueued(audio) == 0) perf.starved++;
+			const uint64_t tw = SDL_GetTicksNS();
 			b->run_frame(in);
+			const uint64_t dw = SDL_GetTicksNS() - tw;
+			perf.work += dw;
+			perf.frames++;
+			for (uint64_t w = perf.worst; dw > w && !perf.worst.compare_exchange_weak(w, dw);) {}
 			frames_done = b->frames();
 			if (b->frames() % 60 == 30) { const std::vector<int> v = b->arcade_values(); cab.free_play = v.size() == size_t(KS_COUNT) && v[KS_FREE_PLAY] == 1; }
 			if (b->frames() % 600 == 0) {   // (the backup saved within ten seconds of changing: a crash keeps it)
@@ -886,6 +901,14 @@ int run(const start &s)
 		if (!on && apply_window_scale) apply_window_scale();
 	};
 	if (cfg.fullscreen && fs_borderless()) { const bool d = cfg_dirty; set_fullscreen(true); cfg_dirty = d; }
+	// Fullscreen: F11, Alt+Enter, or F (F only while no player has it as a control), VF2's
+	auto fullscreen_key = [&](const SDL_KeyboardEvent &k) {
+		if (k.scancode == SDL_SCANCODE_RETURN && (k.mod & SDL_KMOD_ALT)) return true;
+		if (k.scancode != SDL_SCANCODE_F || (k.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI))) return false;
+		for (const auto &c : cfg.ctl)
+			for (int a = 0; a < C_COUNT; a++) if (c.key[a] == SDL_SCANCODE_F || c.key2[a] == SDL_SCANCODE_F) return false;   // (first or second)
+		return true;
+	};
 	auto remember_window = [&] {
 		if (fixed_window || is_fullscreen()) return;
 		const SDL_WindowFlags fl = SDL_GetWindowFlags(win);
@@ -898,11 +921,20 @@ int run(const start &s)
 		cfg.window_w = w; cfg.window_h = h; cfg.window_x = x; cfg.window_y = y; cfg.window_max = mx;
 		cfg_dirty = true;
 	};
+	// The window's title, VF2's: the game, the scale and the shape ("Virtua Fighter Kids  2x  16:9", or Fit's
+	// "fit (1.78:1)"); F9's timings over it while on
+	char title_base[96] = "Virtua Fighter Kids";
+	auto retitle = [&] {
+		if (aspect_i) snprintf(title_base, sizeof title_base, "Virtua Fighter Kids  %dx  %s", cfg.scale, ASPECT_NAMES[aspect_i]);
+		else snprintf(title_base, sizeof title_base, "Virtua Fighter Kids  %dx  fit (%.2f:1)", cfg.scale, pic.aspect);
+		if (!cfg.timings) SDL_SetWindowTitle(win, title_base);
+	};
 	// a new shape: the picture's (the board's picture side, here) and the game's patches (the machine's)
 	auto apply_aspect = [&] {
 		const double a = aspect_now();
 		if (std::fabs(a - pic.aspect) < 1e-4) return;
 		pic.aspect = a;
+		retitle();
 		b->set_picture(pic);
 		board_options o;
 		{ std::lock_guard<std::mutex> l(opt_mu); o = opt; }
@@ -970,15 +1002,31 @@ int run(const start &s)
 		if (ASPECTS[aspect_i] <= 0) apply_aspect();   // (Fit: the picture's shape the window's new one)
 	};
 	apply_window_scale();   // (the saved Window size from the start; VF2_WINDOW's tests: the size they ask)
-	auto set_scale = [&](int v) { cfg.scale = std::clamp(v, 1, MAX_SCALE); cfg_dirty = true; pic.scale = cfg.scale; b->set_picture(pic); };
-	auto set_crisp = [&](bool on) { cfg.crisp_3d = pic.use_3d = on; cfg_dirty = true; b->set_picture(pic); };
-	auto set_edge_aa = [&](bool on) { cfg.edge_aa = pic.edge_aa = on; cfg_dirty = true; b->set_picture(pic); };
-	auto set_sharp = [&](bool on) { cfg.sharp_texels = pic.sharp = on; cfg_dirty = true; b->set_picture(pic); };
-	auto set_smooth = [&](bool on) { cfg.smooth = pic.smooth = on; cfg_dirty = true; b->set_picture(pic); };
+	// the log's "render state (why)" line, VF2's: at the start and at each change of what's drawn
+	auto log_state = [&](const char *why) {
+		int vsync = 0, pw = 0, ph = 0, cw = 0, ch = 0;
+		SDL_GetRenderVSync(ren, &vsync);
+		SDL_GetWindowSizeInPixels(win, &pw, &ph);
+		float hz = 0;
+		if (const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win))) hz = dm->refresh_rate;
+		const bool on_gpu = b->cpu_picture(cw, ch) == nullptr;
+		fprintf(stderr, "render state (%s): %dx%s, %s %.2f:1, the picture on the %s, 3D models %s, antialiasing %s, texels %s, smooth motion %s, backdrop %s, "
+		        "frame limit %d, screen filter %d, vsync %d, screen %.2f Hz, window %d x %d\n", why, cfg.scale, on_gpu ? "" : " (the CPU's: 2x at most)",
+		        aspect_i ? ASPECT_NAMES[aspect_i] : "fit", pic.aspect, on_gpu ? "GPU" : "CPU", pic.use_3d ? "crisp" : "arcade", pic.edge_aa ? "low" : "off",
+		        pic.sharp ? "smooth" : "arcade", on_gpu && pic.smooth ? "on" : "off", cfg.backdrop_turns ? "turns" : "arcade", cfg.frame_limit, cfg.filter, vsync, hz, pw, ph);
+	};
+	auto set_scale = [&](int v) { cfg.scale = std::clamp(v, 1, MAX_SCALE); cfg_dirty = true; pic.scale = cfg.scale; b->set_picture(pic); retitle(); log_state("the render scale"); };
+	retitle();
+	auto set_crisp = [&](bool on) { cfg.crisp_3d = pic.use_3d = on; cfg_dirty = true; b->set_picture(pic); log_state("3D models"); };
+	auto set_edge_aa = [&](bool on) { cfg.edge_aa = pic.edge_aa = on; cfg_dirty = true; b->set_picture(pic); log_state("antialiasing"); };
+	auto set_sharp = [&](bool on) { cfg.sharp_texels = pic.sharp = on; cfg_dirty = true; b->set_picture(pic); log_state("texels"); };
+	auto set_smooth = [&](bool on) { cfg.smooth = pic.smooth = on; cfg_dirty = true; b->set_picture(pic); log_state("smooth motion"); };
 	auto set_shape = [&](int v) {
 		aspect_i = cfg.aspect = (v % N_ASPECTS + N_ASPECTS) % N_ASPECTS; cfg_dirty = true;
 		apply_window_scale();   // (Window size: the new shape's width)
 		apply_aspect();
+		retitle();
+		log_state("the picture's shape");
 	};
 	auto set_backdrop = [&](bool on) {
 		cfg.backdrop_turns = on; cfg_dirty = true;
@@ -1348,7 +1396,7 @@ int run(const start &s)
 							if (e.type != SDL_EVENT_KEY_DOWN) return false;
 							const SDL_Scancode k = e.key.scancode == SDL_SCANCODE_BACKSPACE || e.key.scancode == SDL_SCANCODE_DELETE ? SDL_SCANCODE_UNKNOWN : e.key.scancode;
 							static const SDL_Scancode RESERVED[] = { SDL_SCANCODE_P, SDL_SCANCODE_TAB, SDL_SCANCODE_F2, SDL_SCANCODE_F3, SDL_SCANCODE_F5,
-								SDL_SCANCODE_F6, SDL_SCANCODE_F11, SDL_SCANCODE_F12, SDL_SCANCODE_5, SDL_SCANCODE_6, SDL_SCANCODE_9 };
+								SDL_SCANCODE_F6, SDL_SCANCODE_F9, SDL_SCANCODE_F11, SDL_SCANCODE_F12, SDL_SCANCODE_5, SDL_SCANCODE_6, SDL_SCANCODE_9 };
 							for (SDL_Scancode r : RESERVED) if (k == r) return false;
 							if (k) for (auto &c : cfg.ctl) { for (auto &x : c.key) if (x == k) x = SDL_SCANCODE_UNKNOWN; for (auto &x : c.key2) if (x == k) x = SDL_SCANCODE_UNKNOWN; }
 							key_of(p, slot, a) = k;
@@ -1485,7 +1533,7 @@ int run(const start &s)
 			const std::string t = all.substr(0, all.find(','));
 			if (const size_t c = t.find(':'); c != std::string::npos) window_shots.push_back({ strtoll(t.c_str(), nullptr, 10), t.substr(c + 1) });
 		}
-	static const bool fps_log = getenv("VF2_KIDS_FPS") != nullptr;
+	static const bool fps_log = getenv("VF2_KIDS_FPS") != nullptr || getenv("VF2_PACE_LOG") != nullptr;   // (VF2's name too)
 	FILE *trace = getenv("VF2_KIDS_TRACE") ? fopen(getenv("VF2_KIDS_TRACE"), "w") : nullptr;
 	if (trace) fprintf(trace, "# pass present_ms show_at_ms frames_run kind note\n");
 	// smooth motion: the moment the next picture is shown, the next refresh of the screen after this present (the
@@ -1503,9 +1551,11 @@ int run(const start &s)
 	        SDL_GetRendererName(ren), cfg.backdrop_turns ? "turns with the camera" : "as the arcade",
 	        cfg.crisp_3d ? "crisp (their own 3D)" : "as the arcade's VDP1", cfg.smooth && b->cpu_picture(dummy_w, dummy_h) == nullptr ? "on (a picture each refresh)" : "off",
 	        cfg.edge_aa ? "low (edges smoothed after drawing)" : "off", cfg.sharp_texels ? "smooth edges" : "as the arcade's");
+	log_state("the start");
 	int64_t pass = 0;
 	uint64_t pictures = 0, pictures0 = 0;
 	double fps_t = now_s(), title_t = now_s();
+	uint64_t title_pictures = 0;
 	bool window_moved = false;
 	uint64_t next_save = SDL_GetTicksNS() + 60000000000ull;
 	while (running) {
@@ -1571,7 +1621,8 @@ int run(const start &s)
 				else if (k == SDL_SCANCODE_F3) power_cycle();
 				else if (k == SDL_SCANCODE_F5) set_scale(cfg.scale % MAX_SCALE + 1);
 				else if (k == SDL_SCANCODE_F6) set_shape(aspect_i + 1);
-				else if (k == SDL_SCANCODE_F11 || (k == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT))) set_fullscreen(!is_fullscreen());
+				else if (k == SDL_SCANCODE_F9) { cfg.timings = !cfg.timings; cfg_dirty = true; if (!cfg.timings) retitle(); }   // (F9: the timings, VF2's)
+				else if (k == SDL_SCANCODE_F11 || fullscreen_key(e.key)) set_fullscreen(!is_fullscreen());
 				else if (k == SDL_SCANCODE_F12) {   // the picture as drawn, into Screenshots in the data folder (numbered)
 					int w = 0, h = 0;
 					const std::vector<uint32_t> px = b->read_picture(w, h);
@@ -1675,7 +1726,7 @@ int run(const start &s)
 			fprintf(stderr, "the notice: %s\n", cpu_notice().en().c_str());   // (in the log too: what the player was told)
 		}
 		else if (!shown && !unseen) take_picture();
-		if (static uint64_t reset_at = getenv("VF2_TEST_RESET_AT") ? strtoull(getenv("VF2_TEST_RESET_AT"), nullptr, 10) : 0; reset_at && frames_done >= reset_at) {
+		if (static uint64_t reset_at = getenv("VF2_TEST_RESET_AT") ? strtoull(getenv("VF2_TEST_RESET_AT"), nullptr, 10) : getenv("VF2_RESET_AT") ? strtoull(getenv("VF2_RESET_AT"), nullptr, 10) : 0; reset_at && frames_done >= reset_at) {
 			fprintf(stderr, "test: frame %llu: reset (F3)\n", (unsigned long long)frames_done.load());
 			reset_at = 0;
 			power_cycle();
@@ -1711,11 +1762,18 @@ int run(const start &s)
 			if (fps_log) fprintf(stderr, "Kids: %.1f frames a second run, %.1f pictures shown, %dx, %s\n", emu_fps.load(), shown_fps, cfg.scale, aspect_i ? ASPECT_NAMES[aspect_i] : "fit");
 			fps_t = t; pictures0 = pictures;
 		}
-		if (t - title_t >= 1.0 && cfg.timings) {
-			char title[128];
-			snprintf(title, sizeof title, "Virtua Fighter Kids  %dx  %s  %.1f fps", cfg.scale, ASPECT_NAMES[aspect_i], emu_fps.load());
-			SDL_SetWindowTitle(win, title);
-			title_t = t;
+		if (t - title_t >= 2.0) {   // F9: the timings in the title bar (and the log) every 2 s, VF2's line
+			const double secs = t - title_t;
+			const uint64_t work = perf.work.exchange(0), n = perf.frames.exchange(0), worst = perf.worst.exchange(0), starved = perf.starved.exchange(0);
+			if (cfg.timings && !stopped) {
+				char t2[220];
+				snprintf(t2, sizeof t2, "Virtua Fighter Kids  %dx  %.1f frames/s  %.1f shown/s  load %.0f%%  game %.1f ms/frame (worst %.1f)  sound dropouts %llu",
+				         cfg.scale, n / secs, double(pictures - title_pictures) / secs, work / 1e9 / secs * 100, n ? work / 1e6 / n : 0.0, worst / 1e6,
+				         (unsigned long long)starved);
+				SDL_SetWindowTitle(win, t2);
+				fprintf(stderr, "%s\n", t2);
+			}
+			title_t = t; title_pictures = pictures;
 		}
 		menu.render(true);
 		if (!window_shots.empty() && pass >= window_shots.front().first) {   // (tests: the window, menu and all)
