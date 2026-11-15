@@ -6,6 +6,7 @@
 #include "gpu_shaders.h"
 #include "gpu_vdp1.h"
 #include "gpu_vdp2.h"
+#include "../render.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <chrono>
@@ -94,7 +95,7 @@ struct gpu_renderer::impl
 	uint32_t fb_cells = 0;
 	uint32_t serial[2] = { 1, 1 };
 	bool fb_clear = false;
-	struct list_bufs { buf vram, prims, segs, shade, lines, p3d, cuts; };
+	struct list_bufs { buf vram, prims, segs, shade, lines, p3d, cuts; std::shared_ptr<const std::vector<uint8_t>> vram_of; };
 	std::vector<list_bufs> lb;
 	buf v2frame_b, v2data, v2pens, v2lines, plane, dummy;
 	buf shade_table;                          // MAME's Gouraud table (v1shade a fine row)
@@ -111,7 +112,7 @@ struct gpu_renderer::impl
 	int w = 0, h = 0;
 	std::vector<uint32_t> pic;
 	bool pic_valid = false;
-	bool wait = false;
+	bool wait = false, wait_apart = true;
 	timing last;
 
 	int widen_l = 0, widen_r = 0, widen_edge = 0;   // VDP1's widescreen widening for the packet being applied
@@ -329,7 +330,11 @@ struct gpu_renderer::impl
 	bool list_uploads(std::vector<upload> &ups, const gpu_vdp1::list &L, list_bufs &B, const vdp1_event &ev)
 	{
 		last.vdp1_units += L.units;
-		return need(ups, B.vram, ev.vram->data(), 0x80000) && need(ups, B.prims, L.prims.data(), L.prims.size() * sizeof(v1prim)) &&
+		// (the VRAM only when it isn't what the buffer holds: the in-between pictures draw one update's lists again)
+		// (held, so no other VRAM can come at its address)
+		const bool vram_there = B.vram.b && B.vram_of == ev.vram;
+		B.vram_of = ev.vram;
+		return (vram_there || need(ups, B.vram, ev.vram->data(), 0x80000)) && need(ups, B.prims, L.prims.data(), L.prims.size() * sizeof(v1prim)) &&
 				need(ups, B.segs, L.segs.data(), L.segs.size() * sizeof(v1seg)) && need(ups, B.shade, L.shade.data(), L.shade.size() * sizeof(v1shade)) &&
 				need(ups, B.p3d, L.p3d.data(), L.p3d.size() * sizeof(v1p3d)) &&
 				grow(B.lines, uint32_t(std::max<size_t>(L.lines, 1) * sizeof(v1line)), true) &&
@@ -678,6 +683,7 @@ void gpu_renderer::reset()
 {
 	gpu_vdp2 fresh;   // (cached planes forgotten; the picture's shape and choices kept)
 	fresh.aspect = m->v2.aspect; fresh.fb_cap = m->v2.fb_cap; fresh.hud_layers = m->v2.hud_layers; fresh.wing_variant = m->v2.wing_variant;
+	fresh.sharp = m->v2.sharp;
 	m->v2 = std::move(fresh);
 	m->scale_to(m->pending_scale);
 	m->fb_clear = true;
@@ -699,7 +705,7 @@ void gpu_renderer::set_aspect(double aspect)
 double gpu_renderer::aspect() const { return m->v2.aspect; }
 void gpu_renderer::set_hud_layers(int mask) { m->v2.hud_layers = mask; }
 void gpu_renderer::set_3d(bool on) { m->v1.set_3d(on); }
-void gpu_renderer::set_sharp(bool on) { m->sharp = on; m->v1.set_sharp(on); }
+void gpu_renderer::set_sharp(bool on) { m->sharp = on; m->v1.set_sharp(on); m->v2.sharp = on; }
 void gpu_renderer::set_edge_aa(bool on) { m->edge_aa = on; m->v1.set_edge_aa(on); }
 bool gpu_renderer::edge_aa() const { return m->edge_aa; }
 bool gpu_renderer::sharp() const { return m->sharp; }
@@ -710,7 +716,7 @@ int gpu_renderer::height() const { return m->h; }
 void *gpu_renderer::texture() const { return m->tex_cur >= 0 ? m->tex[size_t(m->tex_cur)] : nullptr; }
 uint64_t gpu_renderer::texture_generation() const { return m->tex_gen; }
 void *gpu_renderer::device() const { return m->dev; }
-void gpu_renderer::set_wait(bool wait) { m->wait = wait; }
+void gpu_renderer::set_wait(bool wait, bool apart) { m->wait = wait; m->wait_apart = apart; }
 gpu_renderer::timing gpu_renderer::last_timing() const { return m->last; }
 const char *gpu_renderer::device_name() const { return m->name; }
 
@@ -813,7 +819,7 @@ void gpu_renderer::apply(const frame_packet &p, bool compose)
 	}
 
 	// (timing: VDP1's work waited for on its own)
-	if (I.wait && composing)
+	if (I.wait && I.wait_apart && composing)
 	{
 		I.last.cpu_ms = ms_since(t0);
 		const auto ts = clk::now();
@@ -946,6 +952,119 @@ const std::vector<uint32_t> &gpu_renderer::picture()
 	SDL_UnmapGPUTransferBuffer(I.dev, I.down);
 	I.pic_valid = true;
 	return I.pic;
+}
+
+// ---------------------------------------------------------------- the start-up self-check
+
+std::vector<frame_packet> gpu_renderer::test_scene()
+{
+	// Made up, no game data: VDP1 VRAM and VDP2 VRAM and colour RAM full of a fixed pseudo-random pattern (so whatever
+	// tiles and texels the commands and maps point at are varied), VDP2 showing NBG0 (in a window), NBG1 (colour
+	// calculated) and NBG2, scrolled (a fraction too), and the sprites, and a VDP1 list of each command kind: sprites, distorted sprites in several colour modes, a
+	// Gouraud polygon, half-transparent and meshed ones, a shadow, lines.
+	uint32_t seed = 0x2545f491u;
+	auto rnd = [&]() { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; };
+	auto vram1 = std::make_shared<std::vector<uint8_t>>(0x80000);
+	for (auto &b : *vram1) b = uint8_t(rnd());
+	frame_packet p0;
+	p0.frame = 1;
+	p0.vdp2_regs.assign(0x100, 0);
+	p0.vdp2_vram.resize(0x80000);
+	for (auto &b : p0.vdp2_vram) b = uint8_t(rnd());
+	p0.vdp2_cram.resize(0x1000);
+	for (auto &b : p0.vdp2_cram) b = uint8_t(rnd() & 0x7f);
+	auto reg = [&](uint32_t a, uint16_t v) { p0.vdp2_regs[a / 2] = v; };
+	reg(0x000, 0x8000);   // TVMD: display on, 320 x 224
+	reg(0x010, 0x5410); reg(0x012, 0x26ff);   // CYCA0: NBG0, NBG1 and NBG2 pattern names and characters read
+	reg(0x020, 0x0007);   // BGON: NBG0, NBG1, NBG2
+	reg(0x028, 0x0010);   // CHCTLA: NBG0 256 colours, NBG1 16
+	reg(0x02a, 0x0001);   // CHCTLB: NBG2 16 colours, 2x2 characters
+	reg(0x030, 0x0000); reg(0x032, 0x0000);   // PNCN0/1: two-word pattern names
+	reg(0x034, 0x8000);   // PNCN2: one-word pattern names
+	reg(0x090, 0x0005); reg(0x092, 0x0003);   // SCXN2 / SCYN2
+	reg(0x0c0, 0x0040); reg(0x0c2, 0x0020); reg(0x0c4, 0x01c0); reg(0x0c6, 0x00a0);   // window 0
+	reg(0x0d0, 0x0002);   // WCTLA: window 0 on NBG0
+	reg(0x0ec, 0x0002);   // CCCTL: colour calculation on NBG1
+	reg(0x108, 0x0c00);   // CCRNA: NBG1's ratio
+	reg(0x0fa, 0x0003);   // PRINB: NBG2 3
+	reg(0x070, 0x0012); reg(0x072, 0x4000);   // SCXIN0 / SCXDN0: 18.25
+	reg(0x074, 0x0007);                       // SCYIN0
+	reg(0x080, 0xfff3);                       // SCXIN1
+	reg(0x0e0, 0x0003);                       // SPCTL: sprite type 3
+	reg(0x0f0, 0x0506); reg(0x0f2, 0x0304);   // sprite priorities
+	reg(0x0f8, 0x0402);                       // PRINA: NBG0 2, NBG1 4
+	p0.vdp1_display = 0;
+	p0.vdp1_fb_mode = 0;
+	// VDP1: erase framebuffer 1, draw the list into it, then show it
+	vdp1_event cfg;
+	cfg.kind = vdp1_event::config;
+	cfg.fb_mode = 0;
+	vdp1_event er;
+	er.kind = vdp1_event::erase; er.fb = 1; er.ewdr = 0; er.ewlr = 0; er.ewrr = uint16_t((40 << 9) | 223);
+	vdp1_event dr;
+	dr.kind = vdp1_event::draw; dr.fb = 1;
+	auto put16 = [&](uint32_t a, uint16_t v) { (*vram1)[a] = uint8_t(v >> 8); (*vram1)[a + 1] = uint8_t(v); };
+	struct cmdspec { uint16_t ctrl, pmod, colr, size; int16_t xy[8]; };
+	const cmdspec cmds[] = {
+		{ 0x0000, 0x0080 | (0 << 3), 0x0100, 0x0410, { 10, 12 } },                               // normal sprite, 16 colours
+		{ 0x0002, 0x0080 | (4 << 3), 0x0000, 0x0820, { 40, 20, 120, 30, 110, 90, 30, 80 } },      // distorted, 256 colours
+		{ 0x0012, 0x0000 | (1 << 3), 0x0400, 0x0418, { 150, 15, 200, 25, 190, 70, 140, 60 } },   // flipped, colour table
+		{ 0x0002, 0x0080 | (5 << 3), 0x0000, 0x0410, { 210, 100, 300, 110, 280, 180, 220, 170 } }, // RGB
+		{ 0x0004, 0x00c4, 0x7c1f, 0x0000, { 60, 120, 160, 110, 170, 200, 50, 210 } },             // Gouraud polygon
+		{ 0x0004, 0x00c3, 0x03e0, 0x0000, { 100, 60, 180, 70, 160, 150, 90, 140 } },              // half-transparent
+		{ 0x0004, 0x01c0, 0x001f, 0x0000, { 230, 20, 310, 30, 300, 90, 240, 80 } },               // meshed
+		{ 0x0004, 0x80c0, 0x0000, 0x0000, { 20, 150, 90, 140, 100, 200, 10, 215 } },              // shadow (MSB on)
+		{ 0x0005, 0x00c0, 0x7fff, 0x0000, { 5, 5, 315, 8, 310, 218, 8, 215 } },                   // polyline
+		{ 0x0006, 0x00c0, 0x7e00, 0x0000, { 0, 223, 319, 0 } },                                   // line
+	};
+	uint32_t at = 0;
+	for (const cmdspec &c : cmds)
+	{
+		put16(at + 0x00, c.ctrl); put16(at + 0x02, 0); put16(at + 0x04, c.pmod); put16(at + 0x06, c.colr);
+		put16(at + 0x08, 0x2000); put16(at + 0x0a, c.size);
+		for (int i = 0; i < 8; i++) put16(at + 0x0c + uint32_t(i) * 2, uint16_t(c.xy[i]));
+		put16(at + 0x1c, 0x3f00);   // Gouraud table (8-byte units)
+		vdp1_cmd k;
+		k.addr = at; k.sys_x1 = 319; k.sys_y1 = 223;
+		k.user_x0 = 0; k.user_y0 = 0; k.user_x1 = 319; k.user_y1 = 223;
+		dr.cmds.push_back(k);
+		at += 0x20;
+	}
+	put16(at, 0x8000);   // end
+	dr.vram = vram1;
+	vdp1_event sw;
+	sw.kind = vdp1_event::swap; sw.fb = 1;
+	p0.vdp1 = { cfg, er, dr };
+	frame_packet p1 = p0;
+	p1.frame = 2;
+	p1.vdp1 = { sw };
+	p1.vdp1_display = 1;
+	p1.vdp2_regs[0x072 / 2] = 0x8000;   // (the scroll moved)
+	return { p0, p1 };
+}
+
+bool gpu_renderer::self_check(void *sdl_gpu_device, int scale, const mame_quirks &profile, const std::vector<frame_packet> &first, std::string *why)
+{
+	auto fail = [&](const std::string &w) { if (why) *why = w; return false; };
+	auto g = create(scale, profile, sdl_gpu_device);
+	if (!g) return fail("no GPU renderer");
+	auto run = [&](const std::vector<frame_packet> &ps, const char *what) -> bool {
+		g->reset();
+		renderer c(scale, profile);
+		for (const frame_packet &p : ps) { g->apply(p); c.apply(p); }
+		if (ps.empty()) return true;
+		const std::vector<uint32_t> &a = g->picture(), &b = c.picture();
+		if (g->width() != c.width() || g->height() != c.height() || a.size() != b.size())
+			return fail(std::string(what) + ": the pictures' sizes differ");
+		size_t differ = 0;
+		for (size_t i = 0; i < a.size(); i++) differ += (a[i] & 0xffffff) != (b[i] & 0xffffff);
+		if (differ) return fail(std::string(what) + ": " + std::to_string(differ) + " pixels differ");
+		return true;
+	};
+	if (!run(test_scene(), "the test scene")) return false;
+	if (!run(first, "the first pictures")) return false;
+	if (why) why->clear();
+	return true;
 }
 
 } // namespace stv

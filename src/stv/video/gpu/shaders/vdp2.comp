@@ -16,6 +16,7 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 #include "../gpu_shared.h"
+#include "exact.glsl"
 
 // (32 x 4: a SIMD group a row of 32 dots, the order the layers and the framebuffer lie in memory)
 layout(local_size_x = 32, local_size_y = 4, local_size_z = 1) in;
@@ -394,97 +395,42 @@ uint tile_dot(int li, int f, int fy, ivec4 clip, bool sw, bool free_)
 	return tile_colour(li, mxs, mys);
 }
 
-// an NBG's dot at fine (f, fy), from its column cache when it has one and the line's fine lines are all on one map row
+// an NBG's dot at fine (f, fy), from its column cache when it has one: the line's first fine line's dot, or its
+// last's, whichever is on this fine line's map row (a line spanning more rows draws its own)
 uint nbg_dot(int k, int f, int fy, bool sw)
 {
 	const ivec4 noclip = ivec4(-(1 << 30), 1 << 30, 0, 1 << 30);
 	if (LY(k).cc_base > 0)
 	{
 		const int y = dn(fy), my0 = lines[LY(k).lines + y * V2_LS_WORDS + 4];
-		if ((my0 >> 16) == ((my0 + int(uint(LY(k).incy) * uint(F.n - 1)) / F.n) >> 16)) return PLANE_RD(uint(LY(k).cc_base + y * F.out_w + f));
+		const uint incy = uint(LY(k).incy);
+		const int row = (my0 + int(incy * uint(mn(fy))) / F.n) >> 16;
+		const int which = row == (my0 >> 16) ? 0 : row == ((my0 + int(incy * uint(F.n - 1)) / F.n) >> 16) ? 1 : -1;
+		if (which >= 0) return PLANE_RD(uint(LY(k).cc_base + (y * 2 + which) * F.out_w + f));
 	}
 	return tile_dot(k, f, fy, noclip, sw, false);
 }
-#endif
-
-#if defined(K_PLANE)
-// a tile layer's row cache (gpu_vdp2.cpp, "the 2D drawn at the arcade's resolution"): native line py, its map column
-// px - 1 from the line's first (px 0: that first column)
-void row_cache(int li, int px, int py)
-{
-	const int lt = LY(li).lines + py * V2_LS_WORDS;
-	if (lines[lt + 2] == 0 || LY(li).incy == 0) return;
-	const int64_t step = join64(lines[lt + 14], lines[lt + 15]);
-	const int mx0 = int((((int64_t(lines[lt + 3]) << 16) + step * int64_t(-F.ml * F.n)) >> 32) & int64_t(LY(li).mapw - 1));
-	const uint at = uint(pl_word0) + uint(py) * uint(pl_prx) + uint(px);
-	if (px == 0) { plane_out[at] = uint(mx0); return; }
-	const int mys = (lines[lt + 4] >> 16) & (LY(li).maph - 1);
-	plane_out[at] = tile_colour(li, (mx0 + px - 1) & (LY(li).mapw - 1), mys);
-}
-
-// one dot of a pre-drawn rotation plane (vdp2_draw: plane_row), with the layer unfaded; or of a row cache (pl_rot -1 to
-// -4) or a column cache (-10 to -13: an NBG's dot for each fine column of each native line, its first fine line's)
-void main()
-{
-	const int px = int(gl_GlobalInvocationID.x), py = int(gl_GlobalInvocationID.y);
-	if (px >= pl_prx || py >= pl_pry) return;
-	if (pl_rot <= -10)
-	{
-		const ivec4 noclip = ivec4(-(1 << 30), 1 << 30, 0, 1 << 30);
-		plane_out[uint(pl_word0) + uint(py) * uint(pl_prx) + uint(px)] = tile_dot(-10 - pl_rot, px, py * F.n, noclip, false, false);
-		return;
-	}
-	if (pl_rot < 0) { row_cache(-1 - pl_rot, px, py); return; }
-	const int li = 4 + pl_rot;
-	const int cs = LY(li).tile_size != 0 ? 16 : 8;
-	const int csh = cs == 16 ? 4 : 3;
-	const int tx = px >> csh, ty = py >> csh;
-	const pattern p = fetch(li, tx, ty, 0);
-	const int sy = (p.flip & 2) != 0 ? cs - 1 - (py & (cs - 1)) : py & (cs - 1);
-	const int sx = (p.flip & 1) != 0 ? cs - 1 - (px & (cs - 1)) : px & (cs - 1);
-	const uint code = p.code + uint(LY(li).tile_size != 0 ? ((sx >> 3) + 2 * (sy >> 3)) * spacing(li) : 0);
-	const uint c = colour(li, p, code, (sy & 7) * 8 + (sx & 7));
-	plane_out[uint(pl_word0) + uint(py) * uint(pl_prx) + uint(px)] = (c & dot_clear) != 0u ? 0u : c;
-}
-#endif
-
-#if defined(K_PICTURE) || defined(K_POST)
-// the displayed VDP1 framebuffer's word for fine (f, fy) (vdp2_draw: sprite_fb_line, sprite_fb_x; vdp1_draw: line)
-uint sprite_cell(int f, int fy)
-{
-	const int n = F.n;
-	int fby = fy;
-	if (F.spr.interlace_fb != 0) fby = (((dn(fy)) >> 1) * n) + mn(fy);
-	const int yy = fby < F.spr.fb_lines ? fby : mn(fby);
-	// the framebuffer column (in VDP1's stored line, its margin first) of picture dot f
-	const int fx = F.spr.double_x != 0 ? ((nx(f) >> 1) + F.spr.fb_cap) * n + mn(f) : f + (F.spr.fb_cap - F.ml) * n;
-	return uint(F.fb_word0) + uint(yy) * uint(F.spr.fb_stride) + uint(fx);
-}
-#endif
-
-#if defined(K_PICTURE)
-
-// ---------------------------------------------------------------------------------------------------------------- rotation
+// ---------------------------------------------------------------------------------------------------------------- rotation coordinates
 
 const int rot_nothing = 0, rot_coeff_off = 1, rot_dot = 2;
-
 // vdp2_draw: coeff (one entry; the per-line ones were read on the CPU)
 bool coeff_entry(int ri, uint idx, out int v)
 {
-	const v2rot r = F.rot[ri];
-	bool msb;
-	if (r.coeff_size == 0)
+	bool msb;   // (the parameter's fields read one by one: a copy of the whole record cost a read each)
+	const int offset = F.rot[ri].coeff_offset;
+	const bool in_cram = F.rot[ri].coeff_cram != 0;
+	if (F.rot[ri].coeff_size == 0)
 	{
-		const uint a = uint(r.coeff_offset) + idx * 4u;
-		uint c = r.coeff_cram != 0 ? cram32(a / 4u) : vram32(a / 4u);
+		const uint a = uint(offset) + idx * 4u;
+		uint c = in_cram ? cram32(a / 4u) : vram32(a / 4u);
 		msb = (c & 0x80000000u) != 0u;
 		if ((c & 0x00800000u) != 0u) c |= 0xff000000u; else c &= 0x007fffffu;
 		v = int(c);
 	}
 	else
 	{
-		const uint a = uint(r.coeff_offset) + idx * 2u;
-		uint c = r.coeff_cram != 0 ? cram32(a / 4u) : vram32(a / 4u);
+		const uint a = uint(offset) + idx * 2u;
+		uint c = in_cram ? cram32(a / 4u) : vram32(a / 4u);
 		if ((a & 2u) == 0u) c >>= 16;
 		c &= 0xffffu;
 		msb = (c & 0x8000u) != 0u;
@@ -499,25 +445,6 @@ void set_coeff(int mode, int c, inout int kx, inout int ky, inout int xp)
 	else if (mode == 1) kx = c;
 	else if (mode == 2) ky = c;
 	else xp = c;
-}
-
-// vdp2_draw: plane_dot (no pre-drawn plane: the dot straight from the map)
-uint plane_dot(int ri, int px, int py)
-{
-	const int li = 4 + ri;
-	const int cs = LY(li).tile_size != 0 ? 16 : 8;
-	const int csh = cs == 16 ? 4 : 3;
-	const int tx = px >> csh, ty = py >> csh;
-	const pattern p = fetch(li, tx, ty, 0);
-	const int sx = (p.flip & 1) != 0 ? cs - 1 - (px & (cs - 1)) : px & (cs - 1), sy = (p.flip & 2) != 0 ? cs - 1 - (py & (cs - 1)) : py & (cs - 1);
-	const uint code = p.code + uint(LY(li).tile_size != 0 ? ((sx >> 3) + 2 * (sy >> 3)) * spacing(li) : 0);
-	const uint c = colour(li, p, code, (sy & 7) * 8 + (sx & 7));
-	return (c & dot_clear) != 0u ? 0u : c;
-}
-bool plane_shows(uint pix, int opaque)
-{
-	if (quirk(Q_ROZ_BLACK_TRANSPARENT)) return opaque != 0 || (pix & 0xffffffu) != 0u;
-	return (pix & dot_drawn) != 0u;
 }
 
 // a rotation parameter's per-line state (v2rotline) for fine line fy
@@ -574,6 +501,113 @@ int rot_xy(int ri, int f, int fy, out int x, out int yv)
 	}
 	return rot_dot;
 }
+#endif
+
+#if defined(K_PLANE)
+// a tile layer's row cache (gpu_vdp2.cpp, "the 2D drawn at the arcade's resolution"): native line py, its map column
+// px - 1 from the line's first (px 0: that first column)
+void row_cache(int li, int px, int py)
+{
+	const int lt = LY(li).lines + py * V2_LS_WORDS;
+	if (lines[lt + 2] == 0 || LY(li).incy == 0) return;
+	const int64_t step = join64(lines[lt + 14], lines[lt + 15]);
+	const int mx0 = int((((int64_t(lines[lt + 3]) << 16) + step * int64_t(-F.ml * F.n)) >> 32) & int64_t(LY(li).mapw - 1));
+	const uint at = uint(pl_word0) + uint(py) * uint(pl_prx) + uint(px);
+	if (px == 0) { plane_out[at] = uint(mx0); return; }
+	const int mys = (lines[lt + 4] >> 16) & (LY(li).maph - 1);
+	plane_out[at] = tile_colour(li, (mx0 + px - 1) & (LY(li).mapw - 1), mys);
+}
+
+// one dot of a pre-drawn rotation plane (vdp2_draw: plane_row), with the layer unfaded; or of a row cache (pl_rot -1 to
+// -4) or a column cache (-10 to -13: an NBG's dots for each fine column of each native line, its first fine line's
+// and its last's)
+void main()
+{
+	const int px = int(gl_GlobalInvocationID.x), py = int(gl_GlobalInvocationID.y);
+	if (px >= pl_prx || py >= pl_pry) return;
+	if (pl_rot <= -20)
+	{
+		// a rotation parameter's footprints for anti-aliased nearest, a fine line each: from the dots right of and
+		// below (above, on the last line) its middle dot
+		const int ri = -20 - pl_rot, fy = py, fc = F.out_w / 2 - F.ml * F.n;
+		int x0, y0, xr, yr, xd, yd;
+		uint su = 0u, sv = 0u;
+		if (rot_xy(ri, fc, fy, x0, y0) == rot_dot && rot_xy(ri, fc + 1, fy, xr, yr) == rot_dot &&
+				rot_xy(ri, fc, fy + 1 < F.out_h ? fy + 1 : fy - 1, xd, yd) == rot_dot)
+		{
+			su = uint(abs(xr - x0) + abs(xd - x0));
+			sv = uint(abs(yr - y0) + abs(yd - y0));
+		}
+		plane_out[uint(pl_word0) + uint(fy) * 2u] = su;
+		plane_out[uint(pl_word0) + uint(fy) * 2u + 1u] = sv;
+		return;
+	}
+	if (pl_rot <= -10)
+	{
+		const ivec4 noclip = ivec4(-(1 << 30), 1 << 30, 0, 1 << 30);
+		const int li = -10 - pl_rot, y = py >> 1;
+		if ((py & 1) != 0)
+		{
+			// (the last fine line's dots only where it is on another map row than the first's: none read them else)
+			const int my0 = lines[LY(li).lines + y * V2_LS_WORDS + 4];
+			if ((my0 >> 16) == ((my0 + int(uint(LY(li).incy) * uint(F.n - 1)) / F.n) >> 16)) return;
+		}
+		plane_out[uint(pl_word0) + uint(py) * uint(pl_prx) + uint(px)] = tile_dot(li, px, y * F.n + ((py & 1) != 0 ? F.n - 1 : 0), noclip, false, false);
+		return;
+	}
+	if (pl_rot < 0) { row_cache(-1 - pl_rot, px, py); return; }
+	const int li = 4 + pl_rot;
+	const int cs = LY(li).tile_size != 0 ? 16 : 8;
+	const int csh = cs == 16 ? 4 : 3;
+	const int tx = px >> csh, ty = py >> csh;
+	const pattern p = fetch(li, tx, ty, 0);
+	const int sy = (p.flip & 2) != 0 ? cs - 1 - (py & (cs - 1)) : py & (cs - 1);
+	const int sx = (p.flip & 1) != 0 ? cs - 1 - (px & (cs - 1)) : px & (cs - 1);
+	const uint code = p.code + uint(LY(li).tile_size != 0 ? ((sx >> 3) + 2 * (sy >> 3)) * spacing(li) : 0);
+	const uint c = colour(li, p, code, (sy & 7) * 8 + (sx & 7));
+	plane_out[uint(pl_word0) + uint(py) * uint(pl_prx) + uint(px)] = (c & dot_clear) != 0u ? 0u : c;
+}
+#endif
+
+#if defined(K_PICTURE) || defined(K_POST)
+// the displayed VDP1 framebuffer's word for fine (f, fy) (vdp2_draw: sprite_fb_line, sprite_fb_x; vdp1_draw: line)
+uint sprite_cell(int f, int fy)
+{
+	const int n = F.n;
+	int fby = fy;
+	if (F.spr.interlace_fb != 0) fby = (((dn(fy)) >> 1) * n) + mn(fy);
+	const int yy = fby < F.spr.fb_lines ? fby : mn(fby);
+	// the framebuffer column (in VDP1's stored line, its margin first) of picture dot f
+	const int fx = F.spr.double_x != 0 ? ((nx(f) >> 1) + F.spr.fb_cap) * n + mn(f) : f + (F.spr.fb_cap - F.ml) * n;
+	return uint(F.fb_word0) + uint(yy) * uint(F.spr.fb_stride) + uint(fx);
+}
+#endif
+
+#if defined(K_PICTURE)
+
+// ---------------------------------------------------------------------------------------------------------------- rotation
+
+
+
+// vdp2_draw: plane_dot (no pre-drawn plane: the dot straight from the map)
+uint plane_dot(int ri, int px, int py)
+{
+	const int li = 4 + ri;
+	const int cs = LY(li).tile_size != 0 ? 16 : 8;
+	const int csh = cs == 16 ? 4 : 3;
+	const int tx = px >> csh, ty = py >> csh;
+	const pattern p = fetch(li, tx, ty, 0);
+	const int sx = (p.flip & 1) != 0 ? cs - 1 - (px & (cs - 1)) : px & (cs - 1), sy = (p.flip & 2) != 0 ? cs - 1 - (py & (cs - 1)) : py & (cs - 1);
+	const uint code = p.code + uint(LY(li).tile_size != 0 ? ((sx >> 3) + 2 * (sy >> 3)) * spacing(li) : 0);
+	const uint c = colour(li, p, code, (sy & 7) * 8 + (sx & 7));
+	return (c & dot_clear) != 0u ? 0u : c;
+}
+bool plane_shows(uint pix, int opaque)
+{
+	if (quirk(Q_ROZ_BLACK_TRANSPARENT)) return opaque != 0 || (pix & 0xffffffu) != 0u;
+	return (pix & dot_drawn) != 0u;
+}
+
 // the plane's dot at (px, py)
 int rot_fetch(int ri, int px, int py, out uint pix)
 {
@@ -593,12 +627,12 @@ int rot_sample(int ri, int f, int fy, out uint pix)
 	if (st != rot_dot) return st;
 	const int got = rot_fetch(ri, x >> 16, yv >> 16, pix);
 	if (got != rot_dot || (F.sharp & 1) == 0 || F.n == 1) return got;
-	// anti-aliased nearest: the footprint from the dot right and the line below (above, on the last line)
-	int xr, yr, xd, yd;
-	if (rot_xy(ri, f + 1, fy, xr, yr) != rot_dot) return got;
-	if (rot_xy(ri, f, fy + 1 < F.out_h ? fy + 1 : fy - 1, xd, yd) != rot_dot) return got;
+	// anti-aliased nearest: the footprint, the line's (worked out at its middle dot, once a frame)
+	if (F.rot[ri].fp <= 0) return got;
+	const int su = int(plane[uint(F.rot[ri].fp + fy * 2)]), sv = int(plane[uint(F.rot[ri].fp + fy * 2 + 1)]);
+	if (su <= 0 || sv <= 0) return got;
 	int nu, nv;
-	float wu = sharp_w(x, abs(xr - x) + abs(xd - x), nu), wv = sharp_w(yv, abs(yr - yv) + abs(yd - yv), nv);
+	float wu = sharp_w(x, su, nu), wv = sharp_w(yv, sv, nv);
 	if (wu == 0.0 && wv == 0.0) return got;
 	uint cu = pix, cv = pix;
 	if (wu > 0.0 && rot_fetch(ri, nu, yv >> 16, cu) != rot_dot) { wu = 0.0; cu = pix; }
@@ -1117,54 +1151,6 @@ void main()
 
 const int wing_detect = 8, wing_sample = 4, wing_edge = 128, wing_reach = 160;
 
-// a / b rounded as IEEE single division does (a GPU's divide may be within 2.5 ulp); as VF1 Recomp's gpu3d.hlsl
-float fdiv(float a, float b)
-{
-	const uint ua = floatBitsToUint(a), ub = floatBitsToUint(b);
-	const uint sign = (ua ^ ub) & 0x80000000u;
-	int ea = int((ua >> 23) & 0xffu), eb = int((ub >> 23) & 0xffu);
-	uint ma = ua & 0x7fffffu, mb = ub & 0x7fffffu;
-	if (ea == 255 || eb == 255)
-	{
-		if (ea == 255 && ma != 0u) return uintBitsToFloat(ua | 0x00400000u);
-		if (eb == 255 && mb != 0u) return uintBitsToFloat(ub | 0x00400000u);
-		if (ea == 255 && eb == 255) return uintBitsToFloat(0xffc00000u);
-		if (ea == 255) return uintBitsToFloat(sign | 0x7f800000u);
-		return uintBitsToFloat(sign);
-	}
-	if (eb == 0 && mb == 0u)
-	{
-		if (ea == 0 && ma == 0u) return uintBitsToFloat(0xffc00000u);
-		return uintBitsToFloat(sign | 0x7f800000u);
-	}
-	if (ea == 0 && ma == 0u) return uintBitsToFloat(sign);
-	if (ea == 0) { const int sh = 23 - findMSB(ma); ma <<= sh; ea = 1 - sh; } else ma |= 0x800000u;
-	if (eb == 0) { const int sh = 23 - findMSB(mb); mb <<= sh; eb = 1 - sh; } else mb |= 0x800000u;
-	int e = ea - eb + 127;
-	if (ma < mb) { ma <<= 1; e--; }
-	uint q = 0u, r = ma;
-	for (int i = 0; i < 26; i++)
-	{
-		q <<= 1;
-		if (r >= mb) { r -= mb; q |= 1u; }
-		r <<= 1;
-	}
-	bool sticky = r != 0u;
-	if (e <= 0)
-	{
-		const int sh = 1 - e;
-		if (sh >= 26) { sticky = sticky || q != 0u; q = 0u; }
-		else { sticky = sticky || (q & ((1u << sh) - 1u)) != 0u; q >>= sh; }
-		e = 0;
-	}
-	uint m = q >> 2;
-	const bool g = (q & 2u) != 0u, rest = (q & 1u) != 0u || sticky;
-	if (g && (rest || (m & 1u) != 0u)) m++;
-	if (e == 0) return uintBitsToFloat(sign | m);
-	if (m == 0x1000000u) { m >>= 1; e++; }
-	if (e >= 255) return uintBitsToFloat(sign | 0x7f800000u);
-	return uintBitsToFloat(sign | (uint(e) << 23) | (m & 0x7fffffu));
-}
 
 int wp(int plan, int k) { return wplan[plan * V2_WP_WORDS + k]; }
 // a sprite dot at picture dot f (it keeps the composed colour in a wing), and the sprite window bit there
@@ -1460,7 +1446,7 @@ void main()
 
 #if defined(K_POST)
 // the post pass: each dot that asked blended with its neighbours left, right, above and below (the composed colours),
-// as its aux word says (V1A_*), before the wings are drawn over the sides
+// as its aux word says (V1A_*), before the wings are drawn over the sides; in whole numbers (the same on every GPU)
 void main()
 {
 	const int x = int(gl_GlobalInvocationID.x), y = int(gl_GlobalInvocationID.y);
@@ -1471,20 +1457,20 @@ void main()
 	if ((F.debug & 16) != 0) { imageStore(outp, ivec2(x, y), vec4(float(V1A_L(a) + V1A_R(a)) / 15.0, float(V1A_U(a) + V1A_D(a)) / 15.0, 0.0, 1.0)); return; }   // (tests: the blends asked, as colours)
 	const ivec2 step[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
 	const uint wq[4] = uint[4](V1A_L(a), V1A_R(a), V1A_U(a), V1A_D(a));
-	vec3 sum = vec3(0.0);
-	float wsum = 0.0;
+	uvec3 sum = uvec3(0u);
+	uint wsum = 0u;
 	for (int k = 0; k < 4; k++)
 	{
-		const float w = float(wq[k]) / 15.0;
 		const ivec2 p = ivec2(x, y) + step[k];
-		if (w == 0.0 || p.x < 0 || p.y < 0 || p.x >= F.out_w || p.y >= F.out_h) continue;
+		if (wq[k] == 0u || p.x < 0 || p.y < 0 || p.x >= F.out_w || p.y >= F.out_h) continue;
 		const uint n = pic[uint(p.y) * uint(F.out_w) + uint(p.x)];
-		sum += w * vec3(float((n >> 16) & 0xffu), float((n >> 8) & 0xffu), float(n & 0xffu));
-		wsum += w;
+		sum += wq[k] * uvec3((n >> 16) & 0xffu, (n >> 8) & 0xffu, n & 0xffu);
+		wsum += wq[k];
 	}
-	if (wsum == 0.0) return;
-	const float scale = wsum > 1.0 ? 1.0 / wsum : 1.0;
-	const vec3 own = vec3(float((c >> 16) & 0xffu), float((c >> 8) & 0xffu), float(c & 0xffu));
-	imageStore(outp, ivec2(x, y), vec4(own * (1.0 - wsum * scale) + sum * scale, 255.0) / 255.0);
+	if (wsum == 0u) return;
+	// weights in fifteenths; more than the whole dot asked for: shared out among the neighbours alone
+	const uvec3 own = uvec3((c >> 16) & 0xffu, (c >> 8) & 0xffu, c & 0xffu);
+	const uvec3 r = wsum <= 15u ? (own * (15u - wsum) + sum + 7u) / 15u : (sum + wsum / 2u) / wsum;
+	imageStore(outp, ivec2(x, y), vec4(vec3(r), 255.0) / 255.0);
 }
 #endif

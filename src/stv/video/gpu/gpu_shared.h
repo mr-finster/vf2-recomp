@@ -178,7 +178,8 @@ struct v2layer
 	                                      // resolution (the row cache, in the plane buffer from word rc_base, a native
 	                                      // line each: its first map column, then rc_span dots from it; 0: none).
 	                                      // cc: its dots a fine column and native line (the column cache, from word
-	                                      // cc_base, out_w a line; 0: none)
+	                                      // cc_base: two lines of out_w a native line, its first fine line's and its
+	                                      // last's; 0: none)
 	int base[16];
 };
 
@@ -193,6 +194,8 @@ struct v2rot
 	int win_y0, win_y1, skip, fallback;
 	uint roz_win, rp_win;
 	int dkax, kstep_lo, kstep_hi, rows;   // kstep: per-dot coefficient step a fine dot (64-bit); rows: its per-fine-line states
+	int fp, pad0, pad1, pad2;             // anti-aliased nearest: its footprints (plane buffer word fp: two a fine line,
+	                                      // the plane's dots across a picture dot along x and along y, 16.16; 0: none)
 };
 
 // a rotation parameter's state on one fine line (rot_begin), in the line buffer
