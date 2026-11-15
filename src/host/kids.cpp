@@ -452,6 +452,7 @@ int run(const start &s)
 	opt.backdrop_turns = cfg.backdrop_turns;
 	opt.fix_bugs = true;
 	opt.infinite = cfg.infinite_energy; opt.one_hit = cfg.one_hit_ko; opt.no_time = cfg.no_time_limit; opt.ring = cfg.ring_cheat;
+	opt.hide_free_play = !cfg.arcade;   // (Play style PC: free play, its notices blanked, VF2's way)
 	b->set_options(opt);
 	std::mutex opt_mu;
 	std::atomic<bool> opt_changed{ false };
@@ -1656,6 +1657,10 @@ int run(const start &s)
 				arcade_style_was = cfg.arcade;
 				cab.pc_mode = !cfg.arcade;
 				b->set_free_play(!cfg.arcade, b->coins_kept());
+				board_options o;
+				{ std::lock_guard<std::mutex> l(opt_mu); o = opt; }
+				o.hide_free_play = !cfg.arcade;
+				set_options(o);   // (the notices blanked or not from the restarted game's frames on)
 				restart = true;
 			}
 			if (restart) { fprintf(stderr, "Kids: the arcade settings or Play style changed: the game restarts\n"); power_cycle(); }

@@ -36,6 +36,9 @@ struct board_options
 	bool one_hit = false;        // One-hit KO
 	bool no_time = false;        // No time limit
 	int ring = 0;                // Ring: 0 the game's, 1 Tiny, 2 Huge
+	// Play style PC's free play, VF2's way: the game's FREE PLAY notices blanked (machine/arcade_settings.h's
+	// free_play_notices: VF Kids' in a fight and its large one in attract; PRESS START BUTTON stays)
+	bool hide_free_play = false;
 };
 
 // The arcade settings (machine/arcade_settings.h: the test menu's GAME ASSIGNMENTS and the BIOS's Advertise Sound and

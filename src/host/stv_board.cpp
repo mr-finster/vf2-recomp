@@ -165,6 +165,7 @@ public:
 		m_backdrop = o.backdrop_turns ? stv::parallax_patches(g) : stv::patch_set{};
 		m_fixes = o.fix_bugs ? stv::game_fixes(g) : stv::patch_set{};
 		m_attract = o.attract_sound ? stv::attract_effects(g) : stv::patch_set{};
+		m_notices = o.hide_free_play ? stv::free_play_notices(g) : stv::patch_set{};
 		m_opt = o;
 	}
 
@@ -414,6 +415,7 @@ private:
 			m_backdrop.apply(bd);
 			m_fixes.apply(bd);
 			m_attract.apply(bd);
+			m_notices.apply(bd);   // (Play style PC: the FREE PLAY notices blanked)
 			stv::fight_cheats(bd, m_cheats);   // (Cheats > Fight switches: in a round being fought only)
 			if (m_updates % 60 == 20 && !m_quiet) read_arcade();   // (the arcade settings, as the test menu may have changed them)
 			if (m_quiet) return;   // (power_on's first frames for a fresh EEPROM: no picture)
@@ -477,7 +479,7 @@ private:
 	std::deque<stv::frame_packet> m_check_buf;        // (the last frames drawn since gpu_check was wanted)
 	stv::renderer m_cpu;               // (idle while the GPU draws)
 	std::unique_ptr<stv::vertex3d> m_v3d;   // (on the GPU)
-	stv::patch_set m_wide, m_backdrop, m_fixes, m_attract;
+	stv::patch_set m_wide, m_backdrop, m_fixes, m_attract, m_notices;
 	board_options m_opt;
 	picture_options m_pic;
 	bool m_pic_dirty = true;
