@@ -11,6 +11,7 @@
 // game (the games read their record once, at boot). The image must already hold the BIOS's data (any image saved
 // after the BIOS's first ~20 frames); an all-ones image is refused, since the BIOS would overwrite it at boot.
 #pragma once
+#include "patches.h"
 #include "stv.h"
 #include <cstdint>
 #include <string>
@@ -49,5 +50,16 @@ bool settings_write(game g, std::vector<uint8_t> &nvram, const std::vector<int> 
 int bios_region(const board &b);
 // the BIOS's checksum of an EEPROM image's bytes 0x0C-0x43 (stored at 0x08, big-endian)
 uint16_t eeprom_checksum(const uint8_t *eeprom128);
+
+// The games' FREE PLAY notices blanked (patches.h: CRC-checked, applied at each frame update), for a host that plays
+// the PC way: free play set in the settings and nothing said about it. Apply only while free_play is on; with coins the
+// games show CREDIT and INSERT COIN wording in the same places, which these leave alone. PRESS START BUTTON stays:
+// it is true on a PC too. docs/cheats.md has where each notice is drawn.
+//   VF Remix: the title's and attract's FREE PLAY, a 10 x 2 image (record 25 of the table at 0x0602B8BC, drawn by
+//   0x0602B6B8 from 0x06048A44 at VDP2 VRAM 0x11A04): the record's cell list moved to 40 zero bytes at 0x060EA000
+//   and its tile base to 0x40, so every cell is the blank (0x00400040) the layer has around it.
+//   VF Kids: the fight's string "FREE PLAY" at 0x0603C664 (in turn with PRESS START BUTTON) made spaces, and the
+//   attract's FREE PLAY image (0x95 of the table at 0x0609CF68, its cells listed at 0x00239C7C) drawn with blank cells.
+patch_set free_play_notices(game g);
 
 } // namespace stv

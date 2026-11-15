@@ -89,6 +89,8 @@ int dn(int v)
 	}
 }
 int mn(int v) { return v - dn(v) * F.n; }
+// v / n rounded down, for v from -2^24 up
+int floor_dn(int v) { return dn(v + (F.n << 24)) - (1 << 24); }   // (|v| below 2^24 here)
 // the native x of picture dot f (widescreen: ml native dots left of the 4:3 picture's x 0)
 int nx(int f) { return dn(f) - F.ml; }
 // a tile layer by number (0-3 NBG0-3, 4 + i rotation parameter i's), read where it is: copying the record (and its
@@ -326,6 +328,15 @@ uint tile_colour(int li, int mxs, int mys)
 #else
 #define PLANE_RD(i) plane[i]
 #endif
+// a tile layer's map x in 16.32 at fine dot fl of line table entry lt (fl = nd * n + j, nd the native dot, 0 <= j < n):
+// x16 + incx * fl / n exactly, rounded down (vdp2_draw: tiles_fine), from the step incx / n rounded down and what that
+// leaves, incx << 16 = step * n + rem
+int64_t fine_x(int lt, int fl, int nd, int j)
+{
+	// (rem is below n, so the low 32 bits give it)
+	const int rem = int((uint(lines[lt + 2]) << 16) - uint(lines[lt + 14]) * uint(F.n));
+	return (int64_t(lines[lt + 3]) << 16) + join64(lines[lt + 14], lines[lt + 15]) * int64_t(fl) + int64_t(rem * nd + dn(rem * j));
+}
 // one fine dot of a tile layer (vdp2_draw: tiles_line, tiles_mame, tiles_fine), inside a clip rectangle (native
 // coordinates): the packed dot, or dot_clear
 uint tile_dot(int li, int f, int fy, ivec4 clip, bool sw, bool free_)
@@ -382,7 +393,7 @@ uint tile_dot(int li, int f, int fy, ivec4 clip, bool sw, bool free_)
 	const int mys = (my >> 16) & (LY(li).maph - 1);
 	const int csh = cs == 16 ? 4 : 3;
 	const int ty = mys >> csh, py = mys & (cs - 1);
-	const int64_t pos = (int64_t(lines[lt + 3]) << 16) + join64(lines[lt + 14], lines[lt + 15]) * int64_t(fl);
+	const int64_t pos = fine_x(lt, fl, nx(f), mn(f));
 	const int mxs = int((pos >> 32) & int64_t(LY(li).mapw - 1));
 	// the 2D at the arcade's resolution: the line's dot for this map column (the row cache), when this fine line is on
 	// the map row the cache was drawn for
@@ -462,9 +473,13 @@ int rot_xy(int ri, int f, int fy, out int x, out int yv)
 		if (n == 1) { x = wadd(xs, wmul(f, RL(ri, fy, 9))); yv = wadd(ys, wmul(f, RL(ri, fy, 10))); }
 		else
 		{
+			// xs + dxs * f / n exactly, rounded down (vdp2_draw: rot_sample), from the step rounded toward 0 and what
+			// that leaves
 			const int64_t sx64 = join64(RL(ri, fy, 12), RL(ri, fy, 13)), sy64 = join64(RL(ri, fy, 14), RL(ri, fy, 15));
-			x = int(((int64_t(xs) << 16) + sx64 * int64_t(f)) >> 16);
-			yv = int(((int64_t(ys) << 16) + sy64 * int64_t(f)) >> 16);
+			// (what's left is below n either way, so the low 32 bits give it)
+			const int rx = int((uint(RL(ri, fy, 9)) << 16) - uint(RL(ri, fy, 12)) * uint(n)), ry = int((uint(RL(ri, fy, 10)) << 16) - uint(RL(ri, fy, 14)) * uint(n));
+			x = int(((int64_t(xs) << 16) + sx64 * int64_t(f) + int64_t(floor_dn(rx * f))) >> 16);
+			yv = int(((int64_t(ys) << 16) + sy64 * int64_t(f) + int64_t(floor_dn(ry * f))) >> 16);
 		}
 	}
 	else
@@ -510,8 +525,7 @@ void row_cache(int li, int px, int py)
 {
 	const int lt = LY(li).lines + py * V2_LS_WORDS;
 	if (lines[lt + 2] == 0 || LY(li).incy == 0) return;
-	const int64_t step = join64(lines[lt + 14], lines[lt + 15]);
-	const int mx0 = int((((int64_t(lines[lt + 3]) << 16) + step * int64_t(-F.ml * F.n)) >> 32) & int64_t(LY(li).mapw - 1));
+	const int mx0 = int((fine_x(lt, -F.ml * F.n, -F.ml, 0) >> 32) & int64_t(LY(li).mapw - 1));
 	const uint at = uint(pl_word0) + uint(py) * uint(pl_prx) + uint(px);
 	if (px == 0) { plane_out[at] = uint(mx0); return; }
 	const int mys = (lines[lt + 4] >> 16) & (LY(li).maph - 1);

@@ -29,6 +29,7 @@ inline uint32_t add_blend(uint32_t d, uint32_t s)
 	return ch(16) << 16 | ch(8) << 8 | ch(0);
 }
 inline uint32_t halve(uint32_t p) { return (p >> 1) & 0x7f7f7f; }
+inline int32_t floor_div(int32_t v, int n) { return v >= 0 ? v / n : -((-v + n - 1) / n); }
 inline uint32_t average(uint32_t a, uint32_t b) { return ((a + b) - ((a ^ b) & 0x010101)) >> 1; }
 inline int32_t mul16(int32_t a, int32_t b) { return int32_t((int64_t(a) * int64_t(b)) >> 16); }
 // MAME's rotation sums are plain int arithmetic that wraps on overflow; written out so the wrap is defined
@@ -676,12 +677,17 @@ struct vdp2_draw::frame
 		int last = -1;
 		uint32_t row[16];
 		const bool win = L.win.en[0] || L.win.en[1] || L.win.en[2] || (hw_mix && L.win.logic);
-		// the map x in 16.32, stepped per fine dot
-		const int64_t step = (incx << 16) / n;
-		int64_t pos = (mx << 16) + step * fx0;
+		// the map x in 16.32 of fine dot f: mx + incx * f / n exactly (rounded down), so that each native dot's n fine
+		// dots start on its own map dot (a step of incx / n rounded down put the first of them on the dot before at 3,
+		// 5, 6 and 7 times). With incx << 16 = step * n + rem: step * f + rem * (native dot) + rem * (f mod n) / n.
+		const int64_t step = (incx << 16) / n, rem = (incx << 16) - step * n;
+		int64_t part[8];
+		for (int j = 0; j < n; j++) part[j] = (rem * j) / n;
+		int nd = fx0 >= 0 ? fx0 / n : -((-fx0 + n - 1) / n), j = fx0 - nd * n;
 		const int off = ml * n;   // fine dot f (from native x 0, maybe negative) is picture dot f + off
-		for (int f = fx0; f <= fx1; f++, pos += step)
+		for (int f = fx0; f <= fx1; f++, ++j == n ? (j = 0, nd++) : 0)
 		{
+			const int64_t pos = (mx << 16) + step * f + rem * nd + part[j];
 			if (win && !window(L.win, nx(f + off), ny, sw ? sw[f + off] : 0)) continue;
 			const int mxs = int((pos >> 32) & (L.mapw - 1));
 			const int tx = mxs / cs;
@@ -1069,7 +1075,8 @@ struct vdp2_draw::frame
 		int32_t xsp = 0, ysp = 0, kx = 0, ky = 0, xp = 0;
 		uint32_t kline = 0;
 		int32_t xs = 0, ys = 0, dxs = 0, dys = 0;
-		int64_t sx64 = 0, sy64 = 0;
+		int64_t sx64 = 0, sy64 = 0;   // dxs and dys a fine dot, 16.32, rounded toward 0
+		int32_t rx = 0, ry = 0;       // what that rounding leaves: (dxs << 16) - sx64 * n (and for y)
 		bool per_dot = false;
 		int64_t kstep = 0, hstep = 0;     // above scale 1, per-dot coefficient: steps per fine dot
 		// the per-dot coefficient: the two table entries around the position, read once per entry
@@ -1111,6 +1118,8 @@ struct vdp2_draw::frame
 			st.dys = mul16(st.ky, mul16(r.dy, 1 << (16 - hs)));
 			st.sx64 = (int64_t(st.dxs) << 16) / n;
 			st.sy64 = (int64_t(st.dys) << 16) / n;
+			st.rx = int32_t((int64_t(st.dxs) << 16) - st.sx64 * n);
+			st.ry = int32_t((int64_t(st.dys) << 16) - st.sy64 * n);
 		}
 		return st;
 	}
@@ -1137,7 +1146,13 @@ struct vdp2_draw::frame
 		{
 			if (st.line_off) return rot_coeff_off;
 			if (n == 1) { x = wadd(st.xs, wmul(f, st.dxs)); yv = wadd(st.ys, wmul(f, st.dys)); }
-			else { x = int32_t(((int64_t(st.xs) << 16) + st.sx64 * f) >> 16); yv = int32_t(((int64_t(st.ys) << 16) + st.sy64 * f) >> 16); }
+			else
+			{
+				// xs + dxs * f / n exactly, rounded down (as tiles_fine: each native dot's fine dots start on its own
+				// plane dot where the step is whole)
+				x = int32_t(((int64_t(st.xs) << 16) + st.sx64 * f + floor_div(st.rx * f, n)) >> 16);
+				yv = int32_t(((int64_t(st.ys) << 16) + st.sy64 * f + floor_div(st.ry * f, n)) >> 16);
+			}
 		}
 		else
 		{
