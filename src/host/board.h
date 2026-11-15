@@ -70,6 +70,8 @@ struct picture_options
 	                             // updates, one update behind (off: each frame's own picture)
 	bool sharp = true;           // the floor's and the 3D's texels with their edges anti-aliased (off: each as the hardware's)
 	bool edge_aa = true;         // the 3D's outer edges smoothed after drawing (VF2's Antialiasing "Low"; off: as drawn)
+	bool backdrop_filter = false;   // VF2's Background filter "Smooth": the stage backdrops' dots smoothed and enlarged
+	                                // with straight lines between them (off: every dot as the hardware's)
 };
 
 class board
