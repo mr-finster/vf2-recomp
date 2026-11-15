@@ -1,0 +1,68 @@
+// The GPU renderer's CPU half of VDP2: a frame packet's registers decoded into the layer records the compose shader
+// reads (gpu_shared.h), and the work that is per line rather than per dot done here: line scroll and zoom, MAME's tile
+// walk per line, the windows' spans, the back screen and line colour, each rotation parameter's per-line state
+// (coefficients read per line included), and the palette with its colour offset copies. The decoding is
+// vdp2_draw.cpp's (its frame struct: nbg, rotation, rotation_table, sprites, scrolls, rot_begin, palette ...), the
+// same code with its results recorded instead of drawn. Ours.
+//
+// The rotation planes MAME pre-draws and caches (mame_quirks: roz_plane_cache) are kept here the same way: which
+// planes need drawing again this frame is worked out from the VRAM ranges they were drawn from, and the GPU draws
+// them (the shader's K_PLANE).
+#pragma once
+#include "gpu_vdp1.h"
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace stv {
+
+class gpu_vdp2
+{
+public:
+	struct plane_job { int rot = 0, word0 = 0, prx = 0, pry = 0; };
+	struct frame_data
+	{
+		gpu::v2frame f{};
+		std::vector<int32_t> lines;           // per-line tables
+		std::vector<uint32_t> pens;           // 2048 * 3 colours (bit 24 of the first 2048: the CRAM entry's MSB)
+		std::vector<uint32_t> data;           // VRAM (0x20000 words), CRAM (0x400), registers (0x100, one a word)
+		std::vector<plane_job> planes;        // planes to draw before composing
+		const std::vector<float> *wing_tex = nullptr;   // the wings' texture (when F.nhud), and whether it changed
+		bool wing_tex_new = false;
+		uint32_t plane_words = 0;             // the plane buffer's size
+		int w = 0, h = 0;                     // the picture, fine pixels
+	};
+
+	// fb_stride / fb_lines / the framebuffer the packet shows are worked out from the packet; n is VDP1's scale
+	bool setup(const frame_packet &p, int n, const mame_quirks &q, frame_data &out);
+
+	// widescreen, as vdp2_draw's: the picture's shape, VDP1's framebuffer margin (native pixels), the NBGs kept to the
+	// 4:3 middle (-1: those fixed to the screen across)
+	double aspect = 4.0 / 3.0;
+	int fb_cap = 0, hud_layers = -1;
+	int wing_variant = 2;                     // the wings beside full-screen kept panels (vdp2_draw.cpp): -1 off
+
+	std::vector<std::string> unported;
+	void note(const std::string &what);
+
+	static const uint32_t data_cram = 0x20000, data_regs = 0x20400, data_words = 0x20500;
+
+private:
+	struct frame;
+	struct plane_cache
+	{
+		std::vector<int32_t> key;
+		uint32_t map_lo = 0, map_hi = 0, tile_lo = 0, tile_hi = 0;
+		bool dirty = true;
+		int word0 = -1, words = 0;            // where it is in the plane buffer
+	};
+	plane_cache m_plane[2];
+	uint32_t m_plane_words = 0;
+	std::vector<uint8_t> m_vram = std::vector<uint8_t>(0x100000), m_cram = std::vector<uint8_t>(0x1000);
+	std::vector<uint8_t> m_prev_vram = std::vector<uint8_t>(0x100000);
+	// the wings' procedural texture for the current picture shape, and what it was made for (vdp2_draw's m_wing_tex)
+	std::vector<float> m_wing_tex;
+	std::vector<int> m_wing_key;
+};
+
+} // namespace stv

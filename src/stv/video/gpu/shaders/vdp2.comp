@@ -1,0 +1,1322 @@
+// VDP2 on the GPU: the GPU renderer's composition (src/video/gpu/gpu_render.cpp). Ours. One thread a fine pixel of
+// the picture, doing for that pixel what vdp2_draw.cpp (ours, after MAME 0.289's saturn_v.cpp and, where a quirk
+// flag is off, Sega's VDP2 manual and Mednafen, both read as documentation only) does for a line, function for
+// function: the back screen; NBG0-3 (MAME's tile-by-tile walk at scale 1, one continuous coordinate otherwise);
+// RBG0's parameters (per-line state worked out on the CPU, gpu_vdp2.cpp; per-dot coefficients here); the sprite layer
+// from VDP1's framebuffer; then either MAME's painter (priorities 1-7, each layer blending over what is painted) or
+// the hardware's mixer (the top two layers by priority).
+//  - K_COMPOSE: the picture by MAME's painter, into the output texture; K_MIX: by the hardware's mixer;
+//  - K_PLANE: one rotation parameter's pre-drawn plane (MAME's cached roz bitmap), a thread a dot;
+//  - K_WPLAN, K_WDOTS, K_WSHAPE, K_WBORROW, K_WFILL: the widescreen wings beside full-screen panels kept in the 4:3
+//    middle (vdp2_draw.cpp's plan_wing, find_period and wings_line), after the picture: see "widescreen wings".
+//
+// Built once per kernel by tools/gpu/shaders.sh into src/video/gpu/gpu_shaders.h; SDL_GPU's compute layout
+// (read-only storage buffers set 0, read-write storage textures then buffers set 1, uniforms set 2).
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#include "../gpu_shared.h"
+
+// (32 x 4: a SIMD group a row of 32 dots, the order the layers and the framebuffer lie in memory)
+layout(local_size_x = 32, local_size_y = 4, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer FR { v2frame F; };
+layout(set = 0, binding = 1, std430) readonly buffer DA { uint data[]; };   // VRAM, CRAM, registers (gpu_vdp2.h)
+layout(set = 0, binding = 2, std430) readonly buffer PN { uint pens[]; };
+layout(set = 0, binding = 3, std430) readonly buffer LN { int lines[]; };
+#if defined(K_WPLAN) || defined(K_WDOTS) || defined(K_WSHAPE) || defined(K_WBORROW) || defined(K_WFILL)
+#define K_WING
+#endif
+#if defined(K_COMPOSE) || defined(K_WING)
+#define PAINTER_CODE
+#endif
+#if defined(K_MIX) || defined(K_WING)
+#define MIXER_CODE
+#endif
+#if defined(K_COMPOSE) || defined(K_MIX) || defined(K_WING)
+#define K_PICTURE
+layout(set = 0, binding = 4, std430) readonly buffer PL { uint plane[]; };
+layout(set = 0, binding = 5, std430) readonly buffer FB { uint fb[]; };
+layout(set = 1, binding = 0, rgba8) uniform writeonly image2D outp;
+#if defined(K_WING)
+layout(set = 0, binding = 6, std430) readonly buffer WT { float wtex[]; };   // the wings' texture (gpu_vdp2.cpp)
+layout(set = 1, binding = 1, std430) buffer WP { int wplan[]; };            // a plan a fine line and side (V2_WP_WORDS)
+layout(set = 1, binding = 2, std430) buffer WE { uint wedge[]; };           // the panel layer's edge region (wtotal)
+layout(set = 1, binding = 3, std430) buffer WD { uint wdots[]; };           // the panel layer in the wing (wstride)
+#endif
+#else
+layout(set = 1, binding = 0, std430) buffer PLW { uint plane_out[]; };
+layout(set = 2, binding = 0, std140) uniform PP { int pl_rot, pl_word0, pl_prx, pl_pry; };
+#endif
+
+#define DATA_CRAM 0x20000u
+#define DATA_REGS 0x20400u
+
+const uint dot_msb = 1u << 24;
+const int dot_code_shift = 25;
+const uint dot_spr = 1u << 28;
+const uint dot_scc = 1u << 29;
+const uint dot_drawn = 1u << 30;
+const uint dot_clear = 1u << 31;
+
+const int blend_none = 0, blend_alpha = 1, blend_add = 2;
+const int f_cce = 1, f_coe = 2, f_cosel = 4, f_shaden = 8, f_doshad = 16, f_selfshad = 32, f_isrgb = 64, f_lce = 128, f_layercce = 256;
+
+bool quirk(uint q) { return (F.quirks & q) != 0u; }
+// v / n and v % n for v >= 0 and the scale n (1-8): one branch for the whole dispatch, a constant divisor in each
+int dn(int v)
+{
+	switch (F.n)
+	{
+	case 1: return v;
+	case 2: return v >> 1;
+	case 3: return v / 3;
+	case 4: return v >> 2;
+	case 5: return v / 5;
+	case 6: return v / 6;
+	case 7: return v / 7;
+	default: return v >> 3;
+	}
+}
+int mn(int v) { return v - dn(v) * F.n; }
+// the native x of picture dot f (widescreen: ml native dots left of the 4:3 picture's x 0)
+int nx(int f) { return dn(f) - F.ml; }
+// a tile layer by number (0-3 NBG0-3, 4 + i rotation parameter i's), read where it is: copying the record (and its
+// map table) into each thread costs far more than the reads
+#define LY(li) F.layer[li]
+
+// ---------------------------------------------------------------------------------------------------------------- memory
+
+uint R(int byte) { return data[DATA_REGS + uint((byte >> 1) & 0xff)] & 0xffffu; }
+uint bswap(uint w) { return (w >> 24) | ((w >> 8) & 0xff00u) | ((w << 8) & 0xff0000u) | (w << 24); }
+uint vram32(uint dword) { const uint a = (dword * 4u) & 0xffffcu; return a < 0x80000u ? bswap(data[a >> 2]) : 0u; }
+uint vbyte(uint a) { a &= 0xfffffu; return a < 0x80000u ? (data[a >> 2] >> ((a & 3u) * 8u)) & 0xffu : 0u; }
+uint vram16(uint byte) { byte &= 0xffffeu; return vbyte(byte) << 8 | vbyte(byte + 1u); }
+uint cram32(uint dword) { return dword >= 0x400u ? 0u : bswap(data[DATA_CRAM + dword]); }
+bool vram8mbit() { return (R(0x006) & 0x8000u) != 0u; }
+uint pen(uint i) { return pens[i] & 0xffffffu; }
+uint pen_msb(uint i) { return i < 2048u ? (pens[i] >> 24) & 1u : 0u; }
+
+int wadd(int a, int b) { return int(uint(a) + uint(b)); }
+int wmul(int a, int b) { return int(uint(a) * uint(b)); }
+int mul16(int a, int b) { return int((int64_t(a) * int64_t(b)) >> 16); }
+int64_t join64(int lo, int hi) { return int64_t((uint64_t(uint(hi)) << 32) | uint64_t(uint(lo))); }
+
+// ---------------------------------------------------------------------------------------------------------------- colour
+
+uint rgb(int r, int g, int b) { return uint(r) << 16 | uint(g) << 8 | uint(b); }
+int pal5(int v) { return (v << 3) | (v >> 2); }
+uint from555(uint d) { return rgb(pal5(int(d & 0x1fu)), pal5(int((d >> 5) & 0x1fu)), pal5(int((d >> 10) & 0x1fu))); }
+uint alpha_blend(uint d, uint s, int a)
+{
+	uint r = 0u;
+	for (int sh = 0; sh < 24; sh += 8) r |= ((((s >> sh) & 0xffu) * uint(a) + ((d >> sh) & 0xffu) * uint(256 - a)) >> 8) << sh;
+	return r;
+}
+uint add_blend(uint d, uint s)
+{
+	uint r = 0u;
+	for (int sh = 0; sh < 24; sh += 8) r |= min(((s >> sh) & 0xffu) + ((d >> sh) & 0xffu), 0xffu) << sh;
+	return r;
+}
+uint halve(uint p) { return (p >> 1) & 0x7f7f7fu; }
+uint avg2(uint a, uint b) { return ((a + b) - ((a ^ b) & 0x010101u)) >> 1; }
+uint put_blend(uint d, uint c, int blend, int alpha)
+{
+	if (blend == blend_alpha) return alpha_blend(d, c, alpha);
+	if (blend == blend_add) return add_blend(d, c);
+	return c;
+}
+int cc_alpha(int ccrt) { return ((0x1f - ccrt) * 0xff) / 0x1f; }
+
+// vdp2_draw: offset
+uint offset(uint c, int sel)
+{
+	const uint cr = R(sel != 0 ? 0x11a : 0x114), cg = R(sel != 0 ? 0x11c : 0x116), cb = R(sel != 0 ? 0x11e : 0x118);
+	const int neg = (sel != 0 && quirk(Q_OFFSET_B_OFF_BY_ONE)) ? 0xff : 0x100;
+	int v[3];
+	const uint reg[3] = uint[3](cr, cg, cb);
+	const int ch[3] = int[3](int((c >> 16) & 0xffu), int((c >> 8) & 0xffu), int(c & 0xffu));
+	for (int i = 0; i < 3; i++)
+	{
+		int x = ch[i];
+		x = (reg[i] & 0x100u) != 0u ? x - (neg - int(reg[i] & 0xffu)) : int(reg[i] & 0xffu) + x;
+		v[i] = clamp(x, 0, 0xff);
+	}
+	return rgb(v[0], v[1], v[2]);
+}
+
+// ---------------------------------------------------------------------------------------------------------------- windows
+
+bool w_en(uint w, int i) { return (w & (2u << i)) != 0u; }
+bool w_area(uint w, int i) { return (w & (16u << i)) != 0u; }
+bool w_any(uint w) { return (w & 0xeu) != 0u || (F.hw_mix != 0 && (w & 1u) != 0u); }
+
+// vdp2_draw: window_at (W0 and W1's spans for line y from the per-line table)
+bool window_at(uint w, int x, int y, bool sw)
+{
+	const int b = int(F.wl) + y * V2_WL_WORDS;
+	const int yin = lines[b + 4];
+	const bool in0 = (yin & 1) != 0 && x >= lines[b] && x <= lines[b + 1];
+	const bool in1 = (yin & 2) != 0 && x >= lines[b + 2] && x <= lines[b + 3];
+	if (F.hw_mix == 0)
+	{
+		const bool a = !w_en(w, 0) || (in0 == w_area(w, 0)), bb = !w_en(w, 1) || (in1 == w_area(w, 1));
+		return (w & 1u) != 0u ? (a || bb) : (a && bb);
+	}
+	const bool and_logic = (w & 1u) != 0u;
+	const bool h0 = w_en(w, 0) ? (in0 != w_area(w, 0)) : and_logic;
+	const bool h1 = w_en(w, 1) ? (in1 != w_area(w, 1)) : and_logic;
+	const bool h2 = w_en(w, 2) ? (sw != w_area(w, 2)) : and_logic;
+	const bool hidden = and_logic ? (h0 && h1 && h2) : (h0 || h1 || h2);
+	return !hidden;
+}
+// vdp2_draw: window
+bool window(uint w, int x, int y, bool sw)
+{
+	if (!w_any(w)) return true;
+	return window_at(w, x, y, sw);
+}
+
+// ---------------------------------------------------------------------------------------------------------------- tiles
+
+struct pattern { uint code, pal, pen_base, bits; int flip; };
+
+// vdp2_draw: map_page
+void map_page(int li, int x, int y, out int map, out int page)
+{
+	page = 0;
+	const int s = LY(li).tile_size != 0 ? 5 : 6;
+	if (LY(li).map_count == 4)
+	{
+		if ((LY(li).plane_size & 1) != 0) { page = (x >> s) & 1; map = (x >> (s + 1)) & 1; }
+		else map = (x >> s) & 1;
+		if ((LY(li).plane_size & 2) != 0) { page |= (y >> (s - 1)) & 2; map |= (y >> s) & 2; }
+		else map |= (y >> (s - 1)) & 2;
+	}
+	else
+	{
+		if ((LY(li).plane_size & 1) != 0) { page = (x >> s) & 1; map = (x >> (s + 1)) & 3; }
+		else map = (x >> s) & 3;
+		if ((LY(li).plane_size & 2) != 0) { page |= (y >> (s - 1)) & 2; map |= (y >> (s - 1)) & 12; }
+		else map |= (y >> (s - 2)) & 12;
+	}
+}
+
+// vdp2_draw: fetch (fade: the layer's colour offset through the palette, 0 for a pre-drawn plane)
+pattern fetch(int li, int x, int y, int fade)
+{
+	int map, page;
+	map_page(li, x, y, map, page);
+	const int nb = LY(li).base[map] + page * LY(li).pgsize_dwords;
+	const int offs = (y & (LY(li).pgtiles - 1)) * LY(li).pgtiles + (x & (LY(li).pgtiles - 1));
+	pattern p;
+	uint code, pal;
+	if (LY(li).pnd == 1)
+	{
+		uint d = vram32(uint(nb + offs / 2));
+		d = (offs & 1) != 0 ? (d & 0xffffu) : (d >> 16);
+		if (LY(li).cnsm == 1)
+		{
+			p.flip = 0;
+			if (LY(li).tile_size == 0) code = (d & 0x0fffu) + (uint(LY(li).spcn & 0x1c) << 10);
+			else code = ((d & 0x0fffu) << 2) + uint(LY(li).spcn & 3) + (uint(LY(li).spcn & 0x10) << 10);
+		}
+		else
+		{
+			p.flip = int((d & 0x0c00u) >> 10);
+			if (LY(li).tile_size == 0) code = (d & 0x03ffu) + (uint(LY(li).spcn) << 10);
+			else code = ((d & 0x03ffu) << 2) + uint(LY(li).spcn & 3) + (uint(LY(li).spcn & 0x1c) << 10);
+		}
+		if (LY(li).depth != 0) pal = (d & 0x7000u) >> 8;
+		else pal = ((d & 0xf000u) >> 12) + uint(LY(li).splt << 4);
+		p.bits = LY(li).pattern_bits;
+	}
+	else
+	{
+		const uint d = vram32(uint(nb + offs));
+		code = d & 0x7fffu;
+		pal = (d & 0x7f0000u) >> 16;
+		p.flip = int(d >> 30);
+		p.bits = (((d >> 29) & 1u) != 0u ? dot_spr : 0u) | (((d >> 28) & 1u) != 0u ? dot_scc : 0u);
+	}
+	pal += uint(LY(li).caos) << 4;
+	if ((fade & 1) != 0 && LY(li).pal_fade != 0) pal += (fade & 2) != 0 ? 0x100u : 0x80u;
+	if (LY(li).depth == 1)
+	{
+		pal >>= 4;
+		code &= 0x7fffu;
+		if (code == 0x7fffu) code--;
+	}
+	else if (LY(li).depth == 0) code &= 0x7fffu;
+	if (!vram8mbit()) code &= 0x3fffu;
+	p.code = code;
+	p.pal = pal;
+	p.pen_base = LY(li).depth == 1 ? (pal % 24u) * 256u : (pal % 384u) * 16u;
+	return p;
+}
+int spacing(int li) { return LY(li).depth == 1 ? 2 : 1; }
+
+// vdp2_draw: dot and colour
+uint tdot(int li, uint code, int idx)
+{
+	const uint e = (code & 0x7fffu) + uint(idx >> 6), i = uint(idx & 63);
+	if (LY(li).depth == 1) return vbyte(e * 32u + i);
+	const uint b = vbyte(e * 32u + i / 2u);
+	return (i & 1u) != 0u ? (b & 0x0fu) : (b >> 4);
+}
+uint colour(int li, pattern p, uint code, int idx)
+{
+	const uint d = tdot(li, code, idx);
+	if (d == 0u && LY(li).opaque == 0) return dot_clear;
+	const uint pn = p.pen_base + d;
+	return pen(pn) | (pen_msb(pn) != 0u ? dot_msb : 0u) | (((d >> 1) & 7u) << dot_code_shift) | p.bits | dot_drawn;
+}
+
+#if defined(K_PLANE)
+// one dot of a pre-drawn rotation plane (vdp2_draw: plane_row), with the layer unfaded
+void main()
+{
+	const int px = int(gl_GlobalInvocationID.x), py = int(gl_GlobalInvocationID.y);
+	if (px >= pl_prx || py >= pl_pry) return;
+	const int li = 4 + pl_rot;
+	const int cs = LY(li).tile_size != 0 ? 16 : 8;
+	const int csh = cs == 16 ? 4 : 3;
+	const int tx = px >> csh, ty = py >> csh;
+	const pattern p = fetch(li, tx, ty, 0);
+	const int sy = (p.flip & 2) != 0 ? cs - 1 - (py & (cs - 1)) : py & (cs - 1);
+	const int sx = (p.flip & 1) != 0 ? cs - 1 - (px & (cs - 1)) : px & (cs - 1);
+	const uint code = p.code + uint(LY(li).tile_size != 0 ? ((sx >> 3) + 2 * (sy >> 3)) * spacing(li) : 0);
+	const uint c = colour(li, p, code, (sy & 7) * 8 + (sx & 7));
+	plane_out[uint(pl_word0) + uint(py) * uint(pl_prx) + uint(px)] = (c & dot_clear) != 0u ? 0u : c;
+}
+#endif
+
+#if defined(K_PICTURE)
+
+// one fine dot of a tile layer (vdp2_draw: tiles_line, tiles_mame, tiles_fine), inside a clip rectangle (native
+// coordinates): the packed dot, or dot_clear
+uint tile_dot(int li, int f, int fy, ivec4 clip, bool sw, bool free_)
+{
+	const int n = F.n;
+	const int y = dn(fy);
+	if (LY(li).lines < 0 || y < clip.z || y > clip.w) return dot_clear;
+	// widescreen: past the 4:3 edges, except for layers kept to the 4:3 middle (HUDs)
+	const bool hud = LY(li).hud != 0 && !free_;   // (free_: a kept layer drawn on past the edges, for the wings)
+	const int x0 = max(hud ? 0 : -F.ml, clip.x), x1 = min(hud ? F.width - 1 : F.width - 1 + F.mr, clip.y);
+	if (x0 > x1) return dot_clear;
+	const int lt = LY(li).lines + y * V2_LS_WORDS;
+	const uint ix = uint(lines[lt + 2]);
+	const bool win = w_any(LY(li).win);
+	if (n == 1 && quirk(Q_NBG_TILE_BY_TILE))
+	{
+		// MAME's tile-by-tile walk: the cell holding x, each cell's screen position rounded on its own
+		const int x = f - F.ml;
+		if (x < x0 || x > x1 || lines[lt + 5] != 0) return dot_clear;
+		const int64_t tsx = int64_t(lines[lt + 6]), dx0 = int64_t(lines[lt + 7]);
+		const int64_t first_c = int64_t(lines[lt + 8]);
+		const int ty = lines[lt + 9], suby = lines[lt + 10], hy = lines[lt + 11], ky = lines[lt + 12];
+		const uint incy = uint(lines[lt + 13]);
+		if (tsx <= 0l) return dot_clear;
+		// the cell holding x: the last whose left edge, (dx0 + c * tsx) >> 16, is at or before x (the CPU walks to it;
+		// zoomed far out a cell is a sliver of a dot, so it can be thousands of cells on)
+		const int64_t num = ((int64_t(x) + 1l) << 16) - dx0 - 1l;
+		int64_t c = num >= 0l ? num / tsx : -((-num + tsx - 1l) / tsx);
+		// (widescreen: columns left of the map's first one on screen too, the map repeating, when the line starts left
+		// of 0)
+		const bool floor0 = x0 >= 0;
+		if (floor0 && c < 0l) c = 0l;
+		const int sx = int((dx0 + c * tsx) >> 16);
+		if (sx > x) return dot_clear;
+		const int wx = int(((dx0 + (c + 1l) * tsx) >> 16) - int64_t(sx));
+		const int tx = int(c >> LY(li).tile_size), subx = int(c & int64_t(LY(li).tile_size));
+		if (int64_t(tx) >= first_c + int64_t(LY(li).mptiles_x)) return dot_clear;
+		if (win && !window(LY(li).win, x, y, sw)) return dot_clear;
+		const pattern p = fetch(li, tx, ty, LY(li).fade);
+		const int fx = p.flip & 1, fyy = (p.flip >> 1) & 1;
+		const uint code = p.code + uint(LY(li).tile_size != 0 ? ((subx ^ fx) + 2 * (suby ^ fyy)) * spacing(li) : 0);
+		const int row = (fyy != 0 ? wmul(hy - 1 - ky, int(incy)) : wmul(ky, int(incy))) >> 16;
+		const int k = x - sx;
+		const int col = (fx != 0 ? wmul(wx - 1 - k, int(ix)) : wmul(k, int(ix))) >> 16;
+		return colour(li, p, code, row * 8 + col);
+	}
+	if (ix == 0u || LY(li).incy == 0) return dot_clear;
+	const int fl = f - F.ml * n;   // the fine dot counted from native x 0 (negative left of it)
+	if (fl < x0 * n || fl > x1 * n + n - 1) return dot_clear;
+	if (win && !window(LY(li).win, nx(f), y, sw)) return dot_clear;
+	// (the map y of this fine line: incy * (mn(fy)) is below 2^22, so 32 bits do; the step a fine dot is the line's)
+	const int my = lines[lt + 4] + int(uint(LY(li).incy) * uint(mn(fy))) / n;
+	const int cs = LY(li).tile_size != 0 ? 16 : 8;
+	const int mys = (my >> 16) & (LY(li).maph - 1);
+	const int csh = cs == 16 ? 4 : 3;
+	const int ty = mys >> csh, py = mys & (cs - 1);
+	const int64_t pos = (int64_t(lines[lt + 3]) << 16) + join64(lines[lt + 14], lines[lt + 15]) * int64_t(fl);
+	const int mxs = int((pos >> 32) & int64_t(LY(li).mapw - 1));
+	const int tx = mxs >> csh;
+	const pattern p = fetch(li, tx, ty, LY(li).fade);
+	const int sy = (p.flip & 2) != 0 ? cs - 1 - py : py;
+	const int px = mxs & (cs - 1);
+	const int sx = (p.flip & 1) != 0 ? cs - 1 - px : px;
+	const uint code = p.code + uint(LY(li).tile_size != 0 ? ((sx >> 3) + 2 * (sy >> 3)) * spacing(li) : 0);
+	return colour(li, p, code, (sy & 7) * 8 + (sx & 7));
+}
+
+// ---------------------------------------------------------------------------------------------------------------- rotation
+
+const int rot_nothing = 0, rot_coeff_off = 1, rot_dot = 2;
+
+// vdp2_draw: coeff (one entry; the per-line ones were read on the CPU)
+bool coeff_entry(int ri, uint idx, out int v)
+{
+	const v2rot r = F.rot[ri];
+	bool msb;
+	if (r.coeff_size == 0)
+	{
+		const uint a = uint(r.coeff_offset) + idx * 4u;
+		uint c = r.coeff_cram != 0 ? cram32(a / 4u) : vram32(a / 4u);
+		msb = (c & 0x80000000u) != 0u;
+		if ((c & 0x00800000u) != 0u) c |= 0xff000000u; else c &= 0x007fffffu;
+		v = int(c);
+	}
+	else
+	{
+		const uint a = uint(r.coeff_offset) + idx * 2u;
+		uint c = r.coeff_cram != 0 ? cram32(a / 4u) : vram32(a / 4u);
+		if ((a & 2u) == 0u) c >>= 16;
+		c &= 0xffffu;
+		msb = (c & 0x8000u) != 0u;
+		if ((c & 0x4000u) != 0u) c |= 0xffff8000u; else c &= 0x3fffu;
+		v = int(c << 6);
+	}
+	return !msb;
+}
+void set_coeff(int mode, int c, inout int kx, inout int ky, inout int xp)
+{
+	if (mode == 0) { kx = c; ky = c; }
+	else if (mode == 1) kx = c;
+	else if (mode == 2) ky = c;
+	else xp = c;
+}
+
+// vdp2_draw: plane_dot (no pre-drawn plane: the dot straight from the map)
+uint plane_dot(int ri, int px, int py)
+{
+	const int li = 4 + ri;
+	const int cs = LY(li).tile_size != 0 ? 16 : 8;
+	const int csh = cs == 16 ? 4 : 3;
+	const int tx = px >> csh, ty = py >> csh;
+	const pattern p = fetch(li, tx, ty, 0);
+	const int sx = (p.flip & 1) != 0 ? cs - 1 - (px & (cs - 1)) : px & (cs - 1), sy = (p.flip & 2) != 0 ? cs - 1 - (py & (cs - 1)) : py & (cs - 1);
+	const uint code = p.code + uint(LY(li).tile_size != 0 ? ((sx >> 3) + 2 * (sy >> 3)) * spacing(li) : 0);
+	const uint c = colour(li, p, code, (sy & 7) * 8 + (sx & 7));
+	return (c & dot_clear) != 0u ? 0u : c;
+}
+bool plane_shows(uint pix, int opaque)
+{
+	if (quirk(Q_ROZ_BLACK_TRANSPARENT)) return opaque != 0 || (pix & 0xffffffu) != 0u;
+	return (pix & dot_drawn) != 0u;
+}
+
+// a rotation parameter's per-line state (v2rotline) for fine line fy
+#define RL(ri, fy, k) lines[F.rot[ri].rows + (fy) * 16 + (k)]
+
+// vdp2_draw: rot_sample
+int rot_sample(int ri, int f, int fy, out uint pix)
+{
+	pix = 0u;
+	const int n = F.n;
+	int x, yv;
+	if (RL(ri, fy, 11) == 0)
+	{
+		if (RL(ri, fy, 0) != 0) return rot_coeff_off;
+		const int xs = RL(ri, fy, 7), ys = RL(ri, fy, 8);
+		if (n == 1) { x = wadd(xs, wmul(f, RL(ri, fy, 9))); yv = wadd(ys, wmul(f, RL(ri, fy, 10))); }
+		else
+		{
+			const int64_t sx64 = join64(RL(ri, fy, 12), RL(ri, fy, 13)), sy64 = join64(RL(ri, fy, 14), RL(ri, fy, 15));
+			x = int(((int64_t(xs) << 16) + sx64 * int64_t(f)) >> 16);
+			yv = int(((int64_t(ys) << 16) + sy64 * int64_t(f)) >> 16);
+		}
+	}
+	else
+	{
+		const int hs = (F.hres & 2) != 0 ? 1 : 0;
+		const uint kline = uint(RL(ri, fy, 6));
+		int kx = RL(ri, fy, 3), ky = RL(ri, fy, 4), xp = RL(ri, fy, 5);
+		int c, hh;
+		if (n == 1)
+		{
+			const uint pos = kline + uint(wmul(F.rot[ri].dkax, f));
+			int v0;
+			if (!coeff_entry(ri, pos >> 16, v0)) return rot_coeff_off;
+			c = v0;
+			hh = (f >> hs) << 16;
+		}
+		else
+		{
+			const int64_t kstep = join64(F.rot[ri].kstep_lo, F.rot[ri].kstep_hi);
+			const uint pos = uint(((int64_t(kline) << 16) + kstep * int64_t(f)) >> 16);
+			const uint idx = pos >> 16;
+			int v0, v1;
+			const bool ok0 = coeff_entry(ri, idx, v0);
+			const bool ok1 = coeff_entry(ri, idx + 1u, v1);
+			const uint frac = pos & 0xffffu;
+			if (ok0 && ok1) c = int(int64_t(v0) + ((int64_t(v1 - v0) * int64_t(frac)) >> 16));
+			else if (frac < 0x8000u) { if (!ok0) return rot_coeff_off; c = v0; }
+			else { if (!ok1) return rot_coeff_off; c = v1; }
+			hh = int((join64(F.hstep_lo, F.hstep_hi) * int64_t(f)) >> 16);
+		}
+		set_coeff(F.rot[ri].coeff_mode, c, kx, ky, xp);
+		x = wadd(mul16(kx, wadd(RL(ri, fy, 1), mul16(F.rot[ri].dx, hh))), xp);
+		yv = wadd(mul16(ky, wadd(RL(ri, fy, 2), mul16(F.rot[ri].dy, hh))), F.rot[ri].yp);
+	}
+	const int px = x >> 16, py = yv >> 16;
+	if ((px & F.rot[ri].clipxmask) != 0 || (py & F.rot[ri].clipymask) != 0) return rot_nothing;
+	const int prx = F.rot[ri].prx, pry = F.rot[ri].pry;
+	if (F.rot[ri].plane >= 0) pix = plane[uint(F.rot[ri].plane) + uint(py & (pry - 1)) * uint(prx) + uint(px & (prx - 1))];
+	else pix = plane_dot(ri, px & (prx - 1), py & (pry - 1));
+	if (!plane_shows(pix, LY(4 + ri).opaque)) return rot_nothing;
+	return rot_dot;
+}
+
+// vdp2_draw: rot_mask, for one dot: does the parameter's window let it through?
+bool rot_mask(int ri, int f, int fy, bool sw)
+{
+	if (RL(ri, fy, 11) != 0 && quirk(Q_ROZ_COEFFICIENT_QUIRKS)) return true;
+	const uint a = F.rot[ri].roz_win, b = F.rot[ri].rp_win;
+	const bool mode3 = F.rot[ri].mode3 != 0;
+	const bool wa = w_any(a);
+	const bool wb = mode3 && (F.rot[ri].rp == 2 || w_any(b));
+	if (!wa && !wb) return true;
+	const int y = dn(fy), x = nx(f);
+	bool m = true;
+	if (wa) m = m && window_at(a, x, y, sw);
+	if (mode3)
+	{
+		const bool invert = F.rot[ri].rp == 2;
+		if (!w_any(b)) { if (invert) m = false; }
+		else m = m && (window_at(b, x, y, sw) != invert);
+	}
+	return m;
+}
+
+// one fine dot of a rotation parameter (vdp2_draw: rot_line / rot_run): true with the packed dot, false for none.
+// unrotated: the layer drawn as a plain tile map (blend by L, not by the parameter)
+bool rot_pixel(int ri, int f, int fy, bool sw, out uint pix)
+{
+	pix = 0u;
+	if (F.rot[ri].skip != 0) return false;
+	if (F.rot[ri].rotated == 0)
+	{
+		if (F.rot[ri].mode3 != 0 && F.rot[ri].rp == 2) return false;
+		const uint c = tile_dot(4 + ri, f, fy, ivec4(F.rot[ri].win_x0, F.rot[ri].win_x1, F.rot[ri].win_y0, F.rot[ri].win_y1), sw, false);
+		if ((c & dot_clear) != 0u) return false;
+		pix = c;
+		return true;
+	}
+	const int fbk = F.rot[ri].fallback;
+	if (!rot_mask(ri, f, fy, sw)) return false;
+	const int fl = f - F.ml * F.n;   // (the line's dot counted from native x 0, negative left of it)
+	int got = rot_sample(ri, fl, fy, pix);
+	if (got == rot_coeff_off && fbk >= 0 && rot_mask(fbk, f, fy, sw)) got = rot_sample(fbk, fl, fy, pix);
+	return got == rot_dot;
+}
+
+// ---------------------------------------------------------------------------------------------------------------- sprites
+
+// the displayed VDP1 framebuffer's word at fine (f, fy) (vdp2_draw: sprite_fb_line, sprite_fb_x; vdp1_draw: line)
+uint sprite_src(int f, int fy)
+{
+	const int n = F.n;
+	int fby = fy;
+	if (F.spr.interlace_fb != 0) fby = (((dn(fy)) >> 1) * n) + mn(fy);
+	const int yy = fby < F.spr.fb_lines ? fby : mn(fby);
+	// the framebuffer column (in VDP1's stored line, its margin first) of picture dot f
+	const int fx = F.spr.double_x != 0 ? ((nx(f) >> 1) + F.spr.fb_cap) * n + mn(f) : f + (F.spr.fb_cap - F.ml) * n;
+	return fb[uint(F.fb_word0) + uint(yy) * uint(F.spr.fb_stride) + uint(fx)] & 0xffffu;
+}
+
+struct sprite_dot { int pr, cc; uint dc; bool nshad, sd; };
+sprite_dot decode_sprite(int type, uint src)
+{
+	sprite_dot d;
+	int prs = 0, prm = 0, ccs = 0, ccm = 0;
+	uint dcm = 0xffu;
+	d.sd = false;
+	switch (type)
+	{
+	case 0x0: prs = 14; prm = 3; ccs = 11; ccm = 7; dcm = 0x7ffu; break;
+	case 0x1: prs = 13; prm = 7; ccs = 11; ccm = 3; dcm = 0x7ffu; break;
+	case 0x2: prs = 14; prm = 1; ccs = 11; ccm = 7; dcm = 0x7ffu; d.sd = (src >> 15) != 0u; break;
+	case 0x3: prs = 13; prm = 3; ccs = 11; ccm = 3; dcm = 0x7ffu; d.sd = (src >> 15) != 0u; break;
+	case 0x4: prs = 13; prm = 3; ccs = 10; ccm = 7; dcm = 0x3ffu; d.sd = (src >> 15) != 0u; break;
+	case 0x5: prs = 12; prm = 7; ccs = 11; ccm = 1; dcm = 0x7ffu; d.sd = (src >> 15) != 0u; break;
+	case 0x6: prs = 12; prm = 7; ccs = 10; ccm = 3; dcm = 0x3ffu; d.sd = (src >> 15) != 0u; break;
+	case 0x7: prs = 12; prm = 7; ccs = 9; ccm = 7; dcm = 0x1ffu; d.sd = (src >> 15) != 0u; break;
+	case 0x8: prs = 7; prm = 1; ccs = 0; ccm = 0; dcm = 0x7fu; break;
+	case 0x9: prs = 7; prm = 1; ccs = 6; ccm = 1; dcm = 0x3fu; break;
+	case 0xa: prs = 6; prm = 3; ccs = 0; ccm = 0; dcm = 0x3fu; break;
+	case 0xb: prs = 0; prm = 0; ccs = 6; ccm = 3; dcm = 0x3fu; break;
+	case 0xc: prs = 7; prm = 1; ccs = 0; ccm = 0; dcm = 0xffu; break;
+	case 0xd: prs = 7; prm = 1; ccs = 6; ccm = 1; dcm = 0xffu; break;
+	case 0xe: prs = 6; prm = 3; ccs = 0; ccm = 0; dcm = 0xffu; break;
+	default: prs = 0; prm = 0; ccs = 6; ccm = 3; dcm = 0xffu; break;
+	}
+	d.pr = int(src >> prs) & prm; d.cc = int(src >> ccs) & ccm; d.dc = src & dcm; d.nshad = d.dc == dcm - 1u;
+	return d;
+}
+
+#if defined(PAINTER_CODE)
+// vdp2_draw: sprite_scan, for one dot
+int sprite_prio(uint pix, int f, int fy)
+{
+	const int n = F.n, y = dn(fy);
+	int pr = ((pix & 0x8000u) != 0u && F.spr.color_mode != 0) ? F.spr.prio[0] : F.spr.prio[(pix >> F.spr.pshift) & uint(F.spr.pmask)];
+	const bool windows = w_en(F.spr.win, 0) || w_en(F.spr.win, 1);
+	if (windows && !window(F.spr.win, F.spr.double_x != 0 ? nx(f) >> 1 : nx(f), F.spr.interlace_fb != 0 ? y >> 1 : y, false)) pr = 0;
+	return pr;
+}
+
+
+// vdp2_draw: sprite_line, for one dot of priority pri (owner: who painted the dot below, for the hardware shadows)
+uint sprite_paint(uint d, uint pix, int pri, inout int owner)
+{
+	const uint spctl = R(0x0e0), cccr = R(0x0ec), sdctl = R(0x0e2);
+	const int caos = int((R(0x0e6) >> 4) & 7u);
+	const bool ccmd = (cccr & 0x100u) != 0u;
+	int alpha_enabled = 0;
+	uint shadow = uint(F.spr.shadow);
+	if ((cccr & 0x40u) != 0u)
+	{
+		const int ccn = int((spctl >> 8) & 7u);
+		switch ((spctl >> 12) & 3u)
+		{
+		case 0u: if (pri <= ccn) alpha_enabled = 1; break;
+		case 1u: if (pri == ccn) alpha_enabled = 1; break;
+		case 2u: if (pri >= ccn) alpha_enabled = 1; break;
+		default: alpha_enabled = 2; shadow = 0u; break;
+		}
+	}
+	const uint offset_pal = uint(F.spr.offset_pal);
+	if ((pix & 0x8000u) != 0u && F.spr.color_mode != 0)
+	{
+		if (alpha_enabled == 0 && (spctl & 0x10u) != 0u && pix == 0x8000u) return d;
+		uint c = from555(pix);
+		if (offset_pal != 0u) c = offset(c, int((R(0x112) >> 6) & 1u));
+		if (alpha_enabled == 0) d = c;
+		else d = ccmd ? add_blend(d, c) : alpha_blend(d, c, cc_alpha(F.spr.ccr[0]));
+		owner = 6;
+		return d;
+	}
+	if (!quirk(Q_SPRITE_SHADOW_HALVES_PAINTED))
+	{
+		const uint src = (F.spr.type & 8) != 0 ? (pix & 0xffu) : pix;
+		const sprite_dot sd = decode_sprite(F.spr.type, src);
+		const bool can_shadow = F.track_owner != 0u && ((sdctl >> owner) & 1u) != 0u;
+		if (sd.nshad) { if (can_shadow) d = halve(d); return d; }
+		bool self = false;
+		if (sd.sd && (spctl & 0x10u) == 0u)
+		{
+			if ((src & 0x7fffu) == 0u) { if ((sdctl & 0x100u) != 0u && can_shadow) d = halve(d); return d; }
+			self = true;
+		}
+		if (src == 0u) return d;
+		const uint pn = ((sd.dc + (uint(caos) << 8)) & 0x7ffu) + offset_pal;
+		int ccr = alpha_enabled != 0 ? F.spr.ccr[sd.cc] : 0;
+		if (alpha_enabled == 2 && (pix & 0x8000u) == 0u) ccr = 0;
+		if (ccr > 0) d = ccmd ? add_blend(d, pen(pn)) : alpha_blend(d, pen(pn), cc_alpha(ccr));
+		else d = pen(pn);
+		if (self) d = halve(d);
+		owner = 6;
+		return d;
+	}
+	const uint colormask = uint(F.spr.colormask);
+	if (alpha_enabled == 0)
+	{
+		if ((pix & 0x8000u) != 0u && (sdctl & 0x100u) != 0u) d = halve(d);
+		else
+		{
+			pix &= colormask;
+			if (pix == colormask - 1u) { if ((sdctl & 0x3fu) != 0u) d = halve(d); }
+			else if (pix != 0u)
+			{
+				pix = ((pix + (uint(caos) << 8)) & 0x7ffu) + offset_pal;
+				d = pen(pix);
+			}
+		}
+	}
+	else
+	{
+		int ccr = F.spr.ccr[(pix >> F.spr.cshift) & uint(F.spr.cmask)];
+		if (alpha_enabled == 2 && (pix & 0x8000u) == 0u) ccr = 0;
+		pix &= colormask;
+		if (pix == colormask - 1u) { if ((sdctl & 0x3fu) != 0u) d = halve(d); }
+		else if (pix != 0u)
+		{
+			pix = ((pix + (uint(caos) << 8)) & 0x7ffu) + offset_pal;
+			if (ccr > 0) d = ccmd ? add_blend(d, pen(pix)) : alpha_blend(d, pen(pix), cc_alpha(ccr));
+			else d = pen(pix);
+		}
+	}
+	if ((pix & shadow) != 0u && (pix & ~shadow) != 0u) d = halve(d);
+	owner = 6;   // (who painted last: the widescreen wings ask)
+	return d;
+}
+
+#endif
+
+#if defined(MIXER_CODE)
+// ---------------------------------------------------------------------------------------------------------------- the hardware mixer
+
+struct hdot { uint rgb; int prio, ratio, flags; };
+
+// vdp2_draw: make_dot
+hdot make_dot(int li, uint c)
+{
+	hdot h;
+	h.rgb = c & 0xffffffu;
+	h.ratio = LY(li).ratio;
+	h.flags = LY(li).flags;
+	h.prio = LY(li).prio;
+	if (LY(li).priomode == 0 && LY(li).ccmode == 0) return h;
+	const bool sfmatch = ((uint(LY(li).sfcode) >> ((c >> dot_code_shift) & 7u)) & 1u) != 0u;
+	int pr = LY(li).prio;
+	if (LY(li).priomode == 1) pr = (pr & ~1) | ((c & dot_spr) != 0u ? 1 : 0);
+	else if (LY(li).priomode == 2) pr = (pr & ~1) | ((c & dot_spr) != 0u && sfmatch ? 1 : 0);
+	h.prio = pr;
+	bool cce = false;
+	if (LY(li).ccmode == 1) cce = (c & dot_scc) != 0u;
+	else if (LY(li).ccmode == 2) cce = (c & dot_scc) != 0u && sfmatch;
+	else if (LY(li).ccmode == 3) cce = (c & dot_msb) != 0u;
+	if (cce) h.flags |= f_cce;
+	return h;
+}
+
+// vdp2_draw: sprite_hdot
+hdot sprite_hdot(uint src, out bool swbit)
+{
+	const uint spctl = R(0x0e0), cccr = R(0x0ec), sdctl = R(0x0e2);
+	const bool winen = (spctl & 0x10u) != 0u, cce_layer = (cccr & 0x40u) != 0u;
+	const int cond = int((spctl >> 12) & 3u), ccn = int((spctl >> 8) & 7u), caos = int((R(0x0e6) >> 4) & 7u);
+	const int type = F.spr.type;
+	hdot h;
+	h.rgb = 0u; h.prio = 0; h.ratio = 0; h.flags = 0;
+	if ((R(0x110) & 0x40u) != 0u) h.flags |= f_coe;
+	if ((R(0x112) & 0x40u) != 0u) h.flags |= f_cosel;
+	if ((R(0x0e8) & 0x20u) != 0u) h.flags |= f_lce;
+	if (cce_layer) h.flags |= f_layercce;
+	bool tp = false, sd = false;
+	int pr = 0, cc = 0;
+	if (F.spr.color_mode != 0 && (src & 0x8000u) != 0u)
+	{
+		h.rgb = from555(src);
+		h.flags |= f_isrgb;
+		if (cce_layer && cond == 3) h.flags |= f_cce;
+		if ((type & 8) != 0) tp = (src & 0xffu) == 0u;
+		else if (winen && type >= 2 && type <= 7) tp = (src & 0x7fffu) == 0u;
+	}
+	else
+	{
+		if ((type & 8) != 0) src &= 0xffu;
+		tp = src == 0u;
+		const sprite_dot d = decode_sprite(type, src);
+		pr = d.pr; cc = d.cc; sd = d.sd;
+		const uint pn = (uint(caos << 8) + d.dc) & 0x7ffu;
+		h.rgb = pen(pn);
+		if (cce_layer && cond == 3 && pen_msb(pn) != 0u) h.flags |= f_cce;
+		if (d.nshad) h.flags |= f_doshad;
+		else if (winen) { if (type >= 2 && type <= 7) tp = (src & 0x7fffu) == 0u; }
+		else if (sd)
+		{
+			if ((src & 0x7fffu) != 0u) h.flags |= f_selfshad;
+			else if ((sdctl & 0x100u) != 0u) h.flags |= f_doshad;
+			else tp = true;
+		}
+	}
+	h.prio = tp ? 0 : F.spr.prio[pr];
+	h.ratio = F.spr.ccr[cc];
+	if (cce_layer)
+	{
+		const int p = F.spr.prio[pr];
+		if ((cond == 0 && p <= ccn) || (cond == 1 && p == ccn) || (cond == 2 && p >= ccn)) h.flags |= f_cce;
+	}
+	swbit = winen && sd;
+	return h;
+}
+
+// vdp2_draw: mix_line, for one dot
+uint mix(int f, int fy, hdot lay[6], bool sw)
+{
+	const int y = dn(fy);
+	const uint cccr = R(0x0ec);
+	const bool ccmd = (cccr & 0x100u) != 0u, ccrtmd = (cccr & 0x200u) != 0u, excc = (cccr & 0x400u) != 0u;
+	const int crmd = int((R(0x00e) >> 12) & 3u);
+	hdot back;
+	back.rgb = uint(lines[int(F.back) + y * V2_BACK_WORDS + 1]);
+	back.flags = f_isrgb;
+	back.prio = 0;
+	if ((R(0x110) & 0x20u) != 0u) back.flags |= f_coe;
+	if ((R(0x112) & 0x20u) != 0u) back.flags |= f_cosel;
+	if ((R(0x0e2) & 0x20u) != 0u) back.flags |= f_shaden;
+	back.ratio = int((R(0x10e) >> 8) & 0x1fu);
+	hdot lc;
+	lc.rgb = 0u; lc.prio = 0; lc.ratio = 0; lc.flags = 0;
+	const bool lce_any = (R(0x0e8) & 0x3fu) != 0u;
+	if (lce_any) { lc.rgb = uint(lines[int(F.back) + y * V2_BACK_WORDS + 2]); lc.ratio = int(R(0x10e) & 0x1fu); }
+	const uint ccw_raw = (R(0x0d6) >> 8) & 0xffu;
+	// (window_of with the sprite window: logic bit 7, W0 bits 0-1, W1 2-3, SW 4-5)
+	uint ccw = (ccw_raw >> 7) & 1u;
+	if (((ccw_raw >> 1) & 1u) != 0u) ccw |= 2u;
+	if ((ccw_raw & 1u) != 0u) ccw |= 16u;
+	if (((ccw_raw >> 3) & 1u) != 0u) ccw |= 4u;
+	if (((ccw_raw >> 2) & 1u) != 0u) ccw |= 32u;
+	if (((ccw_raw >> 5) & 1u) != 0u) ccw |= 8u;
+	if (((ccw_raw >> 4) & 1u) != 0u) ccw |= 64u;
+	const bool ccw_on = (ccw & 0xfu) != 0u;
+	hdot nulldot;
+	nulldot.rgb = 0u; nulldot.prio = 0; nulldot.ratio = 0; nulldot.flags = 0;
+	const uint back_out = (back.flags & f_coe) != 0 ? offset(back.rgb, (back.flags & f_cosel) != 0 ? 1 : 0) : back.rgb;
+	// the top layer: priority * 8 + layer, later layers winning ties
+	int best = 0;
+	for (int l = 0; l < 6; l++) { const int key = lay[l].prio != 0 ? lay[l].prio * 8 + l : 0; best = max(best, key); }
+	if (best == 0) return back_out;
+	{
+		const hdot t = lay[best & 7];
+		if ((t.flags & (f_cce | f_doshad | f_coe | f_selfshad)) == 0) return t.rgb;
+	}
+	// the candidates, best first
+	int keys[6], order[6];
+	int no = 0;
+	for (int l = 0; l < 6; l++)
+	{
+		if (lay[l].prio == 0) continue;
+		keys[no] = lay[l].prio * 8 + l;
+		order[no++] = l;
+	}
+	for (int i = 1; i < no; i++)
+		for (int j = i; j > 0 && keys[j] > keys[j - 1]; j--)
+		{
+			const int tk = keys[j]; keys[j] = keys[j - 1]; keys[j - 1] = tk;
+			const int to = order[j]; order[j] = order[j - 1]; order[j - 1] = to;
+		}
+	hdot cand[8];
+	int nc = 0;
+	for (int i = 0; i < no; i++) cand[nc++] = lay[order[i]];
+	const int back_at = nc;
+	cand[nc++] = back;
+	cand[nc++] = nulldot;
+	int at = 0;
+	hdot top = cand[at++];
+	bool doshad = false;
+	if ((top.flags & f_doshad) != 0)
+	{
+		if (at < nc) top = cand[at++];
+		doshad = true;
+	}
+	uint out_c = top.rgb;
+	bool cce = (top.flags & f_cce) != 0;
+	if (cce && ccw_on && !window_at(ccw, nx(f), y, sw)) cce = false;
+	if (cce)
+	{
+		hdot sec, third;
+		while (at < nc && (cand[at].flags & f_doshad) != 0 && at != back_at) at++;
+		sec = at < nc ? cand[at++] : nulldot;
+		while (at < nc && (cand[at].flags & f_doshad) != 0 && at != back_at) at++;
+		third = at < nc ? cand[at++] : nulldot;
+		if ((top.flags & f_lce) != 0 && lce_any)
+		{
+			third = sec;
+			sec = lc;
+		}
+		else if (excc && (sec.flags & f_layercce) != 0)
+		{
+			if (crmd == 0 || (third.flags & f_isrgb) != 0) sec.rgb = avg2(sec.rgb, third.rgb);
+		}
+		if (ccmd) out_c = add_blend(top.rgb, sec.rgb);
+		else
+		{
+			const int fore = (ccrtmd ? sec.ratio : top.ratio) ^ 0x1f, rest = 32 - fore;
+			uint o = 0u;
+			for (int sh = 0; sh < 24; sh += 8) o |= (((((top.rgb >> sh) & 0xffu) * uint(fore) + ((sec.rgb >> sh) & 0xffu) * uint(rest)) >> 5) & 0xffu) << sh;
+			out_c = o;
+		}
+	}
+	if ((top.flags & f_coe) != 0) out_c = offset(out_c, (top.flags & f_cosel) != 0 ? 1 : 0);
+	if ((doshad && (top.flags & f_shaden) != 0) || (top.flags & f_selfshad) != 0) out_c = halve(out_c);
+	return out_c;
+}
+
+#endif
+
+// ---------------------------------------------------------------------------------------------------------------- the picture
+
+#if defined(MIXER_CODE)
+// the hardware mixer's dot (keep: the top layer is an NBG kept to the 4:3 middle, for the wings)
+uint compose_mix(int f, int fy, out bool keep)
+{
+	const int n = F.n, y = dn(fy);
+	const ivec4 noclip = ivec4(-(1 << 30), 1 << 30, 0, 1 << 30);
+	// layers in mixer order: NBG3, NBG2, NBG1, NBG0, RBG0, sprites
+	hdot lay[6];
+	for (int l = 0; l < 6; l++) { lay[l].rgb = 0u; lay[l].prio = 0; lay[l].ratio = 0; lay[l].flags = 0; }
+	bool sw;
+	{
+		const uint src = sprite_src(f, fy);
+		lay[5] = sprite_hdot(src, sw);
+		if (w_any(F.spr.win) && !window(F.spr.win, F.spr.double_x != 0 ? nx(f) >> 1 : nx(f), F.spr.interlace_fb != 0 ? y >> 1 : y, sw)) lay[5].prio = 0;
+	}
+	for (int k = 3; k >= 0; k--)
+	{
+		if (LY(k).enabled == 0 || (k == 0 && F.rbg1 != 0)) continue;
+		const uint c = tile_dot(k, f, fy, noclip, sw, false);
+		if ((c & dot_clear) == 0u) lay[3 - k] = make_dot(k, c);
+	}
+	for (int ri = 0; ri < F.nrot; ri++)
+	{
+		uint pix;
+		if (rot_pixel(ri, f, fy, sw, pix)) lay[4] = make_dot(4 + ri, pix);
+	}
+	int best = 0, bl = -1;
+	for (int l = 0; l < 6; l++)
+		if (lay[l].prio != 0 && lay[l].prio * 8 + l > best) { best = lay[l].prio * 8 + l; bl = l; }
+	keep = bl >= 0 && bl < 4 && LY(3 - bl).hud != 0;
+	return mix(f, fy, lay, sw);
+}
+// a sprite dot shows at picture dot f (it keeps the composed colour in a wing), and the sprite window bit there
+bool mix_sprite_at(int f, int fy, out bool sw)
+{
+	const int y = dn(fy);
+	hdot h = sprite_hdot(sprite_src(f, fy), sw);
+	if (w_any(F.spr.win) && !window(F.spr.win, F.spr.double_x != 0 ? nx(f) >> 1 : nx(f), F.spr.interlace_fb != 0 ? y >> 1 : y, sw)) h.prio = 0;
+	return h.prio != 0;
+}
+#endif
+
+#if defined(PAINTER_CODE)
+// MAME's painter's dot (keep: the last to paint it is an NBG kept to the 4:3 middle, for the wings)
+uint compose_paint(int f, int fy, out bool keep)
+{
+	const int n = F.n, y = dn(fy);
+	const ivec4 noclip = ivec4(-(1 << 30), 1 << 30, 0, 1 << 30);
+	uint d = uint(lines[int(F.back) + y * V2_BACK_WORDS]);
+	int owner = 5;
+	const uint spix = sprite_src(f, fy);
+	const int spri = sprite_prio(spix, f, fy);
+	for (int pri = 1; pri < 8; pri++)
+	{
+		for (int k = 3; k >= 0; k--)
+			if (F.prin[k] == pri && LY(k).enabled != 0 && (F.debug & 1) == 0)
+			{
+				if (k == 0 && F.rbg1 != 0) continue;
+				const uint c = tile_dot(k, f, fy, noclip, false, false);
+				if ((c & dot_clear) == 0u) { d = put_blend(d, c & 0xffffffu, LY(k).blend, LY(k).alpha); owner = k; }
+			}
+		if (F.r0pri == pri && (F.debug & 2) == 0)
+			for (int ri = 0; ri < F.nrot; ri++)
+			{
+				uint pix;
+				if (!rot_pixel(ri, f, fy, false, pix)) continue;
+				if (F.rot[ri].rotated == 0) { d = put_blend(d, pix & 0xffffffu, LY(4 + ri).blend, LY(4 + ri).alpha); owner = 4; continue; }
+				uint c = pix & 0xffffffu;
+				if ((LY(4 + ri).fade & 1) != 0) c = offset(c, (LY(4 + ri).fade & 2) != 0 ? 1 : 0);
+				d = put_blend(d, c, F.rot[ri].blend, LY(4 + ri).alpha);
+				owner = 4;
+			}
+		if (spri == pri && (F.debug & 4) == 0)
+		{
+			bool any = false;
+			for (int i = 0; i <= F.spr.pmask; i++) any = any || F.spr.prio[i] == pri;
+			if (any) d = sprite_paint(d, spix, pri, owner);
+		}
+	}
+	keep = owner < 4 && LY(owner).hud != 0;
+	return d;
+}
+#endif
+
+uint compose(int f, int fy, out bool keep)
+{
+	keep = false;
+	const uint tvmd = R(0x000);
+	if (F.disp == 0)
+		return ((tvmd & 0x100u) == 0u && (tvmd & 0x8000u) == 0u) ? 0u : uint(lines[int(F.back) + dn(fy) * V2_BACK_WORDS]);
+#if defined(K_MIX)
+	return compose_mix(f, fy, keep);
+#elif defined(K_COMPOSE)
+	return compose_paint(f, fy, keep);
+#else
+	return F.hw_mix != 0 ? compose_mix(f, fy, keep) : compose_paint(f, fy, keep);
+#endif
+}
+
+#if defined(K_COMPOSE) || defined(K_MIX)
+void main()
+{
+	const int x = int(gl_GlobalInvocationID.x), y = int(gl_GlobalInvocationID.y);
+	if (x >= F.out_w || y >= F.out_h) return;
+	uint c;
+	bool keep;
+	if ((F.debug & 8) != 0) c = 0x123456u;
+	else c = compose(x, y, keep);
+	imageStore(outp, ivec2(x, y), vec4(float((c >> 16) & 0xffu), float((c >> 8) & 0xffu), float(c & 0xffu), 255.0) / 255.0);
+}
+#endif
+
+// ---------------------------------------------------------------------------------------------------------------- widescreen wings
+//
+// vdp2_draw.cpp's last stage, the same decisions in five passes (its comments say why each is so): screens drawn as
+// one full-screen panel on layers kept to the 4:3 middle get their 16:9 sides continued, per fine line and side:
+//  - K_WPLAN (a thread a line and side): are the outer wing_detect columns covered by kept layers and showing them?
+//    which kept layer covers them alone (the panel)? and the composed edge colour (plan_wing's first half);
+//  - K_WDOTS (a thread a dot): the panel layer across its outer wing_edge columns (from the edge inward), and drawn on
+//    into the wing; where sprites are in the wing;
+//  - K_WSHAPE (a thread a line and side): the wing dots that use the edge's own colours, whether the layer carries on,
+//    else its repeating pattern (find_period), and the layer's edge colour (plan_wing's second half);
+//  - K_WBORROW (a thread a line and side): a line without a pattern of its own borrows the nearest similar one's;
+//  - K_WFILL (a thread a wing dot): the wing, over the composed picture (wings_line).
+// The float arithmetic is the CPU's, step for step: `precise` (no fused multiply-adds) and divisions rounded exactly
+// (fdiv), so the wings come out the same as the CPU renderer's.
+#if defined(K_WING)
+
+const int wing_detect = 8, wing_sample = 4, wing_edge = 128, wing_reach = 160;
+
+// a / b rounded as IEEE single division does (a GPU's divide may be within 2.5 ulp); as VF1 Recomp's gpu3d.hlsl
+float fdiv(float a, float b)
+{
+	const uint ua = floatBitsToUint(a), ub = floatBitsToUint(b);
+	const uint sign = (ua ^ ub) & 0x80000000u;
+	int ea = int((ua >> 23) & 0xffu), eb = int((ub >> 23) & 0xffu);
+	uint ma = ua & 0x7fffffu, mb = ub & 0x7fffffu;
+	if (ea == 255 || eb == 255)
+	{
+		if (ea == 255 && ma != 0u) return uintBitsToFloat(ua | 0x00400000u);
+		if (eb == 255 && mb != 0u) return uintBitsToFloat(ub | 0x00400000u);
+		if (ea == 255 && eb == 255) return uintBitsToFloat(0xffc00000u);
+		if (ea == 255) return uintBitsToFloat(sign | 0x7f800000u);
+		return uintBitsToFloat(sign);
+	}
+	if (eb == 0 && mb == 0u)
+	{
+		if (ea == 0 && ma == 0u) return uintBitsToFloat(0xffc00000u);
+		return uintBitsToFloat(sign | 0x7f800000u);
+	}
+	if (ea == 0 && ma == 0u) return uintBitsToFloat(sign);
+	if (ea == 0) { const int sh = 23 - findMSB(ma); ma <<= sh; ea = 1 - sh; } else ma |= 0x800000u;
+	if (eb == 0) { const int sh = 23 - findMSB(mb); mb <<= sh; eb = 1 - sh; } else mb |= 0x800000u;
+	int e = ea - eb + 127;
+	if (ma < mb) { ma <<= 1; e--; }
+	uint q = 0u, r = ma;
+	for (int i = 0; i < 26; i++)
+	{
+		q <<= 1;
+		if (r >= mb) { r -= mb; q |= 1u; }
+		r <<= 1;
+	}
+	bool sticky = r != 0u;
+	if (e <= 0)
+	{
+		const int sh = 1 - e;
+		if (sh >= 26) { sticky = sticky || q != 0u; q = 0u; }
+		else { sticky = sticky || (q & ((1u << sh) - 1u)) != 0u; q >>= sh; }
+		e = 0;
+	}
+	uint m = q >> 2;
+	const bool g = (q & 2u) != 0u, rest = (q & 1u) != 0u || sticky;
+	if (g && (rest || (m & 1u) != 0u)) m++;
+	if (e == 0) return uintBitsToFloat(sign | m);
+	if (m == 0x1000000u) { m >>= 1; e++; }
+	if (e >= 255) return uintBitsToFloat(sign | 0x7f800000u);
+	return uintBitsToFloat(sign | (uint(e) << 23) | (m & 0x7fffffu));
+}
+
+int wp(int plan, int k) { return wplan[plan * V2_WP_WORDS + k]; }
+// a sprite dot at picture dot f (it keeps the composed colour in a wing), and the sprite window bit there
+bool sprite_at(int f, int fy, out bool sw)
+{
+	sw = false;
+	if (F.hw_mix != 0) return mix_sprite_at(f, fy, sw);
+	return sprite_prio(sprite_src(f, fy), f, fy) != 0;
+}
+// the picture dot of a side's edge region dot i (i from the 4:3 edge inward)
+int edge_dot(int side, int i) { return side != 0 ? (F.ml + F.width) * F.n - 1 - i : F.ml * F.n + i; }
+
+#if defined(K_WPLAN)
+void main()
+{
+	const int plan = int(gl_WorkGroupID.x) * 128 + int(gl_LocalInvocationIndex);   // (a 1-D dispatch of 32 x 4 groups)
+	if (plan >= F.out_h * 2) return;
+	const int fy = plan >> 1, side = plan & 1, n = F.n;
+	for (int k = 0; k < V2_WP_WORDS; k++) wplan[plan * V2_WP_WORDS + k] = 0;
+	wplan[plan * V2_WP_WORDS + WP_BEST] = -1;
+	wplan[plan * V2_WP_WORDS + WP_SRC] = plan;
+	const int span = side != 0 ? F.mr : F.ml;
+	if (span == 0 || F.nhud == 0) return;
+	const int cols = min(wing_edge, F.width), det = F.wdet;
+	const int x0 = side != 0 ? F.width - cols : 0, x1 = x0 + cols - 1;
+	const ivec4 clip = ivec4(x0, x1, 0, 1 << 30);
+	uint64_t all = 0ul;
+	int best = -1, best_prio = -1;
+	for (int h = 0; h < F.nhud; h++)
+	{
+		const int li = F.hud_k[h];
+		bool alone = true;
+		for (int i = 0; i < det; i++)
+		{
+			const int f = edge_dot(side, i);
+			bool sw;
+			sprite_at(f, fy, sw);
+			const bool o = (tile_dot(li, f, fy, clip, sw, false) & dot_clear) == 0u;
+			alone = alone && o;
+			if (o) all |= 1ul << i;
+		}
+		// the panel: the highest-priority kept layer covering the outer columns by itself (ties: as the mixer)
+		if (alone && LY(li).prio >= best_prio) { best = h; best_prio = LY(li).prio; }
+	}
+	// covered, and the kept layers are what shows there
+	for (int i = 0; i < det; i++)
+	{
+		bool keep;
+		compose(edge_dot(side, i), fy, keep);
+		if ((all & (1ul << i)) == 0ul || !keep) return;
+	}
+	wplan[plan * V2_WP_WORDS + WP_ON] = 1;
+	wplan[plan * V2_WP_WORDS + WP_BEST] = best;
+	// the panel's composed edge colour on this line (wings_line)
+	const int cs = min(wing_sample, F.width);
+	const int e0 = side != 0 ? (F.ml + F.width - cs) * n : F.ml * n, e1 = e0 + cs * n;
+	uint r = 0u, g = 0u, b = 0u;
+	for (int f = e0; f < e1; f++)
+	{
+		bool keep;
+		const uint c = compose(f, fy, keep);
+		r += (c >> 16) & 0xffu; g += (c >> 8) & 0xffu; b += c & 0xffu;
+	}
+	wplan[plan * V2_WP_WORDS + WP_R] = int(r);
+	wplan[plan * V2_WP_WORDS + WP_G] = int(g);
+	wplan[plan * V2_WP_WORDS + WP_B] = int(b);
+	wplan[plan * V2_WP_WORDS + WP_CNT] = e1 - e0;
+}
+#endif
+
+#if defined(K_WDOTS)
+void main()
+{
+	const int j = int(gl_GlobalInvocationID.x), plan = int(gl_GlobalInvocationID.y);
+	if (plan >= F.out_h * 2 || wp(plan, WP_ON) == 0) return;
+	const int fy = plan >> 1, side = plan & 1, n = F.n, best = wp(plan, WP_BEST);
+	const int span = side != 0 ? F.mr : F.ml;
+	if (j < F.wtotal)
+	{
+		if (best < 0) return;
+		const int cols = min(wing_edge, F.width), x0 = side != 0 ? F.width - cols : 0;
+		const int f = edge_dot(side, j);
+		bool sw;
+		sprite_at(f, fy, sw);
+		const uint c = tile_dot(F.hud_k[best], f, fy, ivec4(x0, x0 + cols - 1, 0, 1 << 30), sw, false);
+		wedge[uint(plan) * uint(F.wtotal) + uint(j)] = (c & dot_clear) != 0u ? 0u : ((c & 0xffffffu) | 0x80000000u);
+		return;
+	}
+	const int jj = j - F.wtotal;
+	if (jj >= span * n) return;
+	// the wing dot: the panel layer drawn on past the edge (when there is a panel), and whether a sprite is there
+	const int wx0 = side != 0 ? F.width : -F.ml, wx1 = side != 0 ? F.width + F.mr - 1 : -1;
+	const int f = (wx0 + F.ml) * n + jj;
+	bool sw;
+	const bool spr = sprite_at(f, fy, sw);
+	uint v = spr ? 0x40000000u : 0u;
+	if (best >= 0)
+	{
+		const uint c = tile_dot(F.hud_k[best], f, fy, ivec4(wx0, wx1, 0, 1 << 30), sw, true);
+		if ((c & dot_clear) == 0u) v |= (c & 0xffffffu) | 0x80000000u;
+	}
+	wdots[uint(plan) * uint(F.wstride) + uint(jj)] = v;
+}
+#endif
+
+#if defined(K_WSHAPE)
+// vdp2_draw: find_period, at native resolution (the middle fine dot of each native dot)
+int find_period(int plan, int total)
+{
+	const int n = F.n, tn = total / n;
+	int c[3][wing_edge];
+	const uint eb = uint(plan) * uint(F.wtotal);
+	for (int i = 0; i < tn; i++)
+	{
+		const uint v = wedge[eb + uint(i * n + n / 2)];
+		if ((v >> 31) == 0u) { c[0][i] = -1; continue; }
+		for (int k = 0; k < 3; k++) c[k][i] = int((v >> (k * 8)) & 0xffu);
+	}
+	const int wins[4] = int[4](tn, tn * 3 / 4, tn / 2, tn * 3 / 8);
+	for (int wi = 0; wi < 4; wi++)
+	{
+		const int win = wins[wi];
+		if (win < 2 * 4) break;
+		bool opaque = true;
+		for (int i = 0; i < win && opaque; i++) opaque = c[0][i] >= 0;
+		if (!opaque) continue;
+		precise float mean[3];
+		precise float contrast = 0.0;
+		for (int k = 0; k < 3; k++)
+		{
+			mean[k] = 0.0;
+			for (int i = 0; i < win; i++) mean[k] += float(c[k][i]);
+			mean[k] = fdiv(mean[k], float(win));
+			for (int i = 0; i < win; i++) contrast += abs(float(c[k][i]) - mean[k]);
+		}
+		contrast = fdiv(contrast, float(win * 3));
+		if (contrast < 10.0) return 0;   // nearly flat along the line: the procedural fill suits it better
+		precise float best = 0.25 * contrast;
+		int best_p = 0;
+		for (int p = 4; p * 2 <= win; p++)
+		{
+			const int count = (win - p) * 3;
+			precise float lim = best * float(count);
+			const int limit = int(lim);
+			int d = 0;
+			for (int i = 0; i + p < win && d <= limit; i++)
+				for (int k = 0; k < 3; k++) d += abs(c[k][i] - c[k][i + p]);
+			if (d <= limit)
+			{
+				const float q = fdiv(float(d), float(count));
+				if (q < best) { best = q; best_p = p; }
+			}
+		}
+		if (best_p != 0) return best_p * n;
+	}
+	return 0;
+}
+
+void main()
+{
+	const int plan = int(gl_WorkGroupID.x) * 128 + int(gl_LocalInvocationIndex);   // (a 1-D dispatch of 32 x 4 groups)
+	if (plan >= F.out_h * 2 || wp(plan, WP_ON) == 0 || wp(plan, WP_BEST) < 0) return;
+	const int side = plan & 1, n = F.n, total = F.wtotal, det = F.wdet;
+	const int span = side != 0 ? F.mr : F.ml, ndots = span * n;
+	const uint eb = uint(plan) * uint(total), db = uint(plan) * uint(F.wstride);
+	// the colours of the panel's outer 2 x wing_detect columns, sorted, once each
+	uint pal[2 * wing_detect * 8];
+	int np = 0;
+	for (int i = 0; i < min(total, 2 * det); i++)
+	{
+		const uint v = wedge[eb + uint(i)];
+		if ((v >> 31) == 0u) continue;
+		int at = np++;
+		while (at > 0 && pal[at - 1] > v) { pal[at] = pal[at - 1]; at--; }
+		pal[at] = v;
+	}
+	int u = 0;
+	for (int i = 0; i < np; i++) if (i == 0 || pal[i] != pal[u - 1]) pal[u++] = pal[i];
+	np = u;
+	int match = 0;
+	for (int j = 0; j < ndots; j++)
+	{
+		const uint v = wdots[db + uint(j)], d = v & ~0x40000000u;
+		bool found = false;
+		if ((d >> 31) != 0u)
+		{
+			int lo = 0, hi = np - 1;
+			while (lo <= hi) { const int mid = (lo + hi) >> 1; if (pal[mid] == d) { found = true; break; } if (pal[mid] < d) lo = mid + 1; else hi = mid - 1; }
+		}
+		if (found) { match++; continue; }
+		wdots[db + uint(j)] = v & 0x40000000u;   // not the panel's: the procedural fill there
+	}
+	precise float need = 0.9 * float(ndots);
+	const bool layer = float(match) >= need;
+	wplan[plan * V2_WP_WORDS + WP_LAYER] = layer ? 1 : 0;
+	if (!layer)
+	{
+		const int period = find_period(plan, total);
+		if (period == 0) return;
+		wplan[plan * V2_WP_WORDS + WP_PERIOD] = period;
+	}
+	uint r = 0u, g = 0u, b = 0u;
+	const int cnt = min(wing_sample, F.width) * n;
+	for (int i = 0; i < cnt; i++) { const uint c = wedge[eb + uint(i)]; r += (c >> 16) & 0xffu; g += (c >> 8) & 0xffu; b += c & 0xffu; }
+	wplan[plan * V2_WP_WORDS + WP_LAYER_EDGE] = int((r / uint(cnt)) << 16 | (g / uint(cnt)) << 8 | (b / uint(cnt)));
+}
+#endif
+
+#if defined(K_WBORROW)
+// vdp2_draw: same_edge
+bool same_edge(int a, int b, int tolerance)
+{
+	const int n = F.n;
+	const int lo = min(wing_detect, F.width) * n, hi = min(2 * wing_detect, F.width) * n;
+	if (F.wtotal < hi) return false;
+	const uint ea = uint(a) * uint(F.wtotal), eb = uint(b) * uint(F.wtotal);
+	int det = 0;
+	while (det < hi && (wedge[ea + uint(det)] >> 31) != 0u && (wedge[eb + uint(det)] >> 31) != 0u) det++;
+	if (det < lo) return false;
+	int d = 0;
+	for (int i = 0; i < det; i++)
+		for (int k = 0; k < 3; k++) d += abs(int((wedge[ea + uint(i)] >> (k * 8)) & 0xffu) - int((wedge[eb + uint(i)] >> (k * 8)) & 0xffu));
+	return d <= det * 3 * tolerance;
+}
+
+void main()
+{
+	const int plan = int(gl_WorkGroupID.x) * 128 + int(gl_LocalInvocationIndex);   // (a 1-D dispatch of 32 x 4 groups)
+	if (plan >= F.out_h * 2 || wp(plan, WP_ON) == 0 || wp(plan, WP_LAYER) != 0 || wp(plan, WP_PERIOD) != 0) return;
+	const int fy = plan >> 1, side = plan & 1, n = F.n, h = F.out_h;
+	// (first a close likeness anywhere in reach, then a looser one)
+	for (int t = 0; t < 2; t++)
+	{
+		const int tolerance = t == 0 ? 6 : 12;
+		for (int dy = 1; dy <= wing_reach; dy++)
+			for (int sgn = -1; sgn <= 1; sgn += 2)
+			{
+				const int fy2 = fy + sgn * dy * n;
+				if (fy2 < 0 || fy2 >= h) continue;
+				const int o = fy2 * 2 + side;
+				if (wp(o, WP_ON) != 0 && wp(o, WP_PERIOD) != 0 && same_edge(plan, o, tolerance)) { wplan[plan * V2_WP_WORDS + WP_SRC] = o; return; }
+			}
+	}
+}
+#endif
+
+#if defined(K_WFILL)
+uint ch(float c)
+{
+	precise float v = c + 0.5;
+	return uint(clamp(v, 0.0, 255.0));
+}
+float ratio(float composed, uint layer) { return layer != 0u ? min(fdiv(composed, float(layer)), 4.0) : 1.0; }
+
+void main()
+{
+	const int jj = int(gl_GlobalInvocationID.x), plan = int(gl_GlobalInvocationID.y);
+	if (plan >= F.out_h * 2 || wp(plan, WP_ON) == 0) return;
+	const int fy = plan >> 1, side = plan & 1, n = F.n;
+	const int span = side != 0 ? F.mr : F.ml;
+	if (jj >= span * n) return;
+	if ((wdots[uint(plan) * uint(F.wstride) + uint(jj)] & 0x40000000u) != 0u) return;   // a sprite dot: as composed
+	const int src = wp(plan, WP_SRC);
+	const float cnt = float(wp(plan, WP_CNT));
+	const float cr = fdiv(float(uint(wp(plan, WP_R))), cnt), cg = fdiv(float(uint(wp(plan, WP_G))), cnt), cb = fdiv(float(uint(wp(plan, WP_B))), cnt);
+	const uint le = uint(wp(src, WP_LAYER_EDGE));
+	const float kr = ratio(cr, (le >> 16) & 0xffu), kg = ratio(cg, (le >> 8) & 0xffu), kb = ratio(cb, le & 0xffu);
+	const int w0 = side != 0 ? (F.ml + F.width) * n : 0, w1 = side != 0 ? F.out_w : F.ml * n;
+	const int f = w0 + jj;
+	const int d = side != 0 ? f - w0 : w1 - 1 - f;
+	const int period = wp(src, WP_PERIOD);
+	uint c = 0u;
+	if (wp(src, WP_LAYER) != 0) c = wdots[uint(src) * uint(F.wstride) + uint(jj)] & ~0x40000000u;
+	else if (period != 0) c = wedge[uint(src) * uint(F.wtotal) + uint(period - 1 - d % period)];
+	uint o;
+	if ((c >> 31) != 0u)
+	{
+		precise float r = float((c >> 16) & 0xffu) * kr, g = float((c >> 8) & 0xffu) * kg, b = float(c & 0xffu) * kb;
+		o = ch(r) << 16 | ch(g) << 8 | ch(b);
+	}
+	else
+	{
+		const float k = wtex[uint(plan) * uint(F.wstride) + uint(d)];
+		precise float r = cr * k, g = cg * k, b = cb * k;
+		o = ch(r) << 16 | ch(g) << 8 | ch(b);
+	}
+	imageStore(outp, ivec2(f, fy), vec4(float((o >> 16) & 0xffu), float((o >> 8) & 0xffu), float(o & 0xffu), 255.0) / 255.0);
+}
+#endif
+
+#endif
+#endif
