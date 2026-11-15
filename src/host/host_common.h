@@ -319,6 +319,8 @@ struct settings
 	bool backdrop_turns = true;   // (Kids' settings.ini) Display > Backdrop: the scenery turns with the camera; off, as the arcade
 	bool crisp_3d = true;   // (Kids' settings.ini) Display > 3D models: Crisp, from the game's own 3D (perspective-correct,
 	                        // sub-pixel); off (Arcade), each polygon as the ST-V's VDP1 drew it. (Smooth motion: smooth_motion)
+	bool edge_aa = true;    // (Kids' settings.ini) Display > Quality > Antialiasing: Low, the 3D's edges smoothed after drawing; or off
+	bool sharp_texels = true;   // (Kids' settings.ini) Display > Quality > Texels: Smooth, their edges anti-aliased; or Arcade
 
 	void load(const std::string &path)
 	{
@@ -419,6 +421,8 @@ struct settings
 		if (auto it = kv.find("game"); it != kv.end()) game = trimmed(it->second) == "kids" ? "kids" : "";
 		flag("backdrop_turns", backdrop_turns);
 		flag("crisp_3d", crisp_3d);
+		flag("edge_aa", edge_aa);
+		flag("sharp_texels", sharp_texels);
 		flag("random_opponents", random_cpu);
 		num("infinite_energy", infinite_energy, 0, 3);
 		flag("one_hit_ko", one_hit_ko);
@@ -548,6 +552,8 @@ struct settings
 		if (!game.empty()) fprintf(f, "game = %s\n", game.c_str());
 		if (!backdrop_turns) fprintf(f, "backdrop_turns = 0\n");
 		if (!crisp_3d) fprintf(f, "crisp_3d = 0\n");
+		if (!edge_aa) fprintf(f, "edge_aa = 0\n");
+		if (!sharp_texels) fprintf(f, "sharp_texels = 0\n");
 		fprintf(f, "online_name = %s\nonline_delay = %d\nonline_connection = %d\nonline_port = %d\n", online.name.c_str(), online.delay,
 				online.show_connection, online.port);
 		if (!online.address.empty()) fprintf(f, "online_address = %s\n", online.address.c_str());

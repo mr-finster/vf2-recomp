@@ -45,6 +45,18 @@ public:
 	// perspective-correct textures and Gouraud (off, the default: every command as VDP1 draws it)
 	void set_3d(bool on);
 	bool use_3d() const;
+	// anti-aliased nearest ("sharp"): the rotation planes' texels and those of 3D commands (hardware path, not shadows or
+	// meshes) stay solid blocks with their edges blended over about an output pixel; transparent texels and end codes
+	// keep a hard edge. The 3D's blends are done on the composed picture (VDP1's pixels are palette words), from aux
+	// words beside the framebuffer as many as the framebuffer mode in use has (off, the default: every texel exactly as
+	// the hardware's)
+	void set_sharp(bool on);
+	bool sharp() const;
+	// edge anti-aliasing (VF1's Antialiasing "Low": the edges smoothed after drawing): each pixel of a 3D command's
+	// (hardware path) along its outer edges blended with the picture's dot outside the edge, by how little of the
+	// pixel the polygon covers; done on the composed picture, so whatever is behind shows (off, the default)
+	void set_edge_aa(bool on);
+	bool edge_aa() const;
 
 	// stv::renderer::apply: replay p's VDP1 operations, then compose the picture VDP2 shows (compose = false: a
 	// player behind skips the composition). The GPU's work is submitted, not waited for (but see set_wait).

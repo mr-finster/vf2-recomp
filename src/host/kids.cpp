@@ -18,7 +18,8 @@
 // log as they change), VF2_TEST_FAST=1 (flat out, the sound only to VF2_TEST_WAV), VF2_TEST_RESET_AT=f (F3 at frame
 // f), VF2_TEST_KEYS="x@f,..." (keys held 8 frames from frame f: the players' controls, not the hotkeys), VF2_WINDOW=WxH
 // (the window's size), VF2_TEST_SAVES=1 (a test run saves its settings and NVRAM), VF2_TEST_ADD_KIDS (main.cpp's:
-// Add Virtua Fighter Kids' picker).
+// Add Virtua Fighter Kids' picker), VF2_KIDS_3D, VF2_KIDS_SMOOTH, VF2_KIDS_AA, VF2_KIDS_SHARP (=0 or 1: 3D models,
+// smooth motion, antialiasing, texels for the run), VF2_KIDS_TRACE=file (a line a pass: what was drawn for when).
 #include "kids.h"
 #include "board.h"
 #include "host_common.h"
@@ -338,8 +339,12 @@ int run(const start &s)
 	pic.aspect = aspect_now();
 	if (const char *v = getenv("VF2_KIDS_3D")) cfg.crisp_3d = atoi(v) != 0;           // (tests: for the run)
 	if (const char *v = getenv("VF2_KIDS_SMOOTH")) cfg.smooth = atoi(v) != 0;
+	if (const char *v = getenv("VF2_KIDS_AA")) cfg.edge_aa = atoi(v) != 0;
+	if (const char *v = getenv("VF2_KIDS_SHARP")) cfg.sharp_texels = atoi(v) != 0;
 	pic.use_3d = cfg.crisp_3d;
 	pic.smooth = cfg.smooth;
+	pic.edge_aa = cfg.edge_aa;
+	pic.sharp = cfg.sharp_texels;
 	std::unique_ptr<board> b = make_vf_kids(folder, gpu_dev, pic, why);
 	if (!b) {
 		fail(why);
@@ -365,6 +370,11 @@ int run(const start &s)
 	uint32_t wav_bytes = 0;
 	if (wav) write_wav_header(wav, 0);
 	std::atomic<bool> ff{ false };            // (Tab held: flat out, the sound dropped)
+	// Play style PC, as VF2's: no boot to sit through. The ST-V's BIOS boot runs unseen and unheard at full speed, from
+	// switching on (and a reset) until the game's own code has run for half a second (1,200 frames at most); Arcade,
+	// --show-boot and VF2_SCRIPT show it
+	const bool boot_unseen = !cfg.arcade && !s.show_boot && !getenv("VF2_SCRIPT");
+	std::atomic<bool> booting{ boot_unseen };
 	// VF Kids' own output is quiet: about -48 dBFS at its select and in a fight, as MAME 0.289's (34 dB under VF Remix's
 	// on the same board), so the host raises it by KIDS_LEVEL, as VF2's host raises its own board's (main.cpp's LEVEL),
 	// with a limiter over 0.8 that keeps a loud moment from clipping. VF2_TEST_WAV: the sound as heard.
@@ -376,7 +386,7 @@ int run(const start &s)
 			heard[i] = m <= 0.8f ? x : std::copysign(0.8f + 0.2f * std::tanh((m - 0.8f) / 0.2f), x);
 		}
 		if (wav) { fwrite(heard.data(), sizeof(float), size_t(n) * 2, wav); wav_bytes += uint32_t(n * 8); }
-		if (audio && !ff) SDL_PutAudioStreamData(audio, heard.data(), n * 8);
+		if (audio && !ff && !booting) SDL_PutAudioStreamData(audio, heard.data(), n * 8);
 	};
 
 	// ---- the machine's thread ----
@@ -406,11 +416,19 @@ int run(const start &s)
 		const int ahead = int(b->sound_rate() / b->frame_hz()) * 3 * 8;   // about 3 frames of stereo sound queued
 		double t0 = now_s(), wall0 = now_s();
 		uint64_t f0 = 0, clock_f0 = 0;
+		int game_run = 0;
 		while (!quit) {
-			if (cycle.exchange(false)) { fprintf(stderr, "Kids: off and on again at frame %llu\n", (unsigned long long)b->frames()); b->power_cycle(); f0 = clock_f0 = 0; t0 = wall0 = now_s(); if (audio) SDL_ClearAudioStream(audio); }
+			if (cycle.exchange(false)) { fprintf(stderr, "Kids: off and on again at frame %llu\n", (unsigned long long)b->frames()); b->power_cycle(); f0 = clock_f0 = 0; t0 = wall0 = now_s(); if (audio) SDL_ClearAudioStream(audio); booting = boot_unseen && !cfg.arcade; }
 			if (opt_changed.exchange(false)) { std::lock_guard<std::mutex> l(opt_mu); b->set_options(opt); }
 			if (stopped) { std::this_thread::sleep_for(std::chrono::milliseconds(2)); wall0 = now_s(); clock_f0 = b->frames(); continue; }
-			const bool fast = ff;
+			game_run = b->in_bios() ? 0 : game_run + 1;   // (the game's code for half a second: a moment outside the BIOS's isn't it)
+			if (booting && (game_run >= 30 || b->frames() >= 1200)) {
+				booting = false;
+				fprintf(stderr, "Kids: the boot run unseen, %llu frames\n", (unsigned long long)b->frames());
+				if (audio) SDL_ClearAudioStream(audio);
+				wall0 = now_s(); clock_f0 = b->frames();
+			}
+			const bool fast = ff || booting;
 			if (!fast && audio && !hidden && SDL_GetAudioStreamQueued(audio) > ahead) { std::this_thread::sleep_for(std::chrono::microseconds(500)); continue; }
 			if (b->frames_waiting() > 6) { std::this_thread::sleep_for(std::chrono::microseconds(500)); continue; }   // (the picture's behind)
 			// without a sound device (or hidden, for tests): the game's rate by the clock
@@ -705,6 +723,8 @@ int run(const start &s)
 	};
 	auto set_scale = [&](int v) { cfg.scale = std::clamp(v, 1, 6); cfg_dirty = true; pic.scale = cfg.scale; b->set_picture(pic); };
 	auto set_crisp = [&](bool on) { cfg.crisp_3d = pic.use_3d = on; cfg_dirty = true; b->set_picture(pic); };
+	auto set_edge_aa = [&](bool on) { cfg.edge_aa = pic.edge_aa = on; cfg_dirty = true; b->set_picture(pic); };
+	auto set_sharp = [&](bool on) { cfg.sharp_texels = pic.sharp = on; cfg_dirty = true; b->set_picture(pic); };
 	auto set_smooth = [&](bool on) { cfg.smooth = pic.smooth = on; cfg_dirty = true; b->set_picture(pic); };
 	auto set_shape = [&](int v) { aspect_i = cfg.aspect = (v % N_ASPECTS + N_ASPECTS) % N_ASPECTS; cfg_dirty = true; apply_aspect(); };
 	auto set_backdrop = [&](bool on) {
@@ -774,6 +794,12 @@ int run(const start &s)
 		p.items.push_back({ tr::KD_3D, tr::KD_3D_HELP,
 			[&] { return gpu_picture() ? std::string(cfg.crisp_3d ? tr::KD_3D_CRISP : tr::D_BACKDROP_ARCADE) : std::string(tr::D_NOT_WITH_RENDERER); },
 			[&](int) { set_crisp(!cfg.crisp_3d); } });
+		p.items.push_back({ tr::D_AA, tr::KD_AA_HELP,
+			[&] { return gpu_picture() ? std::string(cfg.edge_aa ? tr::D_AA_LOW : tr::OFF) : std::string(tr::D_NOT_WITH_RENDERER); },
+			[&](int) { set_edge_aa(!cfg.edge_aa); } });
+		p.items.push_back({ tr::KD_TEXELS, tr::KD_TEXELS_HELP,
+			[&] { return gpu_picture() ? std::string(cfg.sharp_texels ? tr::D_SMOOTH : tr::D_BACKDROP_ARCADE) : std::string(tr::D_NOT_WITH_RENDERER); },
+			[&](int) { set_sharp(!cfg.sharp_texels); } });
 		p.items.push_back({ tr::D_SMOOTH_MOTION, tr::KD_SMOOTH_HELP,
 			[&] { return gpu_picture() ? on_off(cfg.smooth) : std::string(tr::D_NOT_WITH_RENDERER); },
 			[&](int) { set_smooth(!cfg.smooth); } });
@@ -796,9 +822,10 @@ int run(const start &s)
 				tr::D_SHOW_FPS }),
 			[&] { return listed({ std::string(aspect_i ? ASPECT_NAMES[aspect_i] : tr::D_SUM_FIT.c_str()), std::string(is_fullscreen() ? tr::D_FULLSCREEN : tr::D_SUM_WINDOW) }); },
 			{}, [&] { menu.push(picture_page()); } });
-		p.items.push_back({ tr::D_QUALITY, listed({ tr::D_SCALE, tr::KD_3D, tr::D_SMOOTH_MOTION, tr::D_BACKDROP, tr::D_VSYNC }),
+		p.items.push_back({ tr::D_QUALITY, listed({ tr::D_SCALE, tr::KD_3D, tr::D_AA, tr::KD_TEXELS, tr::D_SMOOTH_MOTION, tr::D_BACKDROP, tr::D_VSYNC }),
 			[&] {
 				return listed({ tr::fill(tr::N_X, { { "n", std::to_string(cfg.scale) } }), gpu_picture() && cfg.crisp_3d ? std::string(tr::KD_3D_CRISP) : std::string(),
+				                gpu_picture() && cfg.edge_aa ? tr::fill(tr::D_SUM_AA, { { "n", std::string(tr::D_AA_LOW) } }) : std::string(),
 				                gpu_picture() && cfg.smooth ? std::string(tr::D_SMOOTH_MOTION) : std::string() });
 			}, {}, [&] { menu.push(quality_page()); } });
 		p.items.push_back(back_item());
@@ -1027,9 +1054,10 @@ int run(const start &s)
 
 	// ---- the loop ----
 	int dummy_w = 0, dummy_h = 0;
-	fprintf(stderr, "Kids: %dx, %s, renderer %s, backdrop %s, 3D models %s, smooth motion %s\n", cfg.scale, aspect_i ? ASPECT_NAMES[aspect_i] : "fit",
+	fprintf(stderr, "Kids: %dx, %s, renderer %s, backdrop %s, 3D models %s, smooth motion %s, antialiasing %s, texels %s\n", cfg.scale, aspect_i ? ASPECT_NAMES[aspect_i] : "fit",
 	        SDL_GetRendererName(ren), cfg.backdrop_turns ? "turns with the camera" : "as the arcade",
-	        cfg.crisp_3d ? "crisp (their own 3D)" : "as the arcade's VDP1", cfg.smooth && b->cpu_picture(dummy_w, dummy_h) == nullptr ? "on (a picture each refresh)" : "off");
+	        cfg.crisp_3d ? "crisp (their own 3D)" : "as the arcade's VDP1", cfg.smooth && b->cpu_picture(dummy_w, dummy_h) == nullptr ? "on (a picture each refresh)" : "off",
+	        cfg.edge_aa ? "low (edges smoothed after drawing)" : "off", cfg.sharp_texels ? "smooth edges" : "as the arcade's");
 	int64_t pass = 0;
 	uint64_t pictures = 0, pictures0 = 0;
 	double fps_t = now_s(), title_t = now_s();
@@ -1119,11 +1147,12 @@ int run(const start &s)
 
 		// the frames run since the last pass: drawn, the newest shown
 		// (with smooth motion, the picture for the moment this pass's present will show)
-		bool fresh = b->draw(true);
+		const bool unseen = booting;   // (the boot: its frames drawn, none shown)
+		bool fresh = b->draw(!unseen);
 		std::string note;
-		if (b->smooth()) fresh = b->draw_smooth(show_at, trace ? &note : nullptr) || fresh;
+		if (b->smooth() && !unseen) fresh = b->draw_smooth(show_at, trace ? &note : nullptr) || fresh;
 		if (fresh) { pictures++; take_picture(); }
-		else if (!shown) take_picture();
+		else if (!shown && !unseen) take_picture();
 		if (static uint64_t reset_at = getenv("VF2_TEST_RESET_AT") ? strtoull(getenv("VF2_TEST_RESET_AT"), nullptr, 10) : 0; reset_at && frames_done >= reset_at) {
 			fprintf(stderr, "test: frame %llu: reset (F3)\n", (unsigned long long)frames_done.load());
 			reset_at = 0;

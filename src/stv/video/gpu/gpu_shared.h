@@ -50,6 +50,20 @@
 #define V1F_AA 0x0040u         // hardware: the extra pixel on diagonal steps
 #define V1F_HINV 0x0080u       // hardware: texture flipped across
 #define V1F_CUTS 0x0100u       // 3D: end codes cut its texture rows (cuts from prim.cut0, a texture row each)
+#define V1F_SHARP 0x0200u      // 3D, hardware path: its texels' edges anti-aliased (aux word, below)
+#define V1F_EDGE 0x0400u       // 3D, hardware path: its outer edges anti-aliased (aux word, below)
+
+// A 3D primitive's pixel can ask VDP2 to blend it with the picture's neighbouring dots, after the composition (VDP1's
+// pixels are palette words: the colours are VDP2's): anti-aliased nearest ("sharp", V1F_SHARP: across a texel edge,
+// the neighbouring texel being in the next dot) and edge anti-aliasing (V1F_EDGE: across the polygon's outer edge).
+// The aux word beside each framebuffer word carries the drawing unit's serial (as the framebuffer word, so VDP2 can
+// tell it belongs to the pixel that won) and four 4-bit weights, fifteenths, toward the dots left,
+// right, above and below. Erases leave it be (serial 0 never matches); renumbering (erase mode 3) keeps the ones that
+// matched, at serial 1, and clears the rest.
+#define V1A_L(a) (((a) >> 12) & 0xfu)
+#define V1A_R(a) (((a) >> 8) & 0xfu)
+#define V1A_U(a) (((a) >> 4) & 0xfu)
+#define V1A_D(a) ((a) & 0xfu)
 
 // rows y0 .. y0+rows-1 of a MAME primitive: span() ends as handed to it (first, second) at row y0, and their steps
 // a row (16.16, wrapping)
@@ -136,7 +150,8 @@ struct v1erase
 	int sx, sy, ex, ey;
 	int wrap_x, wrap_y, n, split;
 	int xoff, cap, stride, pad0;          // widescreen: the margin left of x 0 (fine, native), the line length
-	uint ewdr, cells, mode, pad;          // mode 0: erase; 1: clear the serials of `cells` words; 2: zero them
+	uint ewdr, cells, mode, pad;          // mode 0: erase; 1: clear the serials of `cells` words; 2: zero them;
+	                                      // 3: as 1 with the aux words (serials to 1, those not matching cleared)
 };
 
 // ---------------------------------------------------------------- VDP2
@@ -198,8 +213,9 @@ struct v2frame
 	int hw_mix, disp, rbg1, nrot;
 	uint quirks, track_owner, wl, back;   // wl: windows' per-line table; back: back screen / line colour table
 	int prin[4];
-	int r0pri, hstep_lo, hstep_hi, pad0;
-	int fb_word0, debug, mr, pad3;
+	int r0pri, hstep_lo, hstep_hi, sharp; // bit 0: anti-aliased nearest on the rotation planes; bit 1: the blends VDP1's
+	                                      // 3D asks for (aux words, the post pass)
+	int fb_word0, debug, mr, aux_cells;   // aux_cells: the aux words there are (beside fb words 0 .. aux_cells - 1)
 	// widescreen wings (vdp2_draw.cpp, "widescreen wings"): the kept layers that are shown (layer numbers, nhud of
 	// them, NBG3 first), and the per-line scratch: wtotal fine dots of the panel's edge region, wstride of wing
 	int nhud, wtotal, wdet, wstride;

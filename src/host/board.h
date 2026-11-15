@@ -43,6 +43,8 @@ struct picture_options
 	                             // perspective-correct textures, sub-pixel edges (off: each polygon as the board's VDP1 drew it)
 	bool smooth = true;          // smooth motion: a picture each refresh of the screen, the 3D blended between the game's
 	                             // updates, one update behind (off: each frame's own picture)
+	bool sharp = true;           // the floor's and the 3D's texels with their edges anti-aliased (off: each as the hardware's)
+	bool edge_aa = true;         // the 3D's outer edges smoothed after drawing (VF2's Antialiasing "Low"; off: as drawn)
 };
 
 class board

@@ -1,5 +1,5 @@
 # The ST-V board, copied by tools/stv/sync.sh. Not edited here: change it in the ST-V repo and copy again.
-commit b2d82e9e3ef70afce9e98a5b4c80bbcf0496cdb1
+commit 06aabcd0cfa64550111065e2c8d957e3603307fa
 2290c642a557fd09793e52b83ecedee85ec52978cb4139f243bd7b6d787465d6  src/stv/core/dasm_shim.h
 736bf55132d66558eb6edfe5c1a7bb501a02af77fd8081a1fdc562bae54bc97f  src/stv/core/mame_shim.cpp
 5416055912261cc3218b7be9f0a9f5d4f832183589b6ac9ccf8385b98b6f13d8  src/stv/core/mame_shim.h
@@ -56,16 +56,16 @@ c596e8ba89bfaa6b3aa7b40557eddbba660a9fd1543bd769732ab577477d7f8a  src/stv/sound/
 dc88e5a41c6e33d1cb7a44810ebc5ea793bcac06fc7ceb7a0cc4188c2a496f77  src/stv/sound/shim/emu.h
 235236b18fc2881f60e2c79225583ec99829ce970e68c741a135ee538068bdea  src/stv/video/frame.cpp
 f3787fff42b674aa66fcf2b9fdc7ca463276c4e6e42be7d4f56289e327c8ac2d  src/stv/video/frame.h
-1e813f0e7073f1a3e9b5e755b93b9b4db77356433678cb2f0cb335590f6ed981  src/stv/video/gpu/gpu_render.cpp
-275499656c0823a13af6135684686138a7753009820c3ffacdfdde187c8115c6  src/stv/video/gpu/gpu_render.h
-8adf5e1cd0e04d1d3e67e117c7b4c4ea63cfd2ecc93363ba14ea4f389e2ac0d3  src/stv/video/gpu/gpu_shaders.h
-1ec0a1017cf0ca21f10ffe65fc277b1a5225362e5c37431e1fed4008d10e9034  src/stv/video/gpu/gpu_shared.h
-c071c4ce6b871103e92adc73829443649ecc611a90843714bff4063e490eb52d  src/stv/video/gpu/gpu_vdp1.cpp
-0e1316928abd67afa4f683f24d61355f5d0637425d4cddcb7392a8f5d853f406  src/stv/video/gpu/gpu_vdp1.h
+39d2ffbc564870ea1c3bbfc7915c323c508909f842ef7c96029d703ce02fd9a5  src/stv/video/gpu/gpu_render.cpp
+fe281f0f6606f4620b6e3a9b2f5fbbc0a9dd1e128a736fa07d24162ac58ad6ae  src/stv/video/gpu/gpu_render.h
+f0c77eda3471acc9fb27a7df859c7800bf97d148f85baf245f313596f9aae575  src/stv/video/gpu/gpu_shaders.h
+23a635dda86210a2401a09a431678909832a63b9049c0c9bdac65c53e403ce26  src/stv/video/gpu/gpu_shared.h
+b85812e8fddbadd53ac4bfc0667b50c5682f780f1536a8cb5ac5e2cb97f8528b  src/stv/video/gpu/gpu_vdp1.cpp
+0c1622b20b8915961af7075d65dcd888ba03d3e83b52f668a9e679c2c28b2985  src/stv/video/gpu/gpu_vdp1.h
 b2e9e2388ea8430fb9a11b0029d592778c1381b6d4c71021bc9df36ccb9c5536  src/stv/video/gpu/gpu_vdp2.cpp
 88d98c5676aeb2a64acbb1dd651e3cb7705563a60e9fe8d32e02fa47b119cc80  src/stv/video/gpu/gpu_vdp2.h
-942c7e0bc3890c7b80b864158d6207f2ab92c081b79a5d85995d36b887d485d9  src/stv/video/gpu/shaders/vdp1.comp
-87ab3036b349830c07d69844a6c836b2ad4dea0cb43d078f307be7363ccd97ca  src/stv/video/gpu/shaders/vdp2.comp
+114b68511cca88383946f48ed24aa94206a70728f4392f257d11680e8e90015d  src/stv/video/gpu/shaders/vdp1.comp
+a5de6879cbbe65fa117ec2ab6f57809e8641a868e55b1b664b473aa973648932  src/stv/video/gpu/shaders/vdp2.comp
 012794d602e9db552d0d7393f668d69a19814af01114068c16326baeb4c160af  src/stv/video/mame_quirks.h
 b5c862456407602908f8ab2064cb9c9e8decb0e628ac62be1f4e4ad443bc4030  src/stv/video/render.cpp
 93b07f41c6ce43e1ed4428ca582e2cad49947c48970a5f40822adc36a604f89e  src/stv/video/render.h

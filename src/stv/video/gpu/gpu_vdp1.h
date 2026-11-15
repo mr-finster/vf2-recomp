@@ -73,6 +73,10 @@ public:
 	// texture and Gouraud. Off: every command as VDP1 draws it, from its own words.
 	void set_3d(bool on) { m_3d = on; }
 	bool use_3d() const { return m_3d; }
+	// 3D commands' texel edges anti-aliased (V1F_SHARP), where the pixel is the texel's own colour-bank word
+	void set_sharp(bool on) { m_sharp = on; }
+	// 3D commands' outer edges anti-aliased (V1F_EDGE)
+	void set_edge_aa(bool on) { m_edge = on; }
 	// one draw event of a packet as primitives; false: nothing to draw. as_3d: the event e's 3D was blended from (smooth
 	// motion): its own 3D is what is checked against the command words, e's is drawn
 	bool build(const vdp1_event &e, const mame_quirks &q, list &out, const vdp1_event *as_3d = nullptr);
@@ -90,7 +94,7 @@ private:
 	struct builder;
 	int m_scale = 1;
 	int m_cap = 0, m_wide_l = 0, m_wide_r = 0, m_edge_x = 0;
-	bool m_3d = false;
+	bool m_3d = false, m_sharp = false, m_edge = false;
 	std::vector<shade_line> m_shade;          // MAME's per-line Gouraud table, as each command's shading sets it (the
 	                                          // drawing's steps along it are the GPU's: its own copy of the table)
 };

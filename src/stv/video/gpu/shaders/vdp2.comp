@@ -38,12 +38,21 @@ layout(set = 0, binding = 3, std430) readonly buffer LN { int lines[]; };
 layout(set = 0, binding = 4, std430) readonly buffer PL { uint plane[]; };
 layout(set = 0, binding = 5, std430) readonly buffer FB { uint fb[]; };
 layout(set = 1, binding = 0, rgba8) uniform writeonly image2D outp;
+#if defined(K_MIX)
+layout(set = 0, binding = 6, std430) readonly buffer XA { uint aux[]; };   // VDP1's aux words (gpu_shared.h)
+layout(set = 1, binding = 1, std430) buffer PC { uint pic[]; };            // the picture again, for the post pass
+#endif
 #if defined(K_WING)
 layout(set = 0, binding = 6, std430) readonly buffer WT { float wtex[]; };   // the wings' texture (gpu_vdp2.cpp)
 layout(set = 1, binding = 1, std430) buffer WP { int wplan[]; };            // a plan a fine line and side (V2_WP_WORDS)
 layout(set = 1, binding = 2, std430) buffer WE { uint wedge[]; };           // the panel layer's edge region (wtotal)
 layout(set = 1, binding = 3, std430) buffer WD { uint wdots[]; };           // the panel layer in the wing (wstride)
 #endif
+#elif defined(K_POST)
+layout(set = 0, binding = 4, std430) readonly buffer PC { uint pic[]; };   // the composed picture (bit 24: blends asked)
+layout(set = 0, binding = 5, std430) readonly buffer FB { uint fb[]; };
+layout(set = 0, binding = 6, std430) readonly buffer XA { uint aux[]; };   // VDP1's aux words (gpu_shared.h)
+layout(set = 1, binding = 0, rgba8) uniform writeonly image2D outp;
 #else
 layout(set = 1, binding = 0, std430) buffer PLW { uint plane_out[]; };
 layout(set = 2, binding = 0, std140) uniform PP { int pl_rot, pl_word0, pl_prx, pl_pry; };
@@ -120,6 +129,28 @@ uint add_blend(uint d, uint s)
 	return r;
 }
 uint halve(uint p) { return (p >> 1) & 0x7f7f7fu; }
+// anti-aliased nearest's blend: c with its neighbours across (cu, weight wu) and down (cv, wv), the far corner taken
+// as c itself
+uint sharp_mix(uint c, uint cu, uint cv, float wu, float wv)
+{
+	const float k0 = (1.0 - wu) * (1.0 - wv) + wu * wv, ku = wu * (1.0 - wv), kv = (1.0 - wu) * wv;
+	uint r = 0u;
+	for (int sh = 0; sh < 24; sh += 8)
+	{
+		const float v = float((c >> sh) & 0xffu) * k0 + float((cu >> sh) & 0xffu) * ku + float((cv >> sh) & 0xffu) * kv;
+		r |= uint(clamp(v + 0.5, 0.0, 255.0)) << sh;
+	}
+	return r;
+}
+// one axis of it: coordinate u (16.16) in texel tu, the pixel's footprint su (texels): the neighbour across the
+// nearer texel edge, and its weight while the pixel overlaps it (at most a half)
+float sharp_w(int u, int su, out int nb)
+{
+	const int tu = u >> 16, d = (u & 0xffff) - 0x8000;   // (from the texel's centre)
+	nb = d >= 0 ? tu + 1 : tu - 1;
+	const float e = 0.5 - float(0x8000 - abs(d)) / max(float(su), 1.0);
+	return clamp(e, 0.0, 0.5);
+}
 uint avg2(uint a, uint b) { return ((a + b) - ((a ^ b) & 0x010101u)) >> 1; }
 uint put_blend(uint d, uint c, int blend, int alpha)
 {
@@ -292,6 +323,20 @@ void main()
 }
 #endif
 
+#if defined(K_PICTURE) || defined(K_POST)
+// the displayed VDP1 framebuffer's word for fine (f, fy) (vdp2_draw: sprite_fb_line, sprite_fb_x; vdp1_draw: line)
+uint sprite_cell(int f, int fy)
+{
+	const int n = F.n;
+	int fby = fy;
+	if (F.spr.interlace_fb != 0) fby = (((dn(fy)) >> 1) * n) + mn(fy);
+	const int yy = fby < F.spr.fb_lines ? fby : mn(fby);
+	// the framebuffer column (in VDP1's stored line, its margin first) of picture dot f
+	const int fx = F.spr.double_x != 0 ? ((nx(f) >> 1) + F.spr.fb_cap) * n + mn(f) : f + (F.spr.fb_cap - F.ml) * n;
+	return uint(F.fb_word0) + uint(yy) * uint(F.spr.fb_stride) + uint(fx);
+}
+#endif
+
 #if defined(K_PICTURE)
 
 // one fine dot of a tile layer (vdp2_draw: tiles_line, tiles_mame, tiles_fine), inside a clip rectangle (native
@@ -420,12 +465,11 @@ bool plane_shows(uint pix, int opaque)
 // a rotation parameter's per-line state (v2rotline) for fine line fy
 #define RL(ri, fy, k) lines[F.rot[ri].rows + (fy) * 16 + (k)]
 
-// vdp2_draw: rot_sample
-int rot_sample(int ri, int f, int fy, out uint pix)
+// vdp2_draw: rot_sample, the plane coordinates (16.16) of dot f of fine line fy
+int rot_xy(int ri, int f, int fy, out int x, out int yv)
 {
-	pix = 0u;
 	const int n = F.n;
-	int x, yv;
+	x = 0; yv = 0;
 	if (RL(ri, fy, 11) == 0)
 	{
 		if (RL(ri, fy, 0) != 0) return rot_coeff_off;
@@ -470,13 +514,39 @@ int rot_sample(int ri, int f, int fy, out uint pix)
 		x = wadd(mul16(kx, wadd(RL(ri, fy, 1), mul16(F.rot[ri].dx, hh))), xp);
 		yv = wadd(mul16(ky, wadd(RL(ri, fy, 2), mul16(F.rot[ri].dy, hh))), F.rot[ri].yp);
 	}
-	const int px = x >> 16, py = yv >> 16;
+	return rot_dot;
+}
+// the plane's dot at (px, py)
+int rot_fetch(int ri, int px, int py, out uint pix)
+{
+	pix = 0u;
 	if ((px & F.rot[ri].clipxmask) != 0 || (py & F.rot[ri].clipymask) != 0) return rot_nothing;
 	const int prx = F.rot[ri].prx, pry = F.rot[ri].pry;
 	if (F.rot[ri].plane >= 0) pix = plane[uint(F.rot[ri].plane) + uint(py & (pry - 1)) * uint(prx) + uint(px & (prx - 1))];
 	else pix = plane_dot(ri, px & (prx - 1), py & (pry - 1));
 	if (!plane_shows(pix, LY(4 + ri).opaque)) return rot_nothing;
 	return rot_dot;
+}
+int rot_sample(int ri, int f, int fy, out uint pix)
+{
+	pix = 0u;
+	int x, yv;
+	const int st = rot_xy(ri, f, fy, x, yv);
+	if (st != rot_dot) return st;
+	const int got = rot_fetch(ri, x >> 16, yv >> 16, pix);
+	if (got != rot_dot || (F.sharp & 1) == 0 || F.n == 1) return got;
+	// anti-aliased nearest: the footprint from the dot right and the line below (above, on the last line)
+	int xr, yr, xd, yd;
+	if (rot_xy(ri, f + 1, fy, xr, yr) != rot_dot) return got;
+	if (rot_xy(ri, f, fy + 1 < F.out_h ? fy + 1 : fy - 1, xd, yd) != rot_dot) return got;
+	int nu, nv;
+	float wu = sharp_w(x, abs(xr - x) + abs(xd - x), nu), wv = sharp_w(yv, abs(yr - yv) + abs(yd - yv), nv);
+	if (wu == 0.0 && wv == 0.0) return got;
+	uint cu = pix, cv = pix;
+	if (wu > 0.0 && rot_fetch(ri, nu, yv >> 16, cu) != rot_dot) { wu = 0.0; cu = pix; }
+	if (wv > 0.0 && rot_fetch(ri, x >> 16, nv, cv) != rot_dot) { wv = 0.0; cv = pix; }
+	pix = (pix & 0xff000000u) | sharp_mix(pix, cu, cv, wu, wv);
+	return got;
 }
 
 // vdp2_draw: rot_mask, for one dot: does the parameter's window let it through?
@@ -525,16 +595,7 @@ bool rot_pixel(int ri, int f, int fy, bool sw, out uint pix)
 // ---------------------------------------------------------------------------------------------------------------- sprites
 
 // the displayed VDP1 framebuffer's word at fine (f, fy) (vdp2_draw: sprite_fb_line, sprite_fb_x; vdp1_draw: line)
-uint sprite_src(int f, int fy)
-{
-	const int n = F.n;
-	int fby = fy;
-	if (F.spr.interlace_fb != 0) fby = (((dn(fy)) >> 1) * n) + mn(fy);
-	const int yy = fby < F.spr.fb_lines ? fby : mn(fby);
-	// the framebuffer column (in VDP1's stored line, its margin first) of picture dot f
-	const int fx = F.spr.double_x != 0 ? ((nx(f) >> 1) + F.spr.fb_cap) * n + mn(f) : f + (F.spr.fb_cap - F.ml) * n;
-	return fb[uint(F.fb_word0) + uint(yy) * uint(F.spr.fb_stride) + uint(fx)] & 0xffffu;
-}
+uint sprite_src(int f, int fy) { return fb[sprite_cell(f, fy)] & 0xffffu; }
 
 struct sprite_dot { int pr, cc; uint dc; bool nshad, sd; };
 sprite_dot decode_sprite(int type, uint src)
@@ -744,6 +805,9 @@ hdot sprite_hdot(uint src, out bool swbit)
 	return h;
 }
 
+
+uint post_ask = 0u;   // 1: the dot is a 3D command's that asked for blends (the post pass reads them), and it shows
+
 // vdp2_draw: mix_line, for one dot
 uint mix(int f, int fy, hdot lay[6], bool sw)
 {
@@ -861,8 +925,17 @@ uint compose_mix(int f, int fy, out bool keep)
 	for (int l = 0; l < 6; l++) { lay[l].rgb = 0u; lay[l].prio = 0; lay[l].ratio = 0; lay[l].flags = 0; }
 	bool sw;
 	{
-		const uint src = sprite_src(f, fy);
+		const uint cell = sprite_cell(f, fy);
+		const uint src = fb[cell] & 0xffffu;
 		lay[5] = sprite_hdot(src, sw);
+#if defined(K_MIX)
+		// the blends VDP1's 3D asked for at this dot (kept if the sprite is what shows)
+		if ((F.sharp & 2) != 0 && F.spr.double_x == 0 && F.spr.interlace_fb == 0 && int(cell) < F.aux_cells)
+		{
+			const uint w = fb[cell], a = aux[cell];
+			if ((w >> 16) != 0u && (a >> 16) == (w >> 16) && (a & 0xffffu) != 0u) post_ask = 1u;
+		}
+#endif
 		if (w_any(F.spr.win) && !window(F.spr.win, F.spr.double_x != 0 ? nx(f) >> 1 : nx(f), F.spr.interlace_fb != 0 ? y >> 1 : y, sw)) lay[5].prio = 0;
 	}
 	for (int k = 3; k >= 0; k--)
@@ -880,6 +953,7 @@ uint compose_mix(int f, int fy, out bool keep)
 	for (int l = 0; l < 6; l++)
 		if (lay[l].prio != 0 && lay[l].prio * 8 + l > best) { best = lay[l].prio * 8 + l; bl = l; }
 	keep = bl >= 0 && bl < 4 && LY(3 - bl).hud != 0;
+	if (bl != 5) post_ask = 0u;
 	return mix(f, fy, lay, sw);
 }
 // a sprite dot shows at picture dot f (it keeps the composed colour in a wing), and the sprite window bit there
@@ -959,8 +1033,13 @@ void main()
 	if ((F.debug & 8) != 0) c = 0x123456u;
 	else c = compose(x, y, keep);
 	imageStore(outp, ivec2(x, y), vec4(float((c >> 16) & 0xffu), float((c >> 8) & 0xffu), float(c & 0xffu), 255.0) / 255.0);
+#if defined(K_MIX)
+	// for the post pass: the colour, and whether the dot asked for blends
+	if ((F.sharp & 2) != 0) pic[uint(y) * uint(F.out_w) + uint(x)] = (c & 0xffffffu) | post_ask << 24;
+#endif
 }
 #endif
+
 
 // ---------------------------------------------------------------------------------------------------------------- widescreen wings
 //
@@ -1319,4 +1398,35 @@ void main()
 #endif
 
 #endif
+#endif
+
+#if defined(K_POST)
+// the post pass: each dot that asked blended with its neighbours left, right, above and below (the composed colours),
+// as its aux word says (V1A_*), before the wings are drawn over the sides
+void main()
+{
+	const int x = int(gl_GlobalInvocationID.x), y = int(gl_GlobalInvocationID.y);
+	if (x >= F.out_w || y >= F.out_h) return;
+	const uint c = pic[uint(y) * uint(F.out_w) + uint(x)];
+	if ((c >> 24) == 0u) return;
+	const uint a = aux[sprite_cell(x, y)];
+	if ((F.debug & 16) != 0) { imageStore(outp, ivec2(x, y), vec4(float(V1A_L(a) + V1A_R(a)) / 15.0, float(V1A_U(a) + V1A_D(a)) / 15.0, 0.0, 1.0)); return; }   // (tests: the blends asked, as colours)
+	const ivec2 step[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+	const uint wq[4] = uint[4](V1A_L(a), V1A_R(a), V1A_U(a), V1A_D(a));
+	vec3 sum = vec3(0.0);
+	float wsum = 0.0;
+	for (int k = 0; k < 4; k++)
+	{
+		const float w = float(wq[k]) / 15.0;
+		const ivec2 p = ivec2(x, y) + step[k];
+		if (w == 0.0 || p.x < 0 || p.y < 0 || p.x >= F.out_w || p.y >= F.out_h) continue;
+		const uint n = pic[uint(p.y) * uint(F.out_w) + uint(p.x)];
+		sum += w * vec3(float((n >> 16) & 0xffu), float((n >> 8) & 0xffu), float(n & 0xffu));
+		wsum += w;
+	}
+	if (wsum == 0.0) return;
+	const float scale = wsum > 1.0 ? 1.0 / wsum : 1.0;
+	const vec3 own = vec3(float((c >> 16) & 0xffu), float((c >> 8) & 0xffu), float(c & 0xffu));
+	imageStore(outp, ivec2(x, y), vec4(own * (1.0 - wsum * scale) + sum * scale, 255.0) / 255.0);
+}
 #endif
