@@ -13,6 +13,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <unordered_map>
 
 namespace stv {
 
@@ -76,6 +78,23 @@ struct gpu_renderer::impl
 	bool pic_valid = false;
 	bool wait = false;
 	timing last;
+
+	int widen_l = 0, widen_r = 0, widen_edge = 0;   // VDP1's widescreen widening for the packet being applied
+
+	// smooth motion: what each framebuffer holds (its erase and the lists drawn since, which can be drawn again), and
+	// the pictures VDP1 has shown, a game update each (a list showing the same 3D as the one before is the same update)
+	struct content { bool base = false; v1erase erase{}; int wl = 0, wr = 0, edge = 0; std::vector<vdp1_event> draws; uint64_t id = 0; };
+	struct update { uint64_t start = 0; content c; };
+	bool smooth = false;
+	content fbc[2];
+	uint64_t content_ids = 0, shown_id = 0;
+	std::deque<update> updates;
+	buf sfb;                                  // the in-between pictures' framebuffer
+	uint32_t sserial = 1;
+	bool sfb_clear = true;
+	std::vector<gpu_vdp1::list> slists;
+	std::vector<list_bufs> slb;
+	std::vector<vdp1_event> sevents;
 
 	// per packet (kept to reuse their memory)
 	std::vector<gpu_vdp1::list> lists;
@@ -217,6 +236,10 @@ struct gpu_renderer::impl
 		if (!grow(shade_table, uint32_t(512 * n) * sizeof(v1shade), true)) return false;
 		fb_clear = true;
 		serial[0] = serial[1] = 1;
+		// (smooth motion's kept lists were for the old scale)
+		fbc[0] = fbc[1] = content{};
+		updates.clear();
+		sfb_clear = true;
 		return true;
 	}
 
@@ -228,10 +251,10 @@ struct gpu_renderer::impl
 		SDL_DispatchGPUCompute(c, gx, gy, 1);
 	}
 
-	void erase_pass(SDL_GPUCommandBuffer *cb, int which, const v1erase &e)
+	void erase_pass(SDL_GPUCommandBuffer *cb, SDL_GPUBuffer *fbb, const v1erase &e)
 	{
 		SDL_GPUStorageBufferReadWriteBinding bw = {};
-		bw.buffer = fb[which].b;
+		bw.buffer = fbb;
 		SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, nullptr, 0, &bw, 1);
 		SDL_BindGPUComputePipeline(c, p_erase);
 		SDL_PushGPUComputeUniformData(cb, 0, &e, sizeof e);
@@ -239,12 +262,326 @@ struct gpu_renderer::impl
 		else if (e.ex > e.sx && e.ey > e.sy) SDL_DispatchGPUCompute(c, uint32_t(e.ex - e.sx + 63) / 64, uint32_t(e.ey - e.sy), 1);
 		SDL_EndGPUComputePass(c);
 	}
-	void whole_fb_pass(SDL_GPUCommandBuffer *cb, int which, uint32_t mode)
+	void whole_fb_pass(SDL_GPUCommandBuffer *cb, SDL_GPUBuffer *fbb, uint32_t mode)
 	{
 		v1erase e{};
 		e.mode = mode;
 		e.cells = fb_cells;
-		erase_pass(cb, which, e);
+		erase_pass(cb, fbb, e);
+	}
+
+	// ---------------------------------------------------------------- uploads, VDP1 lists, VDP2's composition
+
+	struct upload { SDL_GPUBuffer *b; const void *src; uint32_t n; };
+	bool need(std::vector<upload> &ups, buf &b, const void *src, size_t bytes, bool rw = false)
+	{
+		if (!grow(b, uint32_t(bytes), rw)) return false;
+		if (bytes) ups.push_back(upload{ b.b, src, uint32_t(bytes) });
+		return true;
+	}
+	bool list_uploads(std::vector<upload> &ups, const gpu_vdp1::list &L, list_bufs &B, const vdp1_event &ev)
+	{
+		last.vdp1_units += L.units;
+		return need(ups, B.vram, ev.vram->data(), 0x80000) && need(ups, B.prims, L.prims.data(), L.prims.size() * sizeof(v1prim)) &&
+				need(ups, B.segs, L.segs.data(), L.segs.size() * sizeof(v1seg)) && need(ups, B.shade, L.shade.data(), L.shade.size() * sizeof(v1shade)) &&
+				need(ups, B.p3d, L.p3d.data(), L.p3d.size() * sizeof(v1p3d)) &&
+				grow(B.lines, uint32_t(std::max<size_t>(L.lines, 1) * sizeof(v1line)), true) &&
+				grow(B.cuts, uint32_t(std::max<uint32_t>(L.cut_rows, 1) * 4), true);
+	}
+	// VDP2's buffers for fd (the wings' too)
+	bool compose_uploads(std::vector<upload> &ups)
+	{
+		bool ok = true;
+		if (fd.f.nhud)
+		{
+			// the wings' texture goes up when it changes (a new picture shape) or its buffer is made again
+			const std::vector<float> &t = *fd.wing_tex;
+			const bool fresh = !wtex.b || wtex.size < t.size() * 4;
+			ok = grow(wtex, uint32_t(t.size() * 4), false);
+			if (ok && (fd.wing_tex_new || fresh)) ups.push_back(upload{ wtex.b, t.data(), uint32_t(t.size() * 4) });
+			const uint32_t plans = uint32_t(fd.h) * 2;
+			ok = ok && grow(wplan, plans * V2_WP_WORDS * 4, true) && grow(wedge, plans * uint32_t(fd.f.wtotal) * 4, true) &&
+					grow(wdots, plans * uint32_t(std::max(fd.f.wstride, 1)) * 4, true);
+		}
+		return ok && need(ups, v2frame_b, &fd.f, sizeof(v2frame)) && need(ups, v2data, fd.data.data(), fd.data.size() * 4) &&
+				need(ups, v2pens, fd.pens.data(), fd.pens.size() * 4) && need(ups, v2lines, fd.lines.data(), std::max<size_t>(fd.lines.size(), 1) * 4);
+	}
+	// everything queued copied up, in a new command buffer (null: failed)
+	SDL_GPUCommandBuffer *upload_all(const std::vector<upload> &ups)
+	{
+		uint32_t total = 0;
+		for (auto &u : ups) total += (u.n + 15) & ~15u;
+		if (!transfer(up, up_size, total, SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD)) return nullptr;
+		uint8_t *map = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(dev, up, true));
+		if (!map) { std::fprintf(stderr, "gpu renderer: map: %s\n", SDL_GetError()); return nullptr; }
+		uint32_t at = 0;
+		for (auto &u : ups) { std::memcpy(map + at, u.src, u.n); at += (u.n + 15) & ~15u; }
+		SDL_UnmapGPUTransferBuffer(dev, up);
+		SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(dev);
+		if (!cb) { std::fprintf(stderr, "gpu renderer: command buffer: %s\n", SDL_GetError()); return nullptr; }
+		SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cb);
+		at = 0;
+		for (auto &u : ups)
+		{
+			SDL_GPUTransferBufferLocation l = { up, at };
+			SDL_GPUBufferRegion r = { u.b, 0, u.n };
+			SDL_UploadToGPUBuffer(cp, &l, &r, false);
+			at += (u.n + 15) & ~15u;
+		}
+		SDL_EndGPUCopyPass(cp);
+		return cb;
+	}
+	// one command list into framebuffer fbb, its units numbered on from serial
+	void draw_list(SDL_GPUCommandBuffer *cb, const gpu_vdp1::list &L, list_bufs &B, SDL_GPUBuffer *fbb, uint32_t &serial)
+	{
+		if (L.hw && L.hw_quads)
+		{
+			// the hardware quads' lines, stepped along their edges
+			v1params pa = L.p;
+			pa.prim0 = 0; pa.prim1 = uint32_t(L.prims.size());
+			SDL_GPUStorageBufferReadWriteBinding bw = {};
+			bw.buffer = B.lines.b;
+			SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, nullptr, 0, &bw, 1);
+			SDL_BindGPUComputePipeline(c, p_hwedges);
+			SDL_GPUBuffer *ro[2] = { B.vram.b, B.prims.b };
+			SDL_BindGPUComputeStorageBuffers(c, 0, ro, 2);
+			SDL_PushGPUComputeUniformData(cb, 0, &pa, sizeof pa);
+			dispatch_linear(c, pa.prim1);
+			SDL_EndGPUComputePass(c);
+			last.vdp1_dispatches++;
+		}
+		if (L.cut_rows)
+		{
+			// the 3D primitives' texture rows: where each stops at its second end code
+			v1params pa = L.p;
+			pa.prim0 = 0; pa.prim1 = uint32_t(L.prims.size()); pa.units = L.cut_rows;
+			SDL_GPUStorageBufferReadWriteBinding bw = {};
+			bw.buffer = B.cuts.b;
+			SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, nullptr, 0, &bw, 1);
+			SDL_BindGPUComputePipeline(c, p_cuts);
+			SDL_GPUBuffer *ro[2] = { B.vram.b, B.prims.b };
+			SDL_BindGPUComputeStorageBuffers(c, 0, ro, 2);
+			SDL_PushGPUComputeUniformData(cb, 0, &pa, sizeof pa);
+			dispatch_linear(c, pa.units);
+			SDL_EndGPUComputePass(c);
+			last.vdp1_dispatches++;
+		}
+		SDL_GPUBuffer *p3b = L.p3d.empty() ? dummy.b : B.p3d.b, *cutb = B.cuts.b;
+		for (const gpu_vdp1::group &g : L.groups)
+		{
+			if (serial + g.units > 0xffff) { whole_fb_pass(cb, fbb, 1); serial = 1; last.vdp1_dispatches++; }
+			v1params pa = L.p;
+			pa.prim0 = g.prim0; pa.prim1 = g.prim1; pa.unit0 = g.unit0; pa.units = g.units;
+			pa.serial0 = serial;
+			pa.serial_mode = L.rows ? 2 : g.serial ? 1 : 0;
+			SDL_GPUStorageBufferReadWriteBinding bw[2] = {};
+			bw[0].buffer = fbb;
+			bw[1].buffer = shade_table.b;
+			SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, nullptr, 0, bw, L.hw ? 1 : 2);
+			if (L.hw)
+			{
+				SDL_BindGPUComputePipeline(c, p_hwlines);
+				SDL_GPUBuffer *ro[5] = { B.vram.b, B.prims.b, B.lines.b, p3b, cutb };
+				SDL_BindGPUComputeStorageBuffers(c, 0, ro, 5);
+			}
+			else
+			{
+				SDL_BindGPUComputePipeline(c, p_mame);
+				SDL_GPUBuffer *ro[6] = { B.vram.b, B.prims.b, L.segs.empty() ? dummy.b : B.segs.b, L.shade.empty() ? dummy.b : B.shade.b, p3b, cutb };
+				SDL_BindGPUComputeStorageBuffers(c, 0, ro, 6);
+			}
+			SDL_PushGPUComputeUniformData(cb, 0, &pa, sizeof pa);
+			dispatch_linear(c, L.rows ? uint32_t(pa.ylim) : g.serial ? 1u : g.units);
+			SDL_EndGPUComputePass(c);
+			serial += g.units;
+			last.vdp1_dispatches++;
+		}
+	}
+	// VDP2's picture (fd) over the sprites of framebuffer fbb, into the next output texture; submitted
+	void compose_pass(SDL_GPUCommandBuffer *cb, SDL_GPUBuffer *fbb, clk::time_point t0)
+	{
+		// the plane buffer: grown keeping what is in it (MAME's cached planes)
+		if (fd.plane_words * 4 > plane.size || !plane.b)
+		{
+			buf nb;
+			if (!grow(nb, std::max<uint32_t>(fd.plane_words, 16) * 4, true)) { SDL_CancelGPUCommandBuffer(cb); return; }
+			if (plane.b)
+			{
+				SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cb);
+				SDL_GPUBufferLocation src = { plane.b, 0 }, dst = { nb.b, 0 };
+				SDL_CopyGPUBufferToBuffer(cp, &src, &dst, plane.size, false);
+				SDL_EndGPUCopyPass(cp);
+				SDL_ReleaseGPUBuffer(dev, plane.b);
+			}
+			plane = nb;
+		}
+		for (const gpu_vdp2::plane_job &j : fd.planes)
+		{
+			SDL_GPUStorageBufferReadWriteBinding bw = {};
+			bw.buffer = plane.b;
+			SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, nullptr, 0, &bw, 1);
+			SDL_BindGPUComputePipeline(c, p_plane);
+			SDL_GPUBuffer *ro[4] = { v2frame_b.b, v2data.b, v2pens.b, v2lines.b };
+			SDL_BindGPUComputeStorageBuffers(c, 0, ro, 4);
+			const int32_t u[4] = { j.rot, j.word0, j.prx, j.pry };
+			SDL_PushGPUComputeUniformData(cb, 0, u, sizeof u);
+			SDL_DispatchGPUCompute(c, uint32_t(j.prx + 31) / 32, uint32_t(j.pry + 3) / 4, 1);
+			SDL_EndGPUComputePass(c);
+		}
+		const int t = tex_next;
+		if (fence[size_t(t)])
+		{
+			SDL_WaitForGPUFences(dev, true, &fence[size_t(t)], 1);
+			SDL_ReleaseGPUFence(dev, fence[size_t(t)]);
+			fence[size_t(t)] = nullptr;
+		}
+		SDL_GPUStorageTextureReadWriteBinding tw = {};
+		tw.texture = tex[size_t(t)];
+		SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, &tw, 1, nullptr, 0);
+		SDL_BindGPUComputePipeline(c, fd.f.hw_mix ? p_mix : p_compose);
+		SDL_GPUBuffer *ro[6] = { v2frame_b.b, v2data.b, v2pens.b, v2lines.b, plane.b, fbb };
+		SDL_BindGPUComputeStorageBuffers(c, 0, ro, 6);
+		SDL_DispatchGPUCompute(c, uint32_t(fd.w + 31) / 32, uint32_t(fd.h + 3) / 4, 1);
+		SDL_EndGPUComputePass(c);
+		// the widescreen wings over the picture, in five passes (vdp2.comp: "widescreen wings")
+		if (fd.f.nhud)
+		{
+			const uint32_t plans = uint32_t(fd.h) * 2, span = uint32_t(std::max(fd.f.ml, fd.f.mr) * fd.f.n);
+			const uint32_t dims[5][2] = { { (plans + 127) / 128, 1 }, { (uint32_t(fd.f.wtotal) + span + 31) / 32, (plans + 3) / 4 },
+				{ (plans + 127) / 128, 1 }, { (plans + 127) / 128, 1 }, { (span + 31) / 32, (plans + 3) / 4 } };
+			for (int k = 0; k < 5; k++)
+			{
+				SDL_GPUStorageBufferReadWriteBinding bw[3] = {};
+				bw[0].buffer = wplan.b; bw[1].buffer = wedge.b; bw[2].buffer = wdots.b;
+				SDL_GPUComputePass *wc = SDL_BeginGPUComputePass(cb, &tw, 1, bw, 3);
+				SDL_BindGPUComputePipeline(wc, p_wing[k]);
+				SDL_GPUBuffer *wro[7] = { v2frame_b.b, v2data.b, v2pens.b, v2lines.b, plane.b, fbb, wtex.b };
+				SDL_BindGPUComputeStorageBuffers(wc, 0, wro, 7);
+				SDL_DispatchGPUCompute(wc, dims[k][0], dims[k][1], 1);
+				SDL_EndGPUComputePass(wc);
+			}
+		}
+		w = fd.w;
+		h = fd.h;
+		tex_cur = t;
+		tex_next = (t + 1) % int(tex.size());
+		pic_valid = false;
+		if (!wait) last.cpu_ms = ms_since(t0);
+		const auto ts = clk::now();
+		SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cb);
+		if (!f) { std::fprintf(stderr, "gpu renderer: submit: %s\n", SDL_GetError()); return; }
+		if (wait)
+		{
+			SDL_WaitForGPUFences(dev, true, &f, 1);
+			last.gpu_ms = ms_since(ts);
+		}
+		fence[size_t(t)] = f;
+	}
+	// VDP2's setup for p (false: nothing to show)
+	bool compose_setup(const frame_packet &p)
+	{
+		if (!v2.setup(p, v1.scale(), quirks, fd)) return false;
+		fd.f.fb_word0 = 0;
+		if (const char *d = std::getenv("STV_GPU_DEBUG")) fd.f.debug = std::atoi(d);
+		return fd.w > 0 && fd.h > 0 && textures(fd.w, fd.h);
+	}
+
+	// ---------------------------------------------------------------- smooth motion
+
+	static bool has_3d(const content &c)
+	{
+		for (auto &e : c.draws) for (auto &k : e.cmds3d) if (k.valid) return true;
+		return false;
+	}
+	// does c show exactly a's 3D (a list drawn again for the same game update)?
+	static bool same_3d(const content &a, const content &c)
+	{
+		std::unordered_map<uint32_t, const vdp1_cmd3d *> by_id;
+		size_t n = 0, m = 0;
+		for (auto &e : a.draws) for (auto &k : e.cmds3d) if (k.valid && k.id) { by_id[k.id] = &k; n++; }
+		for (auto &e : c.draws)
+			for (auto &k : e.cmds3d)
+			{
+				if (!k.valid || !k.id) continue;
+				m++;
+				auto it = by_id.find(k.id);
+				if (it == by_id.end() || std::memcmp(it->second->x, k.x, sizeof k.x) || std::memcmp(it->second->y, k.y, sizeof k.y) ||
+						std::memcmp(it->second->w, k.w, sizeof k.w)) return false;
+			}
+		return m && m == n;
+	}
+	// the framebuffers' contents through p's operations (es: the erases as their passes), and the picture VDP1 shows now
+	void track(const frame_packet &p, const std::vector<const v1erase *> &es)
+	{
+		size_t ei = 0;
+		for (auto &e : p.vdp1)
+		{
+			if (e.kind == vdp1_event::erase)
+			{
+				content &c = fbc[e.fb & 1];
+				c = content{};
+				c.base = true;
+				c.erase = *es[ei++];
+				c.wl = widen_l; c.wr = widen_r; c.edge = widen_edge;
+				c.id = ++content_ids;
+			}
+			else if (e.kind == vdp1_event::draw && e.vram)
+			{
+				content &c = fbc[e.fb & 1];
+				c.draws.push_back(e);
+				c.id = ++content_ids;
+			}
+		}
+		const content &shown = fbc[p.vdp1_display & 1];
+		if (shown.id == shown_id) return;
+		shown_id = shown.id;
+		if (!updates.empty() && same_3d(updates.back().c, shown)) { updates.back().c = shown; return; }
+		updates.push_back(update{ p.frame, shown });
+		while (updates.size() > 4) updates.pop_front();
+	}
+	// cur's lists with their 3D moved back toward prev's, t of the way from prev to cur, matched by id (sevents)
+	void blend(const content &prev, const content &cur, double t, smooth_info *info)
+	{
+		std::unordered_map<uint32_t, const vdp1_cmd3d *> before;
+		std::unordered_map<uint32_t, int> count;
+		for (auto &e : prev.draws)
+			for (auto &k : e.cmds3d)
+				if (k.valid && k.id) { auto [it, fresh] = before.emplace(k.id, &k); if (!fresh) it->second = nullptr; }
+		for (auto &e : cur.draws) for (auto &k : e.cmds3d) if (k.valid && k.id) count[k.id]++;
+		sevents.assign(cur.draws.begin(), cur.draws.end());
+		uint32_t total = 0, found = 0;
+		for (auto &e : sevents)
+			for (auto &k : e.cmds3d)
+				if (k.valid)
+				{
+					total++;
+					auto it = k.id ? before.find(k.id) : before.end();
+					if (it != before.end() && it->second && count[k.id] == 1) found++;
+				}
+		if (info) { info->total = total; info->blended = 0; }
+		// (a scene change: most of it new)
+		if (t >= 1 || found * 2 < total) return;
+		uint32_t blended = 0;
+		for (auto &e : sevents)
+			for (auto &k : e.cmds3d)
+			{
+				if (!k.valid || !k.id || count[k.id] != 1) continue;
+				auto it = before.find(k.id);
+				if (it == before.end() || !it->second) continue;
+				const vdp1_cmd3d &a = *it->second;
+				bool near = true;   // (a corner jumping more than 64 dots: a cut, not motion)
+				for (int j = 0; j < 4; j++) near = near && std::fabs(k.x[j] - a.x[j]) <= 64 && std::fabs(k.y[j] - a.y[j]) <= 64;
+				if (!near) continue;
+				const float f = float(t);
+				for (int j = 0; j < 4; j++)
+				{
+					k.x[j] = a.x[j] + (k.x[j] - a.x[j]) * f;
+					k.y[j] = a.y[j] + (k.y[j] - a.y[j]) * f;
+					k.w[j] = a.w[j] + (k.w[j] - a.w[j]) * f;
+				}
+				blended++;
+			}
+		if (info) info->blended = blended;
 	}
 };
 
@@ -334,11 +671,13 @@ void gpu_renderer::apply(const frame_packet &p, bool compose)
 		const int extra = int(std::lround(width * I.v2.aspect * 3.0 / 4.0)) - width;
 		const int dbl = (p.vdp1_fb_mode == 0 && (hres & 2)) ? 2 : 1;
 		const int left = extra / 2, right = extra - left;
-		I.v1.set_widen((left + dbl - 1) / dbl, (right + dbl - 1) / dbl, width / dbl - 1);
+		I.widen_l = (left + dbl - 1) / dbl; I.widen_r = (right + dbl - 1) / dbl; I.widen_edge = width / dbl - 1;
+		I.v1.set_widen(I.widen_l, I.widen_r, I.widen_edge);
 	}
 	// VDP1's operations as erase parameters and primitive lists
 	struct op { bool erase; int fb; v1erase e; size_t list; };
 	std::vector<op> ops;
+	ops.reserve(p.vdp1.size());
 	size_t nl = 0;
 	for (auto &e : p.vdp1)
 	{
@@ -357,94 +696,33 @@ void gpu_renderer::apply(const frame_packet &p, bool compose)
 			nl++;
 		}
 	}
+	if (I.smooth)
+	{
+		std::vector<const v1erase *> es;
+		for (const op &o : ops) if (o.erase) es.push_back(&o.e);
+		I.track(p, es);
+	}
 	if (I.lb.size() < nl) I.lb.resize(nl);
-	// VDP2
-	bool composing = compose && I.v2.setup(p, I.v1.scale(), I.quirks, I.fd);
-	if (composing)
-	{
-		I.fd.f.fb_word0 = 0;
-		if (const char *d = std::getenv("STV_GPU_DEBUG")) I.fd.f.debug = std::atoi(d);
-		if (I.fd.w <= 0 || I.fd.h <= 0 || !I.textures(I.fd.w, I.fd.h)) composing = false;
-	}
+	bool composing = compose && I.compose_setup(p);
 
-	// the uploads: each list's VRAM, primitives, segments and Gouraud rows; VDP2's frame, data, palette and tables
-	struct upload { SDL_GPUBuffer *b; const void *src; uint32_t n; };
-	std::vector<upload> ups;
-	auto need = [&](impl::buf &b, const void *src, size_t bytes, bool rw = false) -> bool {
-		if (!I.grow(b, uint32_t(bytes), rw)) return false;
-		if (bytes) ups.push_back(upload{ b.b, src, uint32_t(bytes) });
-		return true;
-	};
+	// the uploads: each list's VRAM, primitives, segments, Gouraud rows and 3D; VDP2's frame, data, palette and tables
+	std::vector<impl::upload> ups;
 	bool ok = true;
-	for (size_t i = 0; i < nl && ok; i++)
-	{
-		gpu_vdp1::list &L = I.lists[i];
-		impl::list_bufs &B = I.lb[i];
-		const vdp1_event *ev = I.list_event[i];
-		ok = ev && need(B.vram, ev->vram->data(), 0x80000) && need(B.prims, L.prims.data(), L.prims.size() * sizeof(v1prim)) &&
-				need(B.segs, L.segs.data(), L.segs.size() * sizeof(v1seg)) && need(B.shade, L.shade.data(), L.shade.size() * sizeof(v1shade)) &&
-				need(B.p3d, L.p3d.data(), L.p3d.size() * sizeof(v1p3d)) &&
-				I.grow(B.lines, uint32_t(std::max<size_t>(L.lines, 1) * sizeof(v1line)), true) &&
-				I.grow(B.cuts, uint32_t(std::max<uint32_t>(L.cut_rows, 1) * 4), true);
-		I.last.vdp1_units += L.units;
-	}
-	if (composing && I.fd.f.nhud)
-	{
-		// the wings' texture goes up when it changes (a new picture shape) or its buffer is made again
-		const std::vector<float> &t = *I.fd.wing_tex;
-		const bool fresh = !I.wtex.b || I.wtex.size < t.size() * 4;
-		ok = ok && I.grow(I.wtex, uint32_t(t.size() * 4), false);
-		if (ok && (I.fd.wing_tex_new || fresh)) ups.push_back(upload{ I.wtex.b, t.data(), uint32_t(t.size() * 4) });
-		const uint32_t plans = uint32_t(I.fd.h) * 2;
-		ok = ok && I.grow(I.wplan, plans * V2_WP_WORDS * 4, true) && I.grow(I.wedge, plans * uint32_t(I.fd.f.wtotal) * 4, true) &&
-				I.grow(I.wdots, plans * uint32_t(std::max(I.fd.f.wstride, 1)) * 4, true);
-	}
-	if (composing)
-	{
-		ok = ok && need(I.v2frame_b, &I.fd.f, sizeof(v2frame)) && need(I.v2data, I.fd.data.data(), I.fd.data.size() * 4) &&
-				need(I.v2pens, I.fd.pens.data(), I.fd.pens.size() * 4) && need(I.v2lines, I.fd.lines.data(), std::max<size_t>(I.fd.lines.size(), 1) * 4);
-	}
+	for (size_t i = 0; i < nl && ok; i++) ok = I.list_event[i] && I.list_uploads(ups, I.lists[i], I.lb[i], *I.list_event[i]);
+	if (composing) ok = ok && I.compose_uploads(ups);
 	if (!ok) { std::fprintf(stderr, "gpu renderer: out of buffers\n"); return; }
-	uint32_t total = 0;
-	for (auto &u : ups) total += (u.n + 15) & ~15u;
-	if (!I.transfer(I.up, I.up_size, total, SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD)) return;
-
-	SDL_GPUCommandBuffer *cb = nullptr;
-	{
-		uint8_t *map = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(I.dev, I.up, true));
-		if (!map) { std::fprintf(stderr, "gpu renderer: map: %s\n", SDL_GetError()); return; }
-		uint32_t at = 0;
-		for (auto &u : ups) { std::memcpy(map + at, u.src, u.n); at += (u.n + 15) & ~15u; }
-		SDL_UnmapGPUTransferBuffer(I.dev, I.up);
-		cb = SDL_AcquireGPUCommandBuffer(I.dev);
-		if (!cb) { std::fprintf(stderr, "gpu renderer: command buffer: %s\n", SDL_GetError()); return; }
-		SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cb);
-		at = 0;
-		for (auto &u : ups)
-		{
-			SDL_GPUTransferBufferLocation l = { I.up, at };
-			SDL_GPUBufferRegion r = { u.b, 0, u.n };
-			SDL_UploadToGPUBuffer(cp, &l, &r, false);
-			at += (u.n + 15) & ~15u;
-		}
-		SDL_EndGPUCopyPass(cp);
-	}
+	SDL_GPUCommandBuffer *cb = I.upload_all(ups);
+	if (!cb) return;
 	if (I.fb_clear)
 	{
-		I.whole_fb_pass(cb, 0, 2);
-		I.whole_fb_pass(cb, 1, 2);
+		I.whole_fb_pass(cb, I.fb[0].b, 2);
+		I.whole_fb_pass(cb, I.fb[1].b, 2);
 		{
 			// (the Gouraud table too: words, cleared by the same pass)
 			v1erase e{};
 			e.mode = 2;
 			e.cells = I.shade_table.size / 4;
-			SDL_GPUStorageBufferReadWriteBinding bw = {};
-			bw.buffer = I.shade_table.b;
-			SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, nullptr, 0, &bw, 1);
-			SDL_BindGPUComputePipeline(c, I.p_erase);
-			SDL_PushGPUComputeUniformData(cb, 0, &e, sizeof e);
-			impl::dispatch_linear(c, e.cells);
-			SDL_EndGPUComputePass(c);
+			I.erase_pass(cb, I.shade_table.b, e);
 		}
 		I.fb_clear = false;
 	}
@@ -452,72 +730,9 @@ void gpu_renderer::apply(const frame_packet &p, bool compose)
 	// VDP1, in order
 	for (const op &o : ops)
 	{
-		if (o.erase) { I.erase_pass(cb, o.fb, o.e); I.last.vdp1_dispatches++; continue; }
-		gpu_vdp1::list &L = I.lists[o.list];
-		impl::list_bufs &B = I.lb[o.list];
-		const int fbi = L.fb;
-		if (L.hw && L.hw_quads)
-		{
-			// the hardware quads' lines, stepped along their edges
-			v1params pa = L.p;
-			pa.prim0 = 0; pa.prim1 = uint32_t(L.prims.size());
-			SDL_GPUStorageBufferReadWriteBinding bw = {};
-			bw.buffer = B.lines.b;
-			SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, nullptr, 0, &bw, 1);
-			SDL_BindGPUComputePipeline(c, I.p_hwedges);
-			SDL_GPUBuffer *ro[2] = { B.vram.b, B.prims.b };
-			SDL_BindGPUComputeStorageBuffers(c, 0, ro, 2);
-			SDL_PushGPUComputeUniformData(cb, 0, &pa, sizeof pa);
-			impl::dispatch_linear(c, pa.prim1);
-			SDL_EndGPUComputePass(c);
-			I.last.vdp1_dispatches++;
-		}
-		if (L.cut_rows)
-		{
-			// the 3D primitives' texture rows: where each stops at its second end code
-			v1params pa = L.p;
-			pa.prim0 = 0; pa.prim1 = uint32_t(L.prims.size()); pa.units = L.cut_rows;
-			SDL_GPUStorageBufferReadWriteBinding bw = {};
-			bw.buffer = B.cuts.b;
-			SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, nullptr, 0, &bw, 1);
-			SDL_BindGPUComputePipeline(c, I.p_cuts);
-			SDL_GPUBuffer *ro[2] = { B.vram.b, B.prims.b };
-			SDL_BindGPUComputeStorageBuffers(c, 0, ro, 2);
-			SDL_PushGPUComputeUniformData(cb, 0, &pa, sizeof pa);
-			impl::dispatch_linear(c, pa.units);
-			SDL_EndGPUComputePass(c);
-			I.last.vdp1_dispatches++;
-		}
-		SDL_GPUBuffer *p3b = L.p3d.empty() ? I.dummy.b : B.p3d.b, *cutb = B.cuts.b;
-		for (const gpu_vdp1::group &g : L.groups)
-		{
-			if (I.serial[fbi] + g.units > 0xffff) { I.whole_fb_pass(cb, fbi, 1); I.serial[fbi] = 1; I.last.vdp1_dispatches++; }
-			v1params pa = L.p;
-			pa.prim0 = g.prim0; pa.prim1 = g.prim1; pa.unit0 = g.unit0; pa.units = g.units;
-			pa.serial0 = I.serial[fbi];
-			pa.serial_mode = L.rows ? 2 : g.serial ? 1 : 0;
-			SDL_GPUStorageBufferReadWriteBinding bw[2] = {};
-			bw[0].buffer = I.fb[fbi].b;
-			bw[1].buffer = I.shade_table.b;
-			SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, nullptr, 0, bw, L.hw ? 1 : 2);
-			if (L.hw)
-			{
-				SDL_BindGPUComputePipeline(c, I.p_hwlines);
-				SDL_GPUBuffer *ro[5] = { B.vram.b, B.prims.b, B.lines.b, p3b, cutb };
-				SDL_BindGPUComputeStorageBuffers(c, 0, ro, 5);
-			}
-			else
-			{
-				SDL_BindGPUComputePipeline(c, I.p_mame);
-				SDL_GPUBuffer *ro[6] = { B.vram.b, B.prims.b, L.segs.empty() ? I.dummy.b : B.segs.b, L.shade.empty() ? I.dummy.b : B.shade.b, p3b, cutb };
-				SDL_BindGPUComputeStorageBuffers(c, 0, ro, 6);
-			}
-			SDL_PushGPUComputeUniformData(cb, 0, &pa, sizeof pa);
-			impl::dispatch_linear(c, L.rows ? uint32_t(pa.ylim) : g.serial ? 1u : g.units);
-			SDL_EndGPUComputePass(c);
-			I.serial[fbi] += g.units;
-			I.last.vdp1_dispatches++;
-		}
+		if (o.erase) { I.erase_pass(cb, I.fb[o.fb].b, o.e); I.last.vdp1_dispatches++; continue; }
+		const gpu_vdp1::list &L = I.lists[o.list];
+		I.draw_list(cb, L, I.lb[o.list], I.fb[L.fb].b, I.serial[L.fb]);
 	}
 
 	// (timing: VDP1's work waited for on its own)
@@ -533,87 +748,7 @@ void gpu_renderer::apply(const frame_packet &p, bool compose)
 	}
 
 	// VDP2
-	if (composing)
-	{
-		gpu_vdp2::frame_data &fd = I.fd;
-		// the plane buffer: grown keeping what is in it (MAME's cached planes)
-		if (fd.plane_words * 4 > I.plane.size || !I.plane.b)
-		{
-			impl::buf nb;
-			if (!I.grow(nb, std::max<uint32_t>(fd.plane_words, 16) * 4, true)) { SDL_CancelGPUCommandBuffer(cb); return; }
-			if (I.plane.b)
-			{
-				SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cb);
-				SDL_GPUBufferLocation src = { I.plane.b, 0 }, dst = { nb.b, 0 };
-				SDL_CopyGPUBufferToBuffer(cp, &src, &dst, I.plane.size, false);
-				SDL_EndGPUCopyPass(cp);
-				SDL_ReleaseGPUBuffer(I.dev, I.plane.b);
-			}
-			I.plane = nb;
-		}
-		for (const gpu_vdp2::plane_job &j : fd.planes)
-		{
-			SDL_GPUStorageBufferReadWriteBinding bw = {};
-			bw.buffer = I.plane.b;
-			SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, nullptr, 0, &bw, 1);
-			SDL_BindGPUComputePipeline(c, I.p_plane);
-			SDL_GPUBuffer *ro[4] = { I.v2frame_b.b, I.v2data.b, I.v2pens.b, I.v2lines.b };
-			SDL_BindGPUComputeStorageBuffers(c, 0, ro, 4);
-			const int32_t u[4] = { j.rot, j.word0, j.prx, j.pry };
-			SDL_PushGPUComputeUniformData(cb, 0, u, sizeof u);
-			SDL_DispatchGPUCompute(c, uint32_t(j.prx + 31) / 32, uint32_t(j.pry + 3) / 4, 1);
-			SDL_EndGPUComputePass(c);
-		}
-		const int t = I.tex_next;
-		if (I.fence[size_t(t)])
-		{
-			SDL_WaitForGPUFences(I.dev, true, &I.fence[size_t(t)], 1);
-			SDL_ReleaseGPUFence(I.dev, I.fence[size_t(t)]);
-			I.fence[size_t(t)] = nullptr;
-		}
-		SDL_GPUStorageTextureReadWriteBinding tw = {};
-		tw.texture = I.tex[size_t(t)];
-		SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, &tw, 1, nullptr, 0);
-		SDL_BindGPUComputePipeline(c, fd.f.hw_mix ? I.p_mix : I.p_compose);
-		SDL_GPUBuffer *ro[6] = { I.v2frame_b.b, I.v2data.b, I.v2pens.b, I.v2lines.b, I.plane.b, I.fb[fd.f.spr.fb_which & 1].b };
-		SDL_BindGPUComputeStorageBuffers(c, 0, ro, 6);
-		SDL_DispatchGPUCompute(c, uint32_t(fd.w + 31) / 32, uint32_t(fd.h + 3) / 4, 1);
-		SDL_EndGPUComputePass(c);
-		// the widescreen wings over the picture, in five passes (vdp2.comp: "widescreen wings")
-		if (fd.f.nhud)
-		{
-			const uint32_t plans = uint32_t(fd.h) * 2, span = uint32_t(std::max(fd.f.ml, fd.f.mr) * fd.f.n);
-			const uint32_t dims[5][2] = { { (plans + 127) / 128, 1 }, { (uint32_t(fd.f.wtotal) + span + 31) / 32, (plans + 3) / 4 },
-				{ (plans + 127) / 128, 1 }, { (plans + 127) / 128, 1 }, { (span + 31) / 32, (plans + 3) / 4 } };
-			for (int k = 0; k < 5; k++)
-			{
-				SDL_GPUStorageBufferReadWriteBinding bw[3] = {};
-				bw[0].buffer = I.wplan.b; bw[1].buffer = I.wedge.b; bw[2].buffer = I.wdots.b;
-				SDL_GPUComputePass *wc = SDL_BeginGPUComputePass(cb, &tw, 1, bw, 3);
-				SDL_BindGPUComputePipeline(wc, I.p_wing[k]);
-				SDL_GPUBuffer *wro[7] = { I.v2frame_b.b, I.v2data.b, I.v2pens.b, I.v2lines.b, I.plane.b, I.fb[fd.f.spr.fb_which & 1].b, I.wtex.b };
-				SDL_BindGPUComputeStorageBuffers(wc, 0, wro, 7);
-				SDL_DispatchGPUCompute(wc, dims[k][0], dims[k][1], 1);
-				SDL_EndGPUComputePass(wc);
-			}
-		}
-		I.w = fd.w;
-		I.h = fd.h;
-		I.tex_cur = t;
-		I.tex_next = (t + 1) % int(I.tex.size());
-		I.pic_valid = false;
-		if (!I.wait) I.last.cpu_ms = ms_since(t0);
-		const auto ts = clk::now();
-		SDL_GPUFence *f = SDL_SubmitGPUCommandBufferAndAcquireFence(cb);
-		if (!f) { std::fprintf(stderr, "gpu renderer: submit: %s\n", SDL_GetError()); return; }
-		if (I.wait)
-		{
-			SDL_WaitForGPUFences(I.dev, true, &f, 1);
-			I.last.gpu_ms = ms_since(ts);
-		}
-		I.fence[size_t(t)] = f;
-		return;
-	}
+	if (composing) { I.compose_pass(cb, I.fb[I.fd.f.spr.fb_which & 1].b, t0); return; }
 	I.last.cpu_ms = ms_since(t0);
 	const auto ts = clk::now();
 	if (I.wait)
@@ -623,6 +758,84 @@ void gpu_renderer::apply(const frame_packet &p, bool compose)
 		I.last.gpu_ms = ms_since(ts);
 	}
 	else SDL_SubmitGPUCommandBuffer(cb);
+}
+
+void gpu_renderer::compose(const frame_packet &p)
+{
+	impl &I = *m;
+	const auto t0 = clk::now();
+	I.last = timing{};
+	if (!I.compose_setup(p)) return;
+	std::vector<impl::upload> ups;
+	if (!I.compose_uploads(ups)) { std::fprintf(stderr, "gpu renderer: out of buffers\n"); return; }
+	SDL_GPUCommandBuffer *cb = I.upload_all(ups);
+	if (cb) I.compose_pass(cb, I.fb[I.fd.f.spr.fb_which & 1].b, t0);
+}
+
+void gpu_renderer::set_smooth(bool on)
+{
+	m->smooth = on;
+	m->updates.clear();
+	m->shown_id = 0;
+}
+bool gpu_renderer::smooth() const { return m->smooth; }
+
+bool gpu_renderer::compose_smooth(double g, const std::vector<const frame_packet *> &recent, smooth_info *info)
+{
+	impl &I = *m;
+	const auto t0 = clk::now();
+	if (info) *info = smooth_info{};
+	// (MAME's path carries its Gouraud table from list to list: a list drawn again would step it twice)
+	if (!I.smooth || I.quirks.quad_edge_walk || I.pending_scale != I.v1.scale()) return false;
+	// the update shown at g, and the one before it
+	int k = -1;
+	for (int i = int(I.updates.size()) - 1; i >= 1; i--)
+		if (double(I.updates[size_t(i)].start) <= g) { k = i; break; }
+	if (k < 1) return false;
+	const impl::update &cur = I.updates[size_t(k)], &prev = I.updates[size_t(k - 1)];
+	if (!cur.c.base || !impl::has_3d(cur.c)) return false;
+	const double period = std::clamp(double(cur.start - prev.start), 1.0, 4.0);
+	const double t = std::clamp((g - double(cur.start)) / period, 0.0, 1.0);
+	// VDP2 as it went with that moment: the packet `period` frames back (the arcade showed cur's list from cur.start
+	// with the packets from then on)
+	const double vf = std::floor(g - period + 1e-9);
+	const frame_packet *vp = nullptr;
+	for (const frame_packet *q : recent)
+		if (q && double(q->frame) <= vf && (!vp || q->frame > vp->frame)) vp = q;
+	if (!vp) for (const frame_packet *q : recent) if (q && (!vp || q->frame < vp->frame)) vp = q;
+	if (!vp) return false;
+	I.last = timing{};
+	I.blend(prev.c, cur.c, t, info);
+	if (info) { info->from = prev.start; info->to = cur.start; info->t = t; info->vdp2_frame = vp->frame; }
+
+	// cur's lists as blended, drawn into a framebuffer of their own
+	I.v1.set_widen(cur.c.wl, cur.c.wr, cur.c.edge);
+	if (I.slists.size() < I.sevents.size()) I.slists.resize(I.sevents.size());
+	if (I.slb.size() < I.sevents.size()) I.slb.resize(I.sevents.size());
+	std::vector<size_t> drawn;
+	for (size_t i = 0; i < I.sevents.size(); i++)
+		if (I.v1.build(I.sevents[i], I.quirks, I.slists[i], &cur.c.draws[i])) drawn.push_back(i);
+	I.v1.set_widen(I.widen_l, I.widen_r, I.widen_edge);
+	if (!I.compose_setup(*vp)) return false;
+	if (!I.sfb.b || I.sfb.size < I.fb_cells * 4)
+	{
+		if (I.sfb.b) { SDL_ReleaseGPUBuffer(I.dev, I.sfb.b); I.sfb = impl::buf{}; }
+		if (!I.grow(I.sfb, I.fb_cells * 4, true)) return false;
+		I.sfb_clear = true;
+	}
+	std::vector<impl::upload> ups;
+	bool ok = true;
+	for (size_t i : drawn) ok = ok && I.list_uploads(ups, I.slists[i], I.slb[i], I.sevents[i]);
+	ok = ok && I.compose_uploads(ups);
+	if (!ok) { std::fprintf(stderr, "gpu renderer: out of buffers\n"); return false; }
+	SDL_GPUCommandBuffer *cb = I.upload_all(ups);
+	if (!cb) return false;
+	if (I.sfb_clear) { I.whole_fb_pass(cb, I.sfb.b, 2); I.sserial = 1; I.sfb_clear = false; }
+	I.erase_pass(cb, I.sfb.b, cur.c.erase);
+	for (size_t i : drawn) I.draw_list(cb, I.slists[i], I.slb[i], I.sfb.b, I.sserial);
+	if (I.wait) I.last.cpu_ms = ms_since(t0);
+	I.compose_pass(cb, I.sfb.b, t0);
+	return true;
 }
 
 const std::vector<uint32_t> &gpu_renderer::picture()

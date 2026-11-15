@@ -945,11 +945,12 @@ struct gpu_vdp1::builder
 
 	// ---------------------------------------------------------------- the list (vdp1_draw's raster::run)
 
-	void run(const vdp1_event &e)
+	// own: the event whose 3D the command words are checked against (e itself, or the one e's 3D was blended from)
+	void run(const vdp1_event &e, const vdp1_event &own)
 	{
 		vram = e.vram->data();
 		const bool with_3d = o.m_3d && e.cmds3d.size() == e.cmds.size();
-		if (with_3d) p3d_offset(e);
+		if (with_3d) p3d_offset(own);
 		for (size_t ci = 0; ci < e.cmds.size(); ci++)
 		{
 			const vdp1_cmd &k = e.cmds[ci];
@@ -957,8 +958,9 @@ struct gpu_vdp1::builder
 			local_x = k.local_x;
 			local_y = k.local_y;
 			const int type = c.ctrl & 0xf;
-			k3 = with_3d && e.cmds3d[ci].valid && type <= 4 ? &e.cmds3d[ci] : nullptr;
+			k3 = with_3d && e.cmds3d[ci].valid && type <= 4 ? &own.cmds3d[ci] : nullptr;
 			if (k3 && !p3d_agrees(type)) k3 = nullptr;
+			if (k3) k3 = &e.cmds3d[ci];
 			if (!q.quad_edge_walk)
 			{
 				if (type <= 7) hw_command(k);
@@ -1049,7 +1051,7 @@ struct gpu_vdp1::builder
 	}
 };
 
-bool gpu_vdp1::build(const vdp1_event &e, const mame_quirks &q, list &out)
+bool gpu_vdp1::build(const vdp1_event &e, const mame_quirks &q, list &out, const vdp1_event *as_3d)
 {
 	out = list{};
 	if (!e.vram || e.vram->size() < size_t(vram_size)) return false;
@@ -1085,7 +1087,7 @@ bool gpu_vdp1::build(const vdp1_event &e, const mame_quirks &q, list &out)
 	out.p.xoff = m_cap * n;
 	out.p.cap = m_cap;
 	out.p.hw = out.hw ? 1 : 0;
-	b.run(e);
+	b.run(e, as_3d && as_3d->cmds3d.size() == e.cmds3d.size() ? *as_3d : e);
 	// the 3D primitives' end-code cuts, a texture row each, numbered in primitive order (every primitive holds the count
 	// so far, so the cut pass finds a row's primitive by binary search)
 	for (v1prim &p : out.prims)

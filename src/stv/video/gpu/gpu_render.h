@@ -49,6 +49,20 @@ public:
 	// stv::renderer::apply: replay p's VDP1 operations, then compose the picture VDP2 shows (compose = false: a
 	// player behind skips the composition). The GPU's work is submitted, not waited for (but see set_wait).
 	void apply(const frame_packet &p, bool compose = true);
+	// VDP2's picture of p over the framebuffer VDP1 shows, without replaying p's VDP1 operations (after apply(p, false))
+	void compose(const frame_packet &p);
+
+	// Smooth motion, as VF1 Recomp's (model1_interp.cpp): the games move their 3D 30 times a second (a new command list
+	// every second frame), so pictures between two game updates are drawn by blending. With set_smooth on, apply keeps
+	// the command lists VDP1 shows, a game update each; compose_smooth then draws the picture for game time g (frame
+	// numbers, fractional): the update shown at g with its 3D commands (vdp1_cmd3d, matched by id) moved back toward
+	// the update before, as far as g is from the update's start, and VDP2 from the packet of that moment (recent: the
+	// last few packets applied). One game update behind the newest, never ahead of it. Unmatched and 2D commands are
+	// drawn as the newer update has them. False when it can't (no 3D, too few updates, MAME's path): compose as usual.
+	void set_smooth(bool on);
+	bool smooth() const;
+	struct smooth_info { uint64_t from = 0, to = 0, vdp2_frame = 0; double t = 0; uint32_t blended = 0, total = 0; };
+	bool compose_smooth(double g, const std::vector<const frame_packet *> &recent, smooth_info *info = nullptr);
 
 	int width() const;                         // the picture: the native size times the scale
 	int height() const;

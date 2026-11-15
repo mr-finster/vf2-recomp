@@ -73,8 +73,9 @@ public:
 	// texture and Gouraud. Off: every command as VDP1 draws it, from its own words.
 	void set_3d(bool on) { m_3d = on; }
 	bool use_3d() const { return m_3d; }
-	// one draw event of a packet as primitives; false: nothing to draw
-	bool build(const vdp1_event &e, const mame_quirks &q, list &out);
+	// one draw event of a packet as primitives; false: nothing to draw. as_3d: the event e's 3D was blended from (smooth
+	// motion): its own 3D is what is checked against the command words, e's is drawn
+	bool build(const vdp1_event &e, const mame_quirks &q, list &out, const vdp1_event *as_3d = nullptr);
 	// an erase event as the erase pass's parameters (vdp1_clear_framebuffer's rectangle)
 	void erase(const vdp1_event &e, const mame_quirks &q, gpu::v1erase &out) const;
 	// framebuffer cells (as vdp1_draw allocates them)
