@@ -120,6 +120,10 @@ public:
 	// time kept locked to when they were run. True if there's a new picture. `note`: what it drew, for a test's log.
 	virtual bool smooth() const = 0;
 	virtual bool draw_smooth(double show_at, std::string *note = nullptr) = 0;
+	// VF2_RECORD's (kids.cpp): smooth motion's clock by the game's frames, not the wall clock: frame f taken as come at
+	// f / 60 s, so draw_smooth(g / 60) is the picture for game time g (a recording's pictures by the game's clock). Set
+	// before power_on.
+	virtual void clock_by_frames(bool on) = 0;
 	// The GPU's check on the game's own pictures: want_gpu_check keeps the frames drawn from then on; gpu_check, once 5
 	// are kept, has the ST-V renderer's self-check (gpu_renderer::self_check: its test scene, then these frames, on a
 	// fresh GPU renderer and the CPU's at 1x, compared pixel for pixel): 1 the same, 0 wrong (report says why), -1

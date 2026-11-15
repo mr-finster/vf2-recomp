@@ -25,6 +25,11 @@
 // VF2_PERF=1 (F9's timings on from the start), VF2_3D=cpu|gpu|auto (3D renderer for the run), VF2_KIDS_CHECK_WRONG=1
 // (the GPU's self-check taken as wrong). VF2's names work too: VF2_RESET_AT for VF2_TEST_RESET_AT, VF2_PACE_LOG for
 // VF2_KIDS_FPS.
+//   VF2_RECORD=dir (VF2's, main.cpp's): a recording (a trailer's footage): from game frame VF2_RECORD_FROM (default 0;
+// before it as fast as it goes, its pictures not drawn) to VF2_RECORD_TO, 60 pictures a second by the game's clock, not
+// the real one (smooth motion's in-betweens), the window's whole picture to dir/video.mp4 (by ffmpeg) and the sound, as
+// heard, to dir/sound.wav, in step (through a pause too: a picture each pass, silence for its time). Use with VF2_HIDDEN
+// and VF2_WINDOW; the machine's frames by the recording's clock meanwhile. VF2_RECORD_HZ=n: n pictures a second instead
 #include "kids.h"
 #include "board.h"
 #include "host_common.h"
@@ -240,6 +245,27 @@ int run(const start &s)
 		if (!script.load(sc, err)) { fprintf(stderr, "Kids: %s\n", err.c_str()); return FAILED; }
 		fprintf(stderr, "Kids: script %s, %zu events to frame %llu\n", sc, script.events.size(), (unsigned long long)script.end);
 	}
+	// VF2_RECORD: the recording (see the top; VF2's, main.cpp's). The machine's thread runs frames up to rec_target (the
+	// window's thread sets it, a picture at a time), the sound from frame `from` on to dir/sound.wav (rec_sound)
+	struct {
+		std::string dir;
+		uint64_t from = 0, to = UINT64_MAX, n = 0, stopped_n = 0;   // game frames; n: the pictures recorded (stopped_n of them while the game stood still)
+		bool on = false;
+		FILE *video = nullptr, *wav = nullptr;
+		uint32_t wav_bytes = 0;
+		uint64_t silent = 0;
+		int w = 0, h = 0, hz = 60;
+	} rec;
+	if (const char *d = getenv("VF2_RECORD")) {
+		rec.dir = d;
+		fs::create_directories(rec.dir, ec);
+		if (const char *f = getenv("VF2_RECORD_FROM")) rec.from = strtoull(f, nullptr, 10);
+		if (const char *f = getenv("VF2_RECORD_TO")) rec.to = strtoull(f, nullptr, 10);
+		if (const char *f = getenv("VF2_RECORD_HZ")) rec.hz = std::clamp(atoi(f), 1, 240);
+	}
+	const bool recording = !rec.dir.empty();
+	std::atomic<uint64_t> rec_target{ rec.from };   // (the frames the machine may run to)
+	std::atomic<bool> rec_sound{ false };           // (the frames' sound to the recording's file)
 
 	// The shared settings.ini written: Kids' Window size as its own, VF2's left as it was; a scale that's only the fit
 	// one as VF2's none chosen. With no settings.ini before, it says version 4, so VF2's own once-only move of Rounds to
@@ -470,6 +496,7 @@ int run(const start &s)
 	opt.hide_free_play = !cfg.arcade;   // (Play style PC: free play, its notices blanked, VF2's way)
 	b->set_options(opt);
 	b->set_volumes(cfg.music / 100.0f, cfg.effects / 100.0f);   // (Sound > Music and Effects, VF2's: the board's own mix)
+	b->clock_by_frames(recording);   // (VF2_RECORD: smooth motion's pictures by the game's clock)
 	std::mutex opt_mu;
 	std::atomic<bool> opt_changed{ false };
 	auto set_options = [&](const board_options &o) { std::lock_guard<std::mutex> l(opt_mu); opt = o; opt_changed = true; };
@@ -508,7 +535,8 @@ int run(const start &s)
 			heard[2 * i + 1] = r * limit;
 		}
 		if (wav) { fwrite(heard.data(), sizeof(float), size_t(n) * 2, wav); wav_bytes += uint32_t(n * 8); }
-		if (audio && !ff && !booting) SDL_PutAudioStreamData(audio, heard.data(), n * 8);
+		if (rec.wav && rec_sound) { fwrite(heard.data(), sizeof(float), size_t(n) * 2, rec.wav); rec.wav_bytes += uint32_t(n * 8); }   // (a recording's: to its file)
+		if (audio && !ff && !booting && !recording) SDL_PutAudioStreamData(audio, heard.data(), n * 8);
 	};
 
 	// ---- the machine's thread ----
@@ -616,6 +644,13 @@ int run(const start &s)
 			}
 			const bool fast = ff || booting;
 			if (b->frames_waiting() > 6) { std::this_thread::sleep_for(std::chrono::microseconds(500)); continue; }   // (the picture's behind)
+			if (recording) {   // VF2_RECORD: the frames the recording's clock has asked for, as fast as they go
+				if (b->frames() >= rec_target) { std::this_thread::sleep_for(std::chrono::microseconds(200)); continue; }
+				rec_sound = b->frames() >= rec.from;
+				run_one();
+				game_run = b->in_bios() ? 0 : game_run + 1;
+				continue;
+			}
 			const double hz = b->frame_hz();
 			const int frame_bytes = int(b->sound_rate() / hz) * 8;   // (a frame's sound: stereo float)
 			const double now = now_s(), dt = now - clock_t;
@@ -1707,6 +1742,29 @@ int run(const start &s)
 		// the frames run since the last pass: drawn, the newest shown; with smooth motion, the picture for the moment
 		// this pass's present will show
 		const bool unseen = booting;   // (the boot: its frames drawn, none shown)
+		// VF2_RECORD: started at its frame (the window's size then); from there each pass's picture the next by the game's
+		// clock, the frames it needs run first
+		double rec_show = 0;
+		if (recording && !stopped) {
+			if (!rec.on && frames_done >= rec.from) {
+				rec.on = true;
+				int ww = 0, wh = 0;
+				SDL_GetCurrentRenderOutputSize(ren, &ww, &wh);
+				rec.w = ww & ~1; rec.h = wh & ~1;
+				const std::string cmd = "ffmpeg -loglevel error -y -f rawvideo -pix_fmt rgba -s " + std::to_string(rec.w) + "x" + std::to_string(rec.h) +
+				                        " -r " + std::to_string(rec.hz) + " -i - -c:v libx264 -preset slow -crf 12 -pix_fmt yuv420p '" + rec.dir + "/video.mp4'";
+				rec.video = popen(cmd.c_str(), "w");
+				rec.wav = fopen((rec.dir + "/sound.wav").c_str(), "wb");
+				if (rec.wav) write_wav_header(rec.wav, 0);
+				fprintf(stderr, "record: from frame %llu, %dx%d\n", (unsigned long long)rec.from, rec.w, rec.h);
+			}
+			if (rec.on) {
+				const double g = double(rec.from) + double(rec.n - rec.stopped_n) * b->frame_hz() / double(rec.hz);
+				rec_target = uint64_t(std::floor(g)) + 2;   // (smooth motion's blend: the update after g there too)
+				while (frames_done < rec_target && running) SDL_DelayNS(100000);
+				rec_show = g / 60.0;   // (clock_by_frames: draw_smooth's moment for game time g)
+			}
+		}
 		// Display > Frame limit, VF2's (and VF Remix's): the pictures a second at most by a budget, the screen's refresh
 		// (the default) or more with V-Sync on: a picture every refresh; under the game's own rate a new frame's picture
 		// waits for the budget too. None drawn while the window is minimised or covered (only the frames' VDP1 work, kept up).
@@ -1718,14 +1776,14 @@ int run(const start &s)
 		  budget_t = bt; }
 		const bool every_refresh = !hidden && vsync_on && cap >= (1.0 / refresh) * 0.95;
 		const bool capped_low = cap < b->frame_hz() * 0.95;
-		const bool picture_now = every_refresh || budget >= 1;
+		const bool picture_now = every_refresh || budget >= 1 || rec.on;
 		const bool out_of_sight = window_shown && !hidden && (SDL_GetWindowFlags(win) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED));
-		const bool may_show = !unseen && !out_of_sight;
+		const bool may_show = !unseen && !out_of_sight && (!recording || rec.on || pass % 60 == 0);   // (a recording not started yet: a picture only now and then)
 		// (a frame's own picture by the budget under the game's rate, smooth motion on or off: on, a scene with no 3D to
 		// blend between, the title's, has the frames' own pictures, and they'd have gone past the limit)
 		bool fresh = b->draw(may_show && (!capped_low || budget >= 1));
 		std::string note;
-		if (b->smooth() && may_show && picture_now) fresh = b->draw_smooth(show_at, trace ? &note : nullptr) || fresh;
+		if (b->smooth() && may_show && picture_now) fresh = b->draw_smooth(rec.on ? rec_show : show_at, trace ? &note : nullptr) || fresh;
 		if (fresh) budget = std::max(0.0, budget - 1);
 		if (fresh) { pictures++; take_picture(); }
 		if (!window_shown && shown && !unseen) {   // (the first picture: the window shown, as VF2's)
@@ -1772,7 +1830,7 @@ int run(const start &s)
 		}
 		if (out_of_sight) { SDL_DelayNS(uint64_t(refresh * 1e9)); show_at = now_s() + refresh; continue; }   // (nothing to see: a refresh's sleep)
 		// (V-Sync off or under a limit: no new picture and no menu over it, nothing to present; until the budget's next)
-		if (!fresh && !vsync_on && !menu.is_open() && shown) { SDL_DelayNS(uint64_t(std::clamp((1 - budget) / cap, 0.0002, 0.002) * 1e9)); continue; }
+		if (!fresh && !vsync_on && !menu.is_open() && shown && !rec.on) { SDL_DelayNS(uint64_t(std::clamp((1 - budget) / cap, 0.0002, 0.002) * 1e9)); continue; }
 		SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
 		SDL_RenderClear(ren);
 		if (shown) {
@@ -1822,6 +1880,29 @@ int run(const start &s)
 			}
 			window_shots.erase(window_shots.begin());
 		}
+		if (rec.on && rec.video) {   // VF2_RECORD: the window's whole picture, a picture each pass
+			if (SDL_Surface *sf = SDL_RenderReadPixels(ren, nullptr)) {
+				if (SDL_Surface *c = SDL_ConvertSurface(sf, SDL_PIXELFORMAT_ABGR8888)) {
+					for (int y = 0; y < rec.h && y < c->h; y++)
+						fwrite(static_cast<uint8_t *>(c->pixels) + size_t(y) * c->pitch, 4, size_t(rec.w), rec.video);
+					SDL_DestroySurface(c);
+				}
+				SDL_DestroySurface(sf);
+			}
+			rec.n++;
+			if (stopped) {   // (a paused picture: the game's clock stands still, the sound silent for its time, in step)
+				rec.stopped_n++;
+				if (rec.wav) {
+					const uint64_t want = rec.stopped_n * uint64_t(b->sound_rate()) / uint64_t(rec.hz);
+					const std::vector<float> zero(size_t(want - rec.silent) * 2, 0.0f);
+					fwrite(zero.data(), sizeof(float), zero.size(), rec.wav);
+					rec.wav_bytes += uint32_t(zero.size() * sizeof(float));
+					rec.silent = want;
+				}
+			}
+			if (rec.n % (uint64_t(rec.hz) * 10) == 0) fprintf(stderr, "record: %.0f s\n", rec.n / double(rec.hz));
+			if (frames_done >= rec.to) running = false;
+		}
 		SDL_RenderPresent(ren);
 		const double presented = now_s();
 		if (trace) fprintf(trace, "%lld %.3f %.3f %llu %c %s\n", (long long)pass, (presented - trace_t0) * 1e3, (show_at - trace_t0) * 1e3,
@@ -1844,6 +1925,9 @@ int run(const start &s)
 	machine.join();
 	fprintf(stderr, "Kids: stopped at frame %llu (%.1f frames a second at the end)\n", (unsigned long long)b->frames(), emu_fps.load());
 	if (wav) { write_wav_header(wav, wav_bytes); fclose(wav); }
+	if (rec.video) pclose(rec.video);   // (VF2_RECORD's files finished)
+	if (rec.wav) { write_wav_header(rec.wav, rec.wav_bytes); fclose(rec.wav); }
+	if (rec.on) fprintf(stderr, "record: %llu pictures, %.2f s, to %s\n", (unsigned long long)rec.n, rec.n / double(rec.hz), rec.dir.c_str());
 	if (trace) fclose(trace);
 	remember_window();
 	const bool save = quit_after < 0 || getenv("VF2_TEST_SAVES");   // (test runs leave the saves and settings alone, as VF2's)

@@ -275,6 +275,7 @@ public:
 	}
 
 	bool smooth() const override { return m_gpu && m_gpu->smooth(); }
+	void clock_by_frames(bool on) override { m_by_frames = on; }
 
 	bool draw_smooth(double show_at, std::string *note) override
 	{
@@ -436,7 +437,7 @@ private:
 			bd.set_inputs(w);
 			stv::frame_packet p;
 			bd.capture(p, m_updates);
-			const double t = now_s();   // (smooth motion's clock: when each frame came)
+			const double t = m_by_frames ? (double(m_updates) - game_clock{}.margin) / 60.0 : now_s();   // (smooth motion's clock: when each frame came; clock_by_frames: at(t) is 60 t)
 			std::lock_guard<std::mutex> l(m_mu);
 			m_queue.push_back(std::move(p));
 			m_arrived.push_back(t);
@@ -512,6 +513,7 @@ private:
 	bool m_free_set = false, m_free_on = false;
 	int32_t m_kept = -1;
 	stv::cheat_options m_cheats;
+	std::atomic<bool> m_by_frames{ false };   // (clock_by_frames: a recording's)
 	std::atomic<bool> m_quiet{ false };   // (power_on's frames for a fresh EEPROM: unseen, unheard)
 	std::atomic<float> m_music{ 1 }, m_effects{ 1 };   // (Sound > Music and Effects: set_volumes)
 	std::atomic<bool> m_volumes_new{ false };
