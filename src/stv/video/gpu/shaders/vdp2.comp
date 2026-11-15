@@ -304,41 +304,27 @@ uint colour(int li, pattern p, uint code, int idx)
 	return pen(pn) | (pen_msb(pn) != 0u ? dot_msb : 0u) | (((d >> 1) & 7u) << dot_code_shift) | p.bits | dot_drawn;
 }
 
-#if defined(K_PLANE)
-// one dot of a pre-drawn rotation plane (vdp2_draw: plane_row), with the layer unfaded
-void main()
+// a tile layer's dot at map position (mxs, mys) (vdp2_draw: tiles_fine's dot)
+uint tile_colour(int li, int mxs, int mys)
 {
-	const int px = int(gl_GlobalInvocationID.x), py = int(gl_GlobalInvocationID.y);
-	if (px >= pl_prx || py >= pl_pry) return;
-	const int li = 4 + pl_rot;
 	const int cs = LY(li).tile_size != 0 ? 16 : 8;
 	const int csh = cs == 16 ? 4 : 3;
-	const int tx = px >> csh, ty = py >> csh;
-	const pattern p = fetch(li, tx, ty, 0);
-	const int sy = (p.flip & 2) != 0 ? cs - 1 - (py & (cs - 1)) : py & (cs - 1);
-	const int sx = (p.flip & 1) != 0 ? cs - 1 - (px & (cs - 1)) : px & (cs - 1);
+	const int ty = mys >> csh, py = mys & (cs - 1);
+	const int tx = mxs >> csh;
+	const pattern p = fetch(li, tx, ty, LY(li).fade);
+	const int sy = (p.flip & 2) != 0 ? cs - 1 - py : py;
+	const int px = mxs & (cs - 1);
+	const int sx = (p.flip & 1) != 0 ? cs - 1 - px : px;
 	const uint code = p.code + uint(LY(li).tile_size != 0 ? ((sx >> 3) + 2 * (sy >> 3)) * spacing(li) : 0);
-	const uint c = colour(li, p, code, (sy & 7) * 8 + (sx & 7));
-	plane_out[uint(pl_word0) + uint(py) * uint(pl_prx) + uint(px)] = (c & dot_clear) != 0u ? 0u : c;
+	return colour(li, p, code, (sy & 7) * 8 + (sx & 7));
 }
+
+#if defined(K_PICTURE) || defined(K_PLANE)
+#if defined(K_PLANE)
+#define PLANE_RD(i) plane_out[i]
+#else
+#define PLANE_RD(i) plane[i]
 #endif
-
-#if defined(K_PICTURE) || defined(K_POST)
-// the displayed VDP1 framebuffer's word for fine (f, fy) (vdp2_draw: sprite_fb_line, sprite_fb_x; vdp1_draw: line)
-uint sprite_cell(int f, int fy)
-{
-	const int n = F.n;
-	int fby = fy;
-	if (F.spr.interlace_fb != 0) fby = (((dn(fy)) >> 1) * n) + mn(fy);
-	const int yy = fby < F.spr.fb_lines ? fby : mn(fby);
-	// the framebuffer column (in VDP1's stored line, its margin first) of picture dot f
-	const int fx = F.spr.double_x != 0 ? ((nx(f) >> 1) + F.spr.fb_cap) * n + mn(f) : f + (F.spr.fb_cap - F.ml) * n;
-	return uint(F.fb_word0) + uint(yy) * uint(F.spr.fb_stride) + uint(fx);
-}
-#endif
-
-#if defined(K_PICTURE)
-
 // one fine dot of a tile layer (vdp2_draw: tiles_line, tiles_mame, tiles_fine), inside a clip rectangle (native
 // coordinates): the packed dot, or dot_clear
 uint tile_dot(int li, int f, int fy, ivec4 clip, bool sw, bool free_)
@@ -397,14 +383,86 @@ uint tile_dot(int li, int f, int fy, ivec4 clip, bool sw, bool free_)
 	const int ty = mys >> csh, py = mys & (cs - 1);
 	const int64_t pos = (int64_t(lines[lt + 3]) << 16) + join64(lines[lt + 14], lines[lt + 15]) * int64_t(fl);
 	const int mxs = int((pos >> 32) & int64_t(LY(li).mapw - 1));
-	const int tx = mxs >> csh;
-	const pattern p = fetch(li, tx, ty, LY(li).fade);
-	const int sy = (p.flip & 2) != 0 ? cs - 1 - py : py;
-	const int px = mxs & (cs - 1);
-	const int sx = (p.flip & 1) != 0 ? cs - 1 - px : px;
-	const uint code = p.code + uint(LY(li).tile_size != 0 ? ((sx >> 3) + 2 * (sy >> 3)) * spacing(li) : 0);
-	return colour(li, p, code, (sy & 7) * 8 + (sx & 7));
+	// the 2D at the arcade's resolution: the line's dot for this map column (the row cache), when this fine line is on
+	// the map row the cache was drawn for
+	if (LY(li).rc_span > 0 && ((my >> 16) & (LY(li).maph - 1)) == ((lines[lt + 4] >> 16) & (LY(li).maph - 1)))
+	{
+		const int row = LY(li).rc_base + y * (LY(li).rc_span + 1);
+		const int k = (mxs - int(PLANE_RD(uint(row)))) & (LY(li).mapw - 1);
+		if (k < LY(li).rc_span) return PLANE_RD(uint(row + 1 + k));
+	}
+	return tile_colour(li, mxs, mys);
 }
+
+// an NBG's dot at fine (f, fy), from its column cache when it has one and the line's fine lines are all on one map row
+uint nbg_dot(int k, int f, int fy, bool sw)
+{
+	const ivec4 noclip = ivec4(-(1 << 30), 1 << 30, 0, 1 << 30);
+	if (LY(k).cc_base > 0)
+	{
+		const int y = dn(fy), my0 = lines[LY(k).lines + y * V2_LS_WORDS + 4];
+		if ((my0 >> 16) == ((my0 + int(uint(LY(k).incy) * uint(F.n - 1)) / F.n) >> 16)) return PLANE_RD(uint(LY(k).cc_base + y * F.out_w + f));
+	}
+	return tile_dot(k, f, fy, noclip, sw, false);
+}
+#endif
+
+#if defined(K_PLANE)
+// a tile layer's row cache (gpu_vdp2.cpp, "the 2D drawn at the arcade's resolution"): native line py, its map column
+// px - 1 from the line's first (px 0: that first column)
+void row_cache(int li, int px, int py)
+{
+	const int lt = LY(li).lines + py * V2_LS_WORDS;
+	if (lines[lt + 2] == 0 || LY(li).incy == 0) return;
+	const int64_t step = join64(lines[lt + 14], lines[lt + 15]);
+	const int mx0 = int((((int64_t(lines[lt + 3]) << 16) + step * int64_t(-F.ml * F.n)) >> 32) & int64_t(LY(li).mapw - 1));
+	const uint at = uint(pl_word0) + uint(py) * uint(pl_prx) + uint(px);
+	if (px == 0) { plane_out[at] = uint(mx0); return; }
+	const int mys = (lines[lt + 4] >> 16) & (LY(li).maph - 1);
+	plane_out[at] = tile_colour(li, (mx0 + px - 1) & (LY(li).mapw - 1), mys);
+}
+
+// one dot of a pre-drawn rotation plane (vdp2_draw: plane_row), with the layer unfaded; or of a row cache (pl_rot -1 to
+// -4) or a column cache (-10 to -13: an NBG's dot for each fine column of each native line, its first fine line's)
+void main()
+{
+	const int px = int(gl_GlobalInvocationID.x), py = int(gl_GlobalInvocationID.y);
+	if (px >= pl_prx || py >= pl_pry) return;
+	if (pl_rot <= -10)
+	{
+		const ivec4 noclip = ivec4(-(1 << 30), 1 << 30, 0, 1 << 30);
+		plane_out[uint(pl_word0) + uint(py) * uint(pl_prx) + uint(px)] = tile_dot(-10 - pl_rot, px, py * F.n, noclip, false, false);
+		return;
+	}
+	if (pl_rot < 0) { row_cache(-1 - pl_rot, px, py); return; }
+	const int li = 4 + pl_rot;
+	const int cs = LY(li).tile_size != 0 ? 16 : 8;
+	const int csh = cs == 16 ? 4 : 3;
+	const int tx = px >> csh, ty = py >> csh;
+	const pattern p = fetch(li, tx, ty, 0);
+	const int sy = (p.flip & 2) != 0 ? cs - 1 - (py & (cs - 1)) : py & (cs - 1);
+	const int sx = (p.flip & 1) != 0 ? cs - 1 - (px & (cs - 1)) : px & (cs - 1);
+	const uint code = p.code + uint(LY(li).tile_size != 0 ? ((sx >> 3) + 2 * (sy >> 3)) * spacing(li) : 0);
+	const uint c = colour(li, p, code, (sy & 7) * 8 + (sx & 7));
+	plane_out[uint(pl_word0) + uint(py) * uint(pl_prx) + uint(px)] = (c & dot_clear) != 0u ? 0u : c;
+}
+#endif
+
+#if defined(K_PICTURE) || defined(K_POST)
+// the displayed VDP1 framebuffer's word for fine (f, fy) (vdp2_draw: sprite_fb_line, sprite_fb_x; vdp1_draw: line)
+uint sprite_cell(int f, int fy)
+{
+	const int n = F.n;
+	int fby = fy;
+	if (F.spr.interlace_fb != 0) fby = (((dn(fy)) >> 1) * n) + mn(fy);
+	const int yy = fby < F.spr.fb_lines ? fby : mn(fby);
+	// the framebuffer column (in VDP1's stored line, its margin first) of picture dot f
+	const int fx = F.spr.double_x != 0 ? ((nx(f) >> 1) + F.spr.fb_cap) * n + mn(f) : f + (F.spr.fb_cap - F.ml) * n;
+	return uint(F.fb_word0) + uint(yy) * uint(F.spr.fb_stride) + uint(fx);
+}
+#endif
+
+#if defined(K_PICTURE)
 
 // ---------------------------------------------------------------------------------------------------------------- rotation
 
@@ -940,11 +998,11 @@ uint compose_mix(int f, int fy, out bool keep)
 	}
 	for (int k = 3; k >= 0; k--)
 	{
-		if (LY(k).enabled == 0 || (k == 0 && F.rbg1 != 0)) continue;
-		const uint c = tile_dot(k, f, fy, noclip, sw, false);
+		if (LY(k).enabled == 0 || (k == 0 && F.rbg1 != 0) || (F.debug & 1) != 0) continue;
+		const uint c = nbg_dot(k, f, fy, sw);
 		if ((c & dot_clear) == 0u) lay[3 - k] = make_dot(k, c);
 	}
-	for (int ri = 0; ri < F.nrot; ri++)
+	for (int ri = 0; ri < F.nrot && (F.debug & 2) == 0; ri++)
 	{
 		uint pix;
 		if (rot_pixel(ri, f, fy, sw, pix)) lay[4] = make_dot(4 + ri, pix);
@@ -982,7 +1040,7 @@ uint compose_paint(int f, int fy, out bool keep)
 			if (F.prin[k] == pri && LY(k).enabled != 0 && (F.debug & 1) == 0)
 			{
 				if (k == 0 && F.rbg1 != 0) continue;
-				const uint c = tile_dot(k, f, fy, noclip, false, false);
+				const uint c = nbg_dot(k, f, fy, false);
 				if ((c & dot_clear) == 0u) { d = put_blend(d, c & 0xffffffu, LY(k).blend, LY(k).alpha); owner = k; }
 			}
 		if (F.r0pri == pri && (F.debug & 2) == 0)

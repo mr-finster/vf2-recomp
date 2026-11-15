@@ -42,6 +42,7 @@ public:
 	struct group
 	{
 		uint32_t prim0 = 0, prim1 = 0, unit0 = 0, units = 0;
+		uint32_t thread0 = 0, threads = 0;    // hardware path: its threads (a 3D row's lanes each one)
 		bool serial = false;                  // one thread, every unit in order
 		bool reads = false;                   // its pixels read the framebuffer (its own dispatch)
 	};

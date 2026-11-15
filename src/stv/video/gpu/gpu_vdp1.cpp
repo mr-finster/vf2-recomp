@@ -844,6 +844,7 @@ struct gpu_vdp1::builder
 		}
 		h.first_row = rs;
 		h.units = uint32_t(re - rs + 1);
+		h.lanes = uint32_t((ce - cs) / V1_LANE + 1);
 		h.line0 = int(L.p3d.size());
 		h.dir = dir;
 		L.p3d.push_back(R);
@@ -1025,6 +1026,9 @@ struct gpu_vdp1::builder
 		return last >= lines || p.clip_x0 < -L.p.xoff || p.clip_x1 + L.p.xoff >= stride;
 	}
 
+	// a primitive's threads (the hardware path's 3D rows: a lane of columns each)
+	uint32_t threads_of(const v1prim &p) const { return p.units * (L.hw && p.kind == V1K_P3D ? std::max(p.lanes, 1u) : 1u); }
+
 	// consecutive primitives in one dispatch, up to the serial numbers' room; a primitive that reads the framebuffer
 	// (or overwrites its own pixels with new colours) alone
 	void groups()
@@ -1042,15 +1046,17 @@ struct gpu_vdp1::builder
 				if (open) { L.groups.push_back(g); open = false; }
 				group s;
 				s.prim0 = i; s.prim1 = i + 1; s.unit0 = p.unit0; s.units = p.units;
+				s.thread0 = p.thread0; s.threads = threads_of(p);
 				s.reads = r;
 				s.serial = ordered || self_overlaps(p);
 				L.groups.push_back(s);
 				continue;
 			}
 			if (open && g.units + p.units > 0xfff0) { L.groups.push_back(g); open = false; }
-			if (!open) { g = group{}; g.prim0 = i; g.unit0 = p.unit0; open = true; }
+			if (!open) { g = group{}; g.prim0 = i; g.unit0 = p.unit0; g.thread0 = p.thread0; open = true; }
 			g.prim1 = i + 1;
 			g.units += p.units;
+			g.threads += threads_of(p);
 		}
 		if (open) L.groups.push_back(g);
 	}
@@ -1095,8 +1101,11 @@ bool gpu_vdp1::build(const vdp1_event &e, const mame_quirks &q, list &out, const
 	b.run(e, as_3d && as_3d->cmds3d.size() == e.cmds3d.size() ? *as_3d : e);
 	// the 3D primitives' end-code cuts, a texture row each, numbered in primitive order (every primitive holds the count
 	// so far, so the cut pass finds a row's primitive by binary search)
+	uint32_t threads = 0;
 	for (v1prim &p : out.prims)
 	{
+		p.thread0 = threads;
+		threads += b.threads_of(p);
 		p.cut0 = int(out.cut_rows);
 		if (p.kind == V1K_P3D && (p.flags & V1F_CUTS)) out.cut_rows += uint32_t(out.hw ? p.ht : p.ysize);
 	}
