@@ -395,6 +395,9 @@ private:
 		m_board = std::make_unique<stv::board>(m_rom.bios, m_rom.cart, m_rom.eeprom, m_game);
 		stv::board &b = *m_board;
 		b.v1.record = true;
+		// the board's timing, as the ST-V repo's player has it (stv.h: SH-2 reads of sound RAM wait as on the board), so
+		// VF Kids' requests to its sound board aren't dropped (its fights' music)
+		b.sound_ram_read_wait = stv::board::SOUND_RAM_READ_WAIT;
 		b.scsp.samples = [this](int n, const float *l, const float *r) {
 			if (!on_sound || m_quiet) return;
 			m_mix.resize(size_t(n) * 2);
