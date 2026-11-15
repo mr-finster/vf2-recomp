@@ -1,0 +1,602 @@
+// See stv.h. Ours; the behaviour follows MAME 0.289's stv.cpp, saturn_m.cpp and saturn_v.cpp, read as
+// documentation. Comments name the MAME function whose behaviour each piece reproduces.
+#include "stv.h"
+#include <cstring>
+
+namespace stv {
+
+namespace {
+// the clocks, as MAME's XTAL values reduce them to integers (XTAL::value() is the double + 0.001, truncated)
+constexpr uint32_t SH2_CLOCK_352 = 28636362;     // MASTER_CLOCK_352 / 2 = 14318181 * 4 / 2
+constexpr uint32_t SH2_CLOCK_320 = 26846589;     // MASTER_CLOCK_320 / 2 = 14318181 * 3.75 / 2
+constexpr uint32_t MASTER_352 = 57272724, MASTER_320 = 53693178;
+constexpr uint32_t SCREEN_PIXCLOCK = 6711647;    // MASTER_CLOCK_320 / 8
+constexpr uint32_t M68K_CLOCK = 11289600;
+constexpr uint32_t SCUDSP_CLOCK = 14318181;      // XTAL(57'272'727) / 4
+}
+
+board::board(std::vector<uint8_t> b, std::vector<uint8_t> c, std::vector<uint8_t> ee, game g)
+	: which_game(g), bios(std::move(b)), cart(std::move(c)), eeprom_default(std::move(ee))
+{
+	for (int i = 0; i < 2; i++) { bus[i].b = this; bus[i].which = i; cpu[i] = std::make_unique<sh2::sh7604>(bus[i], sched, i); }
+	// execute devices in MAME's device order: maincpu, slave, audiocpu, scu:scudsp
+	sched.add_device(*cpu[0], ":maincpu", SH2_CLOCK_352);
+	sched.add_device(*cpu[1], ":slave", SH2_CLOCK_352);
+	sbus.b = this;
+	sched.add_device(m68k, ":audiocpu", M68K_CLOCK);
+	sched.add_device(scudsp->exec(), ":scu:scudsp", SCUDSP_CLOCK);
+	scu_dev = std::make_unique<scu>(sched, *cpu[0], bus[0], *scudsp);
+	smpc_dev = std::make_unique<smpc>(sched, scr);
+	scr.set_raw(SCREEN_PIXCLOCK, 427, 0, 352, 263, 0, 224);
+	// init_stv / init_vfremix: the MINIT/SINIT interleave boost
+	minit_boost_us = sinit_boost_us = 400;
+	minit_boost_timeslice = sinit_boost_timeslice = attotime::zero;
+	if (g == game::vfremix) minit_boost_timeslice = sinit_boost_timeslice = attotime::from_usec(20);
+
+	// the SMPC's lines, as the driver wires them
+	auto &s = *smpc_dev;
+	s.set_region_code(1);
+	s.mshres = [this](int st) { cpu[0]->set_input_line(emu::INPUT_LINE_RESET, st ? emu::ASSERT_LINE : emu::CLEAR_LINE); };
+	s.mshnmi = [this](int st) { cpu[0]->set_input_line(emu::INPUT_LINE_NMI, st ? emu::ASSERT_LINE : emu::CLEAR_LINE); };
+	s.sshres = [this](int st) { cpu[1]->set_input_line(emu::INPUT_LINE_RESET, st ? emu::ASSERT_LINE : emu::CLEAR_LINE); };
+	s.sysres = [this](int st) { system_reset_w(st); };
+	s.syshalt = [this](int st) { system_halt_w(st); };
+	s.dotsel = [this](int st) { dot_select_w(st); };
+	s.irq_line = [this](int st) { scu_dev->smpc_irq_w(st); };
+	// stv_state::pdr1_input_r / pdr2_input_r with the input ports at their defaults (PDR1 0x40, PDR2 0x67) and the
+	// EEPROM's data out
+	s.pdr1_read = []() { return uint8_t((0x40 & 0x40) | 0x3f); };
+	s.pdr2_read = [this]() { return uint8_t((0x67 & ~0x19) | 0x18 | (eeprom.do_read() << 0)); };
+	// stv_state::pdr1_output_w: the EEPROM's clock, data in and chip select (and the cart select, a no-op here)
+	s.pdr1_write = [this](uint8_t d) {
+		eeprom.clk_write((d & 0x08) ? emu::ASSERT_LINE : emu::CLEAR_LINE);
+		eeprom.di_write((d >> 4) & 1);
+		eeprom.cs_write((d & 0x04) ? emu::ASSERT_LINE : emu::CLEAR_LINE);
+	};
+	s.pdr2_write = [this](uint8_t d) {
+		// stv_state::pdr2_output_w: bit 4 is the 68000's reset
+		m68k.set_input_line(emu::INPUT_LINE_RESET, (d & 0x10) ? emu::ASSERT_LINE : emu::CLEAR_LINE);
+		en_68k = ((d & 0x10) >> 4) ^ 1;
+	};
+	// the 68000's RESET instruction (saturn_state::m68k_reset_callback)
+	m68k.reset_instruction = [this](int) { smpc_dev->m68k_reset_trigger(); };
+	// the SCSP's lines: saturn_state::scsp_irq to the 68000, main_irq to the SCU's sound request
+	scsp.irq = [this](uint32_t offset, uint8_t data) {
+		if (!en_68k) return;   // don't bother the 68k if it's off
+		if (offset != 0)
+		{
+			if (data == emu::ASSERT_LINE) scsp_last_line = offset;
+			m68k.set_input_line(int(offset), data);
+		}
+		else
+			m68k.set_input_line(int(scsp_last_line), data);
+	};
+	scsp.main_irq = [this](int st) { scu_dev->sound_req_w(st); };
+}
+
+void board::note(const char *dev, uint32_t a, bool w, int c)
+{
+	if (seen[dev]) return;
+	seen[dev] = true;
+	firsts.push_back({ dev, a, w, c, cpu[c]->m_sh2_state->pc });
+}
+
+void board::start()
+{
+	// the sound manager's periodic update, made before the devices start (running_machine::start)
+	sound_update_timer = sched.timer_alloc([this](int32_t) { scsp.update_stream(); }, "sound_manager update");
+	sound_update_timer->adjust(attotime::from_hz(50), 0, attotime::from_hz(50));
+	// device_start in device order
+	cpu[0]->device_start();
+	scantimer[0] = sched.timer_alloc([this](int32_t p) { scanline(0, p); }, ":scantimer");
+	cpu[1]->device_start();
+	scantimer[1] = sched.timer_alloc([this](int32_t p) { scanline(1, p); }, ":slave_scantimer");
+	m68k.device_start();
+	scu_dev->device_start();
+	scudsp->start_device();   // scu:scudsp, the SCU's child
+	smpc_dev->device_start();
+	smpc_dev->rtc_clock_updated(1996, 1, 1, 2, 12, 0, 0);   // the reference's pinned clock
+	eeprom.device_start();
+	eeprom.load_default(eeprom_default);                    // nvram_default from the "eeprom" region
+	scr.start();
+	scsp.device_start();
+	v1.start();             // video_start, after the devices
+}
+
+void board::reset()
+{
+	// devices in order: an execute device's reset resumes it (interface_pre_reset), resets it, resets its inputs
+	auto exec_reset = [](emu::exec_device &d, auto &&dev_reset) { d.pre_reset(); dev_reset(); d.post_reset(); };
+	exec_reset(*cpu[0], [this] { cpu[0]->device_reset(); });
+	scan_first[0] = true; scantimer[0]->adjust(attotime::zero, 0);
+	exec_reset(*cpu[1], [this] { cpu[1]->device_reset(); });
+	scan_first[1] = true; scantimer[1]->adjust(attotime::zero, 0);
+	exec_reset(m68k, [this] { m68k.execute_reset(); });
+	scu_dev->device_reset();
+	exec_reset(scudsp->exec(), [this] { scudsp->exec().execute_reset(); });
+	scu_dev->device_reset_after_children();
+	smpc_dev->device_reset();
+	eeprom.device_reset();
+	scsp.device_reset();
+	// stv_state::machine_reset
+	scsp_last_line = 0;
+	cpu[1]->set_input_line(emu::INPUT_LINE_RESET, emu::ASSERT_LINE);
+	m68k.set_input_line(emu::INPUT_LINE_RESET, emu::ASSERT_LINE);
+	en_68k = 0;
+	cpu[0]->set_clock(SH2_CLOCK_320);
+	cpu[1]->set_clock(SH2_CLOCK_320);
+	vdp2.old_crmd = -1;
+	vdp2.old_tvmd = -1;
+}
+
+// ---------------------------------------------------------------- the memory map (stv_mem, with its mirrors)
+
+namespace {
+// big-endian loads and stores for the fast paths (the SH-2's accesses are aligned)
+inline uint32_t be_load(const uint8_t *p, int size)
+{
+	return size == 4 ? uint32_t(p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]) : size == 2 ? uint32_t(p[0] << 8 | p[1]) : p[0];
+}
+inline void be_store(uint8_t *p, uint32_t d, int size)
+{
+	if (size == 4) { p[0] = uint8_t(d >> 24); p[1] = uint8_t(d >> 16); p[2] = uint8_t(d >> 8); p[3] = uint8_t(d); }
+	else if (size == 2) { p[0] = uint8_t(d >> 8); p[1] = uint8_t(d); }
+	else p[0] = uint8_t(d);
+}
+} // namespace
+
+uint32_t board::read(int c, uint32_t a, int size)
+{
+	// fast paths, the same addresses as the general rules below: WRAM-H (0x06000000, mirrored to 0x07FFFFFF, and
+	// through the 0x20000000 cache-through view), WRAM-L (0x00200000-0x003FFFFF) and the BIOS
+	if ((a & 0xde000000) == 0x06000000) return be_load(wram_h.data() + (a & 0xfffff), size);
+	if ((a & 0xdfe00000) == 0x00200000) return be_load(wram_l.data() + (a & 0xfffff), size);
+	if ((a & 0xdff80000) == 0x00000000) return be_load(bios.data() + (a & 0x7ffff), size);
+	auto &cp = *cpu[c];
+	if (a >= 0xfffffe00) return cp.internal_read(a, size);
+	if (a >= 0x40000000 && a <= 0xbfffffff)
+	{
+		uint32_t v = 0xa5a5a5a5;   // sh2_internal_a5
+		return size == 4 ? v : size == 2 ? (v & 0xffff) : (v & 0xff);
+	}
+	if (a >= 0xc0000000 && a <= 0xc00007ff)
+	{
+		uint32_t v = 0;
+		for (int i = 0; i < size; i++) v = v << 8 | cache_ram[c][(a + i) & 0x7ff];
+		return v;
+	}
+	uint32_t m = a & 0x1fffffff;    // the 0x20000000 mirror where the map has one; checked per region below
+	bool hi = (a & 0xe0000000) != 0;
+	// polled every frame by both games (VDP2 status about 2,200 times a frame, the SCU), so tested first; the ranges
+	// overlap nothing below
+	if (!hi && a >= 0x05f80000 && a < 0x05fc0000)
+	{
+		uint32_t off = (a - 0x05f80000) >> 1;
+		if (size == 4) return uint32_t(vdp2_regs_r(off)) << 16 | vdp2_regs_r(off + 1);
+		uint16_t v = vdp2_regs_r(off);
+		return size == 2 ? v : ((a & 1) ? (v & 0xff) : (v >> 8));
+	}
+	if (!hi && a >= 0x05fe0000 && a < 0x05fe00d0) return scu_dev->read(a - 0x05fe0000, size);
+	auto mem = [&](const std::vector<uint8_t> &v, uint32_t off) {
+		uint32_t r = 0;
+		for (int i = 0; i < size; i++) r = r << 8 | v[(off + i) % v.size()];
+		return r;
+	};
+	if (m < 0x00080000 && (!hi || (a & 0xe0000000) == 0x20000000)) return mem(bios, m);
+	if (m >= 0x00100000 && m < 0x00180000 && (!hi || (a & 0xe0000000) == 0x20000000))   // SMPC, mirror 0x2007FF80
+	{
+		uint32_t r = 0;
+		for (int i = 0; i < size; i++) r = r << 8 | smpc_dev->read((m + i) & 0x7f);
+		return r;
+	}
+	if (!hi && a >= 0x00180000 && a < 0x00190000)
+	{
+		uint32_t r = 0;
+		for (int i = 0; i < size; i++) { uint32_t o = (a + i) & 0xffff; r = r << 8 | ((o & 1) ? backupram[(o >> 1) & 0x7fff] : 0); }
+		return r;
+	}
+	if ((m & ~0x00100000) >= 0x00200000 && (m & ~0x00100000) < 0x00300000 && (!hi || (a & 0xe0000000) == 0x20000000)) return mem(wram_l, m & 0xfffff);
+	if (!hi && a >= 0x00400000 && a < 0x00400040)
+	{
+		uint32_t r = 0;
+		for (int i = 0; i < size; i++) { uint32_t o = a + i; r = r << 8 | (((o & 3) == 1 || (o & 3) == 3) ? ioga_r((o - 0x00400000) >> 1) : 0); }
+		return r;
+	}
+	if (m >= 0x02000000 && m < 0x05000000 && (!hi || (a & 0xe0000000) == 0x20000000)) return mem(cart, m - 0x02000000);
+	if (!hi && a >= 0x05a00000 && a < 0x05b00000) return mem(sound_ram, a & 0xfffff);
+	if (!hi && a >= 0x05b00000 && a < 0x05b01000)
+	{
+		// scsp_device::read, a 16-bit handler on the 32-bit bus
+		uint32_t off = (a & 0xfff) >> 1;
+		if (size == 4) { uint32_t hi16 = scsp.read(off); return hi16 << 16 | scsp.read(off + 1); }
+		uint16_t v = scsp.read(off);
+		return size == 2 ? v : ((a & 1) ? (v & 0xff) : (v >> 8));
+	}
+	if (!hi && a >= 0x05c00000 && a < 0x05c80000) return mem(v1.vram, a & 0x7ffff);
+	if (!hi && a >= 0x05c80000 && a < 0x05cc0000)
+	{
+		// vdp1_framebuffer0_r, a 32-bit handler
+		note("vdp1_fb", a, false, c);
+		uint32_t lane = (a & 3) * 8, mask = size == 4 ? 0xffffffffu : size == 2 ? (0xffff0000u >> lane) : (0xff000000u >> lane);
+		uint32_t v = v1.fb_r((a & 0x3ffff) >> 2, mask);
+		return size == 4 ? v : size == 2 ? ((v >> (16 - lane)) & 0xffff) : ((v >> (24 - lane)) & 0xff);
+	}
+	if (!hi && a >= 0x05d00000 && a < 0x05d00020)
+	{
+		// vdp1_regs_r, a 16-bit handler
+		uint32_t off = (a & 0x1f) >> 1;
+		if (size == 4) return uint32_t(v1.regs_r(off)) << 16 | v1.regs_r(off + 1);
+		uint16_t v = v1.regs_r(off);
+		return size == 2 ? v : ((a & 1) ? (v & 0xff) : (v >> 8));
+	}
+	if (!hi && a >= 0x05e00000 && a < 0x05f00000) return mem(vdp2_vram, a & 0x7ffff);
+	if (!hi && a >= 0x05f00000 && a < 0x05f80000) return mem(vdp2_cram, a & 0xfff);
+	if ((m & ~0x01f00000) >= 0x06000000 && (m & ~0x01f00000) < 0x06100000 && (!hi || (a & 0xe0000000) == 0x20000000)) return mem(wram_h, m & 0xfffff);
+	return 0;   // unmapped
+}
+
+void board::write(int c, uint32_t a, uint32_t data, int size)
+{
+	if ((a & 0xde000000) == 0x06000000) { be_store(wram_h.data() + (a & 0xfffff), data, size); return; }   // as in read
+	if ((a & 0xdfe00000) == 0x00200000) { be_store(wram_l.data() + (a & 0xfffff), data, size); return; }
+	auto &cp = *cpu[c];
+	if (a >= 0xfffffe00) { cp.internal_write(a, data, size); return; }
+	if (a >= 0xc0000000 && a <= 0xc00007ff)
+	{
+		for (int i = 0; i < size; i++) cache_ram[c][(a + i) & 0x7ff] = uint8_t(data >> (8 * (size - 1 - i)));
+		return;
+	}
+	if (a >= 0x40000000) return;    // the cache purge area, and 0x60000000 nopw
+	uint32_t m = a & 0x1fffffff;
+	bool hi = (a & 0xe0000000) != 0;
+	bool hi_ok = !hi || (a & 0xe0000000) == 0x20000000;
+	auto mem = [&](std::vector<uint8_t> &v, uint32_t off) {
+		for (int i = 0; i < size; i++) v[(off + i) % v.size()] = uint8_t(data >> (8 * (size - 1 - i)));
+	};
+	if (m >= 0x00100000 && m < 0x00180000 && hi_ok)
+	{
+		for (int i = 0; i < size; i++) smpc_dev->write((m + i) & 0x7f, uint8_t(data >> (8 * (size - 1 - i))));
+		return;
+	}
+	if (!hi && a >= 0x00180000 && a < 0x00190000)
+	{
+		for (int i = 0; i < size; i++) { uint32_t o = (a + i) & 0xffff; if (o & 1) backupram[(o >> 1) & 0x7fff] = uint8_t(data >> (8 * (size - 1 - i))); }
+		return;
+	}
+	if ((m & ~0x00100000) >= 0x00200000 && (m & ~0x00100000) < 0x00300000 && hi_ok) { mem(wram_l, m & 0xfffff); return; }
+	if (!hi && a >= 0x00400000 && a < 0x00400040)
+	{
+		for (int i = 0; i < size; i++) { uint32_t o = a + i; if ((o & 3) == 1 || (o & 3) == 3) ioga_w((o - 0x00400000) >> 1, uint8_t(data >> (8 * (size - 1 - i)))); }
+		return;
+	}
+	if (!hi && a >= 0x01000000 && a < 0x01800000) { minit_w(); return; }
+	if (!hi && a >= 0x01800000 && a < 0x02000000) { sinit_w(); return; }
+	if (!hi && a >= 0x05a00000 && a < 0x05b00000) { mem(sound_ram, a & 0xfffff); return; }
+	if (!hi && a >= 0x05b00000 && a < 0x05b01000)
+	{
+		uint32_t off = (a & 0xfff) >> 1;
+		if (size == 4) { scsp.write(off, uint16_t(data >> 16), 0xffff); scsp.write(off + 1, uint16_t(data), 0xffff); }
+		else if (size == 2) scsp.write(off, uint16_t(data), 0xffff);
+		else scsp.write(off, (a & 1) ? uint16_t(data & 0xff) : uint16_t(data << 8), (a & 1) ? 0x00ff : 0xff00);
+		return;
+	}
+	if (!hi && a >= 0x05c00000 && a < 0x05c80000) { mem(v1.vram, a & 0x7ffff); return; }
+	if (!hi && a >= 0x05c80000 && a < 0x05cc0000)
+	{
+		note("vdp1_fb", a, true, c);
+		uint32_t lane = (a & 3) * 8, mask = size == 4 ? 0xffffffffu : size == 2 ? (0xffff0000u >> lane) : (0xff000000u >> lane);
+		uint32_t d = size == 4 ? data : size == 2 ? (data & 0xffff) << (16 - lane) : (data & 0xff) << (24 - lane);
+		v1.fb_w((a & 0x3ffff) >> 2, d, mask);
+		return;
+	}
+	if (!hi && a >= 0x05d00000 && a < 0x05d00020)
+	{
+		uint32_t off = (a & 0x1f) >> 1;
+		if (size == 4) { v1.regs_w(off, uint16_t(data >> 16), 0xffff); v1.regs_w(off + 1, uint16_t(data), 0xffff); }
+		else if (size == 2) v1.regs_w(off, uint16_t(data), 0xffff);
+		else v1.regs_w(off, (a & 1) ? uint16_t(data & 0xff) : uint16_t(data << 8), (a & 1) ? 0x00ff : 0xff00);
+		return;
+	}
+	if (!hi && a >= 0x05e00000 && a < 0x05f00000) { mem(vdp2_vram, a & 0x7ffff); return; }
+	if (!hi && a >= 0x05f00000 && a < 0x05f80000) { mem(vdp2_cram, a & 0xfff); return; }
+	if (!hi && a >= 0x05f80000 && a < 0x05fc0000)
+	{
+		uint32_t off = (a - 0x05f80000) >> 1;
+		if (size == 4) { vdp2_regs_w(off, uint16_t(data >> 16), 0xffff); vdp2_regs_w(off + 1, uint16_t(data), 0xffff); }
+		else if (size == 2) vdp2_regs_w(off, uint16_t(data), 0xffff);
+		else vdp2_regs_w(off, (a & 1) ? uint16_t(data & 0xff) : uint16_t(data << 8), (a & 1) ? 0x00ff : 0xff00);
+		return;
+	}
+	if (!hi && a >= 0x05fe0000 && a < 0x05fe00d0) { scu_dev->write(a - 0x05fe0000, data, size); return; }
+	if ((m & ~0x01f00000) >= 0x06000000 && (m & ~0x01f00000) < 0x06100000 && hi_ok) { mem(wram_h, m & 0xfffff); return; }
+}
+
+uint8_t cpu_bus::read8(uint32_t a) { return uint8_t(b->read(which, a, 1)); }
+uint16_t cpu_bus::read16(uint32_t a) { return uint16_t(b->read(which, a, 2)); }
+uint32_t cpu_bus::read32(uint32_t a) { return b->read(which, a, 4); }
+void cpu_bus::write8(uint32_t a, uint8_t d) { b->write(which, a, d, 1); }
+void cpu_bus::write16(uint32_t a, uint16_t d) { b->write(which, a, d, 2); }
+void cpu_bus::write32(uint32_t a, uint32_t d) { b->write(which, a, d, 4); }
+// stv_state::sound_mem: the shared sound RAM (big-endian words) and the SCSP
+uint16_t sound_bus::read(uint32_t a, uint16_t)
+{
+	if (audiocpu::region_of(a) == audiocpu::SOUND_RAM) { uint32_t o = a & 0xffffe; return uint16_t(b->sound_ram[o] << 8 | b->sound_ram[o + 1]); }
+	return b->scsp.read((a & 0xfff) >> 1);
+}
+void sound_bus::write(uint32_t a, uint16_t data, uint16_t mem_mask)
+{
+	if (audiocpu::region_of(a) == audiocpu::SOUND_RAM)
+	{
+		uint32_t o = a & 0xffffe;
+		if (mem_mask & 0xff00) b->sound_ram[o] = uint8_t(data >> 8);
+		if (mem_mask & 0x00ff) b->sound_ram[o + 1] = uint8_t(data);
+		return;
+	}
+	b->scsp.write((a & 0xfff) >> 1, data, mem_mask);
+}
+// standard_irq_callback: the line's vector, HOLD_LINE cleared on acknowledge
+int cpu_bus::irq_vector(int line) { return b->cpu[which]->acknowledge_irq(line); }
+
+// ---------------------------------------------------------------- the I/O gate array (stv_state::ioga_r/w)
+
+uint8_t board::ioga_r(uint32_t offset)
+{
+	offset &= 0x0f;
+	switch (offset * 2 + 1)
+	{
+	case 0x01: case 0x03: case 0x05: case 0x09: case 0x0b: case 0x0d:
+		return ports[offset];               // P1, P2, system, P3, P4, port G (its counter mode isn't used here)
+	case 0x07: return system_output;
+	case 0x1b: return 0;
+	case 0x1d: return ioga_mode;
+	}
+	return 0xff;
+}
+
+void board::ioga_w(uint32_t offset, uint8_t data)
+{
+	offset &= 0x0f;
+	switch (offset * 2 + 1)
+	{
+	case 0x07: system_output = data; break;
+	case 0x0d: ioga_portg = data; break;
+	case 0x1d: ioga_mode = data; break;
+	}
+}
+
+// ---------------------------------------------------------------- MINIT / SINIT (saturn_state::minit_w / sinit_w)
+
+void board::minit_w()
+{
+	sched.add_quantum(minit_boost_timeslice, attotime::from_usec(minit_boost_us));
+	sched.trigger(1000);
+	sched.synchronize();
+	cpu[1]->pulse_frt_input();
+}
+
+void board::sinit_w()
+{
+	sched.add_quantum(sinit_boost_timeslice, attotime::from_usec(sinit_boost_us));
+	sched.synchronize();
+	cpu[0]->pulse_frt_input();
+}
+
+// ---------------------------------------------------------------- the SMPC's system lines
+
+void board::system_reset_w(int state)
+{
+	if (!state) return;
+	// saturn_state::system_reset_w: the SCU is reset (with its DSP), and the RAMs cleared but backup RAM and SMPC RAM
+	scu_dev->device_reset();
+	scudsp->exec().full_reset();
+	scu_dev->device_reset_after_children();
+	std::fill(sound_ram.begin(), sound_ram.begin() + 0x80000, 0);   // MAME clears the first 512 KB of the 1 MB share
+	std::fill(wram_h.begin(), wram_h.end(), 0);
+	std::fill(wram_l.begin(), wram_l.end(), 0);
+	std::fill(vdp2_regs.begin(), vdp2_regs.end(), 0);
+	std::fill(vdp2_vram.begin(), vdp2_vram.end(), 0);
+	std::fill(vdp2_cram.begin(), vdp2_cram.end(), 0);
+	v1.clear_vram();
+}
+
+void board::system_halt_w(int state)
+{
+	int st = state ? emu::ASSERT_LINE : emu::CLEAR_LINE;
+	cpu[0]->set_input_line(emu::INPUT_LINE_HALT, st);
+	cpu[1]->set_input_line(emu::INPUT_LINE_HALT, st);
+	m68k.set_input_line(emu::INPUT_LINE_HALT, st);
+}
+
+void board::dot_select_w(int state)
+{
+	uint32_t clk = state ? SH2_CLOCK_320 : SH2_CLOCK_352;
+	cpu[0]->set_clock(clk);
+	cpu[1]->set_clock(clk);
+	vdp2.dotsel = state ^ 1;
+	vdp2_dynamic_res_change();
+}
+
+// ---------------------------------------------------------------- VDP2 timing (saturn_v.cpp's helpers)
+
+int board::get_vblank_start_position() const
+{
+	const int d_vres[4] = { 224, 240, 256, 256 };
+	int vres_mask = (vdp2.pal << 1) | 1;
+	return d_vres[((TVMD() & 0x0030) >> 4) & vres_mask];
+}
+
+int board::get_ystep_count() const
+{
+	int max_y = scr.height();
+	return ((max_y == 263 && vdp2.pal == 0) || (max_y == 313 && vdp2.pal == 1)) ? 1 : 2;
+}
+
+int board::get_vblank_duration() const
+{
+	int res = vdp2.pal ? 313 : 263;
+	if (((TVMD() & 0x00c0) >> 6) == 3) res <<= 1;
+	if (TVMD() & 4) res = (TVMD() & 1) ? 561 : 525;
+	return res;
+}
+
+int board::get_hblank_duration() const
+{
+	int res = (TVMD() & 1) ? 455 : 427;
+	if (TVMD() & 2) res <<= 1;
+	return res;
+}
+
+int board::get_pixel_clock() const
+{
+	int res = int(vdp2.dotsel ? MASTER_352 : MASTER_320);
+	int divider = 8;
+	if (TVMD() & 2) divider >>= 1;
+	if (((TVMD() & 0x00c0) >> 6) == 3) divider >>= 1;
+	if (TVMD() & 4) divider >>= 1;
+	return res / divider;
+}
+
+void board::vdp2_dynamic_res_change()
+{
+	const int d_vres[4] = { 224, 240, 256, 256 };
+	const int d_hres[4] = { 320, 352, 640, 704 };
+	vdp2.odd = 1;
+	int vres_mask = (vdp2.pal << 1) | 1;
+	int vert_res = d_vres[((TVMD() & 0x0030) >> 4) & vres_mask];
+	if (((TVMD() & 0x00c0) >> 6) == 3) vert_res *= 2;
+	int horz_res = d_hres[TVMD() & 3];
+	if (TVMD() & 4) vert_res = 480;
+	int vblank_period = get_vblank_duration();
+	int hblank_period = get_hblank_duration();
+	attoseconds_t refresh = HZ_TO_ATTOSECONDS(uint32_t(get_pixel_clock())) * hblank_period * vblank_period;
+	scr.configure(hblank_period, vblank_period, { 0, horz_res - 1, 0, vert_res - 1 }, refresh);
+}
+
+uint16_t board::vdp2_regs_r(uint32_t offset)
+{
+	switch (offset)
+	{
+	case 0x002 / 2:
+		if (!((vdp2_regs[0x002 / 2] & 0x0200) >> 9))   // !EXLTEN: latch the H/V counters
+		{
+			note("vdp2_hvlatch", 0x05f80002, false, 0);   // get_hcounter/get_vcounter: not built yet
+			vdp2.exltfg |= 1;
+		}
+		break;
+	case 0x004 / 2:
+	{
+		const auto &va = scr.visible_area();
+		int vblank = scr.vpos() >= get_vblank_start_position() * get_ystep_count() ? 1 : 0;
+		int hblank = scr.hpos() > va.max_x ? 1 : 0;
+		int odd = (TVMD() & 4) ? 1 : vdp2.odd;
+		vdp2_regs[offset] = uint16_t((vdp2.exltfg << 9) | (vdp2.exsyfg << 8) | (vblank << 3) | (hblank << 2) | (odd << 1) | (vdp2.pal << 0));
+		if (!((TVMD() & 0x8000) >> 15)) vdp2_regs[offset] |= 1 << 3;   // vblank reads 1 while DISP is off
+		vdp2.exltfg &= ~1;
+		vdp2.exsyfg &= ~1;
+		break;
+	}
+	case 0x006 / 2:
+		vdp2_regs[offset] = uint16_t((((vdp2_regs[0x006 / 2] >> 15) & 1) << 15) | 0);   // VRAMSZ, version 0
+		break;
+	case 0x008 / 2: vdp2_regs[offset] = uint16_t(vdp2.h_count); break;
+	case 0x00a / 2: vdp2_regs[offset] = uint16_t(vdp2.v_count); break;
+	}
+	return vdp2_regs[offset];
+}
+
+void board::vdp2_regs_w(uint32_t offset, uint16_t data, uint16_t mem_mask)
+{
+	vdp2_regs[offset] = uint16_t((vdp2_regs[offset] & ~mem_mask) | (data & mem_mask));
+	int crmd = (vdp2_regs[0x00e / 2] & 0x3000) >> 12;
+	if (vdp2.old_crmd != crmd) vdp2.old_crmd = crmd;      // refresh_palette_data: drawing only
+	if (vdp2.old_tvmd != TVMD())
+	{
+		vdp2.old_tvmd = TVMD();
+		vdp2_dynamic_res_change();
+	}
+}
+
+// ---------------------------------------------------------------- the scanline timers
+
+// timer_device::scanline_tick (first position 0, increment 1), then the driver's callback
+void board::scanline(int c, int32_t)
+{
+	int next_vpos = 0;
+	if (!scan_first[c])
+	{
+		int vpos = scr.vpos();
+		int vblank_line = get_vblank_start_position();
+		int y_step = get_ystep_count();
+		if (c == 0)
+		{
+			// saturn_scanline
+			if (vpos == 0 * y_step)
+				scu_dev->vblank_out_w(1);
+			else if (vpos == vblank_line * y_step)
+			{
+				if (on_frame_end) on_frame_end();
+				frame++;
+				scu_dev->vblank_in_w(1);
+				vdp2.odd ^= 1;
+				v1.video_update();
+			}
+			else if ((vpos % y_step) == 0 && vpos < vblank_line * y_step)
+				scu_dev->hblank_in_w(1);
+			if (vpos == (vblank_line + 1) * y_step) v1.vblank_in_plus_one();   // VBE: erase one line after VBLANK-in
+			if (vpos == (vblank_line + 8) * y_step)
+				scu_dev->vdp1_end_w(1);
+			scu_dev->check_scanline_timers(vpos, y_step);
+		}
+		else
+		{
+			// saturn_slave_scanline
+			if (vpos == vblank_line * y_step)
+				cpu[1]->set_input_line_and_vector(0x6, emu::HOLD_LINE, 0x43);
+			else if ((vpos % y_step) == 0 && vpos < vblank_line * y_step)
+				cpu[1]->set_input_line_and_vector(0x2, emu::HOLD_LINE, 0x41);
+		}
+		if (vpos + 1 < scr.height()) next_vpos = vpos + 1;
+	}
+	scan_first[c] = false;
+	scantimer[c]->adjust(scr.time_until_pos(next_vpos));
+}
+
+// ---------------------------------------------------------------- for renderers
+
+void board::capture(frame_packet &p, uint64_t frame_updates)
+{
+	p.frame = frame_updates;
+	p.vblank_frame = frame;
+	p.vdp2_regs.assign(vdp2_regs.begin(), vdp2_regs.begin() + 0x100);
+	p.vdp2_vram = vdp2_vram;
+	p.vdp2_cram = vdp2_cram;
+	p.odd = uint8_t(vdp2.odd);
+	p.vdp1_display = uint8_t(v1.display_fb());
+	p.vdp1_fb_mode = uint8_t(v1.fb_mode());
+	p.vdp1_double_interlace = uint8_t(v1.fb_double_interlace());
+	p.vdp1_tvmr = v1.regs[0];
+	p.vdp1_fbcr = v1.regs[1];
+	p.vdp1 = std::move(v1.events);
+	v1.events.clear();
+}
+
+// ---------------------------------------------------------------- what survives power-off
+
+std::vector<uint8_t> board::save_nvram() const
+{
+	std::vector<uint8_t> d;
+	d.reserve(128 + backupram.size());
+	for (int i = 0; i < 64; i++) { d.push_back(uint8_t(eeprom.cell(i) >> 8)); d.push_back(uint8_t(eeprom.cell(i))); }
+	d.insert(d.end(), backupram.begin(), backupram.end());
+	return d;
+}
+
+bool board::load_nvram(const std::vector<uint8_t> &d)
+{
+	if (d.size() != 128 + backupram.size()) return false;
+	for (int i = 0; i < 64; i++) eeprom.set_cell(i, uint16_t(d[2 * i] << 8 | d[2 * i + 1]));
+	std::copy(d.begin() + 128, d.end(), backupram.begin());
+	return true;
+}
+
+} // namespace stv

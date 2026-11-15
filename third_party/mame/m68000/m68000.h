@@ -41,6 +41,9 @@ public:
 
 	// the core's own state, for traces and checks
 	u32 pc() const { return m_ipc; }
+	u32 genpc() const { return m_pc; }   // STATE_GENPC
+	int inst_state() const { return m_inst_state; }
+	int inst_substate() const { return m_inst_substate; }
 	u16 sr() const { return m_sr; }
 	u32 reg(int n) const { return m_da[n]; }   // D0-D7, A0-A6, USP, SSP
 
@@ -143,8 +146,19 @@ protected:
 	const handler *m_handlers_f;
 	const handler *m_handlers_p;
 
-	// Callbacks to host (none here)
-	null_delegate m_cmpild_instr_callback, m_rte_instr_callback, m_tas_write_callback, m_reset_cb;
+	// Callbacks to host (unbound here, but RESET)
+	null_delegate m_cmpild_instr_callback, m_rte_instr_callback, m_tas_write_callback;
+	// the RESET instruction's line (MAME's reset_cb), which the board may bind
+	struct line_delegate
+	{
+		std::function<void(int)> f;
+		bool isnull() const { return !f; }
+		void operator()(int state) const { if (f) f(state); }
+	} m_reset_cb;
+public:
+	void set_reset_cb(std::function<void(int)> f) { m_reset_cb.f = std::move(f); }
+	int *icount_ptr() { return &m_icount; }
+protected:
 
 	// The spaces: program, opcodes and cpu space (the same in user and supervisor mode here)
 	space m_program, m_opcodes, m_cpu_space;

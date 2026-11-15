@@ -1,0 +1,77 @@
+// The ST-V picture on the GPU: the same job as stv::renderer (video/render.h), replaying frame packets into VDP1's
+// framebuffers and composing VDP2's layers over them, at any scale, with compute shaders through SDL_GPU (Metal on
+// Macs, Vulkan or Direct3D 12 elsewhere). Ours. The pixels follow the CPU renderer's (vdp1_draw.cpp, vdp2_draw.cpp)
+// rule for rule, so that at the same scale and profile the two pictures are the same:
+//  - VDP1's two framebuffers live on the GPU at the fine scale. Each command list is turned into primitives on the
+//    CPU (gpu_vdp1: MAME's rows between edges, or the hardware's lines from edge to edge) and drawn by a thread a
+//    row or line, every pixel kept by command order through a serial number beside it (gpu_shared.h).
+//  - VDP2's picture is one thread a fine pixel, from the registers decoded on the CPU and per-line tables
+//    (gpu_vdp2): back screen, NBG0-3, RBG0, sprites, priorities, colour calculation and offset, windows, shadows.
+// The picture stays on the GPU in a texture a player can draw (texture(), on the player's own SDL_GPU device);
+// picture() reads it back for screenshots and checks.
+//
+// Widescreen as the CPU renderer draws it: VDP1's framebuffers with margins left of x 0 and clips widened, VDP2's
+// layers drawn past the 4:3 edges (HUDs kept in the middle), and the wings beside full-screen panels.
+#pragma once
+#include "../frame.h"
+#include "../mame_quirks.h"
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace stv {
+
+class gpu_renderer
+{
+public:
+	// On `sdl_gpu_device` (an SDL_GPUDevice *: a player's SDL "gpu" renderer's, so its textures can be drawn
+	// straight away), or a device of its own when null. Null if SDL_GPU or the shaders aren't there.
+	static std::unique_ptr<gpu_renderer> create(int scale = 1, const mame_quirks &profile = mame_quirks::mame(), void *sdl_gpu_device = nullptr);
+	~gpu_renderer();
+
+	void set_scale(int scale);                 // takes effect from the next erase, as stv::renderer's
+	void reset();                              // as made: framebuffers cleared, cached rotation planes forgotten
+	int scale() const;
+	void set_mame_quirks(const mame_quirks &q);
+	// widescreen, as stv::renderer's: the picture's shape (4:3 as the arcade; e.g. 16.0 / 9: VDP1's framebuffers get
+	// margins, cleared when this changes), the NBGs kept to the 4:3 middle (-1: those fixed to the screen across),
+	// and the wings beside full-screen panels kept in the middle (-1 off, 0-3 the variants)
+	void set_aspect(double aspect);
+	double aspect() const;
+	void set_hud_layers(int mask);
+	void set_wings(int variant);
+
+	// stv::renderer::apply: replay p's VDP1 operations, then compose the picture VDP2 shows (compose = false: a
+	// player behind skips the composition). The GPU's work is submitted, not waited for (but see set_wait).
+	void apply(const frame_packet &p, bool compose = true);
+
+	int width() const;                         // the picture: the native size times the scale
+	int height() const;
+
+	// The last composed picture as an SDL_GPUTexture * (RGBA8, width() x height(), sampler and compute storage
+	// usage), on the renderer's device. A few are used in turn, so one handed out stays untouched for the next two
+	// applies. texture_generation() changes when they are made again (a new size).
+	void *texture() const;
+	uint64_t texture_generation() const;
+	void *device() const;                      // the SDL_GPUDevice *
+
+	// the last composed picture read back (waits for the GPU): 0x00RRGGBB, row by row
+	const std::vector<uint32_t> &picture();
+
+	// tests and timing: wait for each apply's GPU work, and time it (and STV_GPU_DEBUG=bits, tests only, leaves out of
+	// the composition 1 the NBGs, 2 RBG0, 4 the sprites, or 8 everything, to time the parts)
+	void set_wait(bool wait);
+	struct timing { double cpu_ms = 0, gpu_ms = 0, vdp1_gpu_ms = 0; uint32_t vdp1_units = 0, vdp1_dispatches = 0; };
+	timing last_timing() const;               // gpu_ms: submit to done, VDP2's part when vdp1_gpu_ms is VDP1's
+	                                          // (only with set_wait(true): then the two are submitted apart)
+	std::vector<std::string> unported() const;
+	const char *device_name() const;
+
+private:
+	gpu_renderer();
+	struct impl;
+	std::unique_ptr<impl> m;
+};
+
+} // namespace stv

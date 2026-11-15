@@ -1,0 +1,221 @@
+// The records the GPU renderer hands its shaders, shared word for word by the C++ side (gpu_vdp1.*, gpu_vdp2.*,
+// gpu_render.cpp) and the GLSL kernels (shaders/*.comp). Ours. Every member is a 32-bit int or uint, so the C++
+// layout and GLSL's std430 layout are the same; the C++ side includes this inside its namespace with `uint` and `int`
+// meaning 32-bit integers.
+#ifndef STV_GPU_SHARED_H
+#define STV_GPU_SHARED_H
+
+// ---------------------------------------------------------------- the MAME quirks (mame_quirks.h), one bit each
+
+#define Q_POLY_COLOUR0_TRANSPARENT 0x00001u
+#define Q_USER_CLIP_REPLACES_SYSTEM 0x00002u
+#define Q_END_CODE_SKIPS_TEXEL 0x00004u
+#define Q_GOURAUD_MAME_TABLE 0x00008u
+#define Q_QUAD_EDGE_WALK 0x00010u
+#define Q_QUAD_BOTTOM_DROPPED 0x00020u
+#define Q_COLOUR_BANK_ADDS_TEXEL 0x00040u
+#define Q_HSS_IGNORED 0x00080u
+#define Q_VDP1_8BPP_AS_16BPP 0x00100u
+#define Q_MSB_ON_WRITES_COLOUR 0x00200u
+#define Q_PAINTER_ORDER 0x00400u
+#define Q_NBG_TILE_BY_TILE 0x00800u
+#define Q_ROZ_BLACK_TRANSPARENT 0x01000u
+#define Q_ROZ_PLANE_CACHE 0x02000u
+#define Q_ROZ_COEFFICIENT_QUIRKS 0x04000u
+#define Q_OFFSET_B_OFF_BY_ONE 0x08000u
+#define Q_SPRITE_SHADOW_HALVES_PAINTED 0x10000u
+#define Q_LINESCROLL_INTEGER_ONLY 0x20000u
+
+// ---------------------------------------------------------------- VDP1
+//
+// The framebuffers are words, one a fine pixel: the pixel in bits 0-15 and, above it, the serial number of the
+// drawing unit that wrote it. Units of a command list are numbered in the order the CPU renderer draws them (command
+// by command; within a command, MAME's rows top to bottom or the hardware's lines from A-D to B-C), so an atomic
+// maximum keeps exactly the pixel the last unit wrote, whichever thread gets there first. An erase writes serial 0.
+
+#define V1K_SPRITE 0u          // MAME: a normal sprite's rows (vdp1_draw's normal_sprite)
+#define V1K_QUAD 1u            // MAME: rows between two edges (quad: sprites, polygons, lines)
+#define V1K_HWQUAD 2u          // hardware: dmax+1 lines from edge A-D to edge B-C (hw_quad)
+#define V1K_HWLINE 3u          // hardware: one line (line commands and polyline sides)
+
+// prim flags
+#define V1F_ISPOLY 0x0001u     // MAME: a polygon / polyline / line (colour from the command)
+#define V1F_PLAIN_POLY 0x0002u // MAME: written as it is (plain_poly)
+#define V1F_USER_OUTSIDE 0x0004u
+#define V1F_SHADE_SET 0x0008u  // MAME Gouraud: it sets rows shade_y0 .. of the table (entries from shade0 on)
+#define V1F_TEXTURED 0x0010u   // hardware
+#define V1F_OPAQUE 0x0020u     // hardware: polygon_opaque
+#define V1F_AA 0x0040u         // hardware: the extra pixel on diagonal steps
+#define V1F_HINV 0x0080u       // hardware: texture flipped across
+
+// rows y0 .. y0+rows-1 of a MAME primitive: span() ends as handed to it (first, second) at row y0, and their steps
+// a row (16.16, wrapping)
+struct v1seg
+{
+	int y0, rows;
+	int x1, u1, v1, x2, u2, v2;
+	int dx1, du1, dv1, dx2, du2, dv2;
+};
+
+struct v1prim
+{
+	uint kind, flags, unit0, units;       // units: MAME rows, hardware lines, in the list's numbering
+	uint ctrl, pmod, colr, pattern;       // the command's words; pattern: MAME's texture byte address
+	int xsize, ysize, dir, local;         // texture size; DIR bits
+	int clip_x0, clip_x1, clip_y0, clip_y1;   // MAME: the clip in fine pixels. Hardware: the system clip.
+	int user_x0, user_x1, user_y0, user_y1;   // the user clip, fine
+	int spr_x, spr_y, spr_x0, spr_x1;     // MAME normal sprite: its fine origin and drawn columns
+	int spr_y0, seg0, nseg, shade0;       // MAME: first drawn row (sprite), its segments, its Gouraud entries
+	int shade_y0, shade_n, first_row, pad0;   // MAME: the table rows it sets; its first drawn row
+	// hardware (hw_state and hw_quad)
+	uint hmode;                           // hw bits, see V1H_*
+	int cm, tex_base, cb_or;
+	uint clut[8];                         // mode 1's 16 colours, two a word
+	int px[4], py[4];                     // fine vertices (quads: after hw_corners); lines: the two ends in 0, 1
+	uint pg[4];                           // Gouraud colours of the vertices
+	int dmax, w, ht, tv0;
+	int tv1, stride_w, brush, line0;      // line0: its first line record (hardware quads)
+};
+
+#define V1H_ECD 0x0001u
+#define V1H_SPD 0x0002u
+#define V1H_MESH 0x0004u
+#define V1H_MSB_ON 0x0008u
+#define V1H_GOURAUD 0x0010u
+#define V1H_HALF_FG 0x0020u
+#define V1H_HALF_BG 0x0040u
+#define V1H_USER_EN 0x0080u
+#define V1H_USER_OUTSIDE 0x0100u
+#define V1H_HSS 0x0200u
+#define V1H_PCD 0x0400u
+
+// one line of a hardware quad, as hw_quad's edge steppers give it: its ends and the texture row's start
+struct v1line
+{
+	int ax, ay, bx, by;
+	uint ag, bg;
+	int tex_base, pad;
+};
+
+// MAME's Gouraud table entry for one row (x in 16.16, colours in 16.16): as a primitive's shading sets it, and the
+// table itself (one entry a fine row, kept on the GPU from list to list as vdp1_draw keeps m_shade)
+struct v1shade
+{
+	int x0, b0, g0, r0, db, dg, dr, pad;
+};
+
+// what a dispatch over a range of units needs (a uniform block)
+struct v1params
+{
+	int n, wide, stride, lines;           // scale, n-1, the fine framebuffer's line length and count
+	int xlim, ylim, bpp8, eos;
+	uint quirks, prim0, prim1, unit0;     // the primitives [prim0, prim1) and their units from unit0
+	int xoff, cap, pad1, pad2;            // widescreen: x 0 is stored xoff fine dots into each line (cap native)
+	uint units, serial0, serial_mode, pad; // serial0: the serial of unit0; serial_mode 1: one thread does them in
+	                                      // order; 2 (MAME, lists with Gouraud): a thread a row walks them all
+};
+
+// erase and renumbering
+struct v1erase
+{
+	int sx, sy, ex, ey;
+	int wrap_x, wrap_y, n, split;
+	int xoff, cap, stride, pad0;          // widescreen: the margin left of x 0 (fine, native), the line length
+	uint ewdr, cells, mode, pad;          // mode 0: erase; 1: clear the serials of `cells` words; 2: zero them
+};
+
+// ---------------------------------------------------------------- VDP2
+
+// one tile layer (vdp2_draw's tile_layer, with prepare's derived values)
+struct v2layer
+{
+	int name, enabled, opaque, blend;
+	int alpha, cc, depth, tile_size;
+	int bitmap, map_count, pnd, cnsm;
+	int splt, spcn, plane_size, caos;
+	int fade, pal_fade, incy, fracy;
+	uint win;                             // window_ctl: logic in bit 0, en 1-3, area 4-6
+	int prio, ratio, priomode;
+	int ccmode, sfcode, flags;
+	uint pattern_bits;
+	int pgtiles, pgsize_dwords, mapw, maph;
+	int mptiles_x, mptiles_y, plsize_bytes, lines;   // lines: its per-line scroll table in the line buffer
+	int hud, pad1, pad2, pad3;            // widescreen: kept to the 4:3 middle
+	int base[16];
+};
+
+// one rotation parameter as drawn (vdp2_draw's rot_layer); its tile layer is v2frame's layer[4 + its index]
+struct v2rot
+{
+	int rp, rotated, mode3, prx;
+	int pry, clipxmask, clipymask, use_coeff;
+	int coeff_mode, coeff_size, coeff_offset, coeff_cram;
+	int dx, dy, xp, yp;
+	int blend, plane, win_x0, win_x1;     // plane: the pre-drawn plane's first word in the plane buffer, or -1
+	int win_y0, win_y1, skip, fallback;
+	uint roz_win, rp_win;
+	int dkax, kstep_lo, kstep_hi, rows;   // kstep: per-dot coefficient step a fine dot (64-bit); rows: its per-fine-line states
+};
+
+// a rotation parameter's state on one fine line (rot_begin), in the line buffer
+struct v2rotline
+{
+	int line_off, xsp, ysp, kx;
+	int ky, xp, kline, xs;
+	int ys, dxs, dys, per_dot;
+	int sx64_lo, sx64_hi, sy64_lo, sy64_hi;
+};
+
+struct v2sprite
+{
+	int prio[8], ccr[8];
+	int type, colormask, pshift, pmask;
+	int cshift, cmask, shadow, offset_pal;
+	int color_mode, interlace_fb, double_x, fb_which;
+	uint win;
+	int fb_stride, fb_lines, fb_cap;      // the displayed framebuffer's fine line length and count; its margin (native)
+};
+
+struct v2frame
+{
+	int n, width, height, out_w;          // out_w: (ml + width + mr) * n
+	int out_h, ml, lsmd, hres;            // ml, mr: widescreen, native dots drawn left of 0 and right of width-1
+	int hw_mix, disp, rbg1, nrot;
+	uint quirks, track_owner, wl, back;   // wl: windows' per-line table; back: back screen / line colour table
+	int prin[4];
+	int r0pri, hstep_lo, hstep_hi, pad0;
+	int fb_word0, debug, mr, pad3;
+	// widescreen wings (vdp2_draw.cpp, "widescreen wings"): the kept layers that are shown (layer numbers, nhud of
+	// them, NBG3 first), and the per-line scratch: wtotal fine dots of the panel's edge region, wstride of wing
+	int nhud, wtotal, wdet, wstride;
+	int hud_k[4];     // (fb_word0: the displayed framebuffer's first word in its buffer; debug: tests)
+	v2layer layer[6];                     // NBG0-3, then the rotation parameters' tile layers
+	v2rot rot[2];
+	v2sprite spr;
+};
+
+// a wing plan (one a fine line and side, in the plan buffer): on, the panel's kept layer (index into hud_k, or -1),
+// layer (its dots carry on), period (fine dots of a repeating edge pattern), the layer's own edge colour, the plan
+// whose pattern this one uses, the composed edge's channel sums and dot count
+#define V2_WP_WORDS 12
+#define WP_ON 0
+#define WP_BEST 1
+#define WP_LAYER 2
+#define WP_PERIOD 3
+#define WP_LAYER_EDGE 4
+#define WP_SRC 5
+#define WP_R 6
+#define WP_G 7
+#define WP_B 8
+#define WP_CNT 9
+
+// per native line in the windows table: W0 and W1's spans, and whether the line is inside each
+#define V2_WL_WORDS 5
+// per native line in the back table: back colour with offset, without, line colour
+#define V2_BACK_WORDS 3
+// per native line in a layer's scroll table: sx, sy, ix, mx (x16 masked to the map), my (y16 masked), then MAME's
+// tile walk for the line (tiles_mame at scale 1): skip, tsx, dx0, first_c, ty, suby, hy, ky, incy; then the 16.32 map
+// step a fine dot, low and high words (tiles_fine's (incx << 16) / n)
+#define V2_LS_WORDS 16
+
+#endif

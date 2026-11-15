@@ -1,0 +1,797 @@
+// VDP1 on the GPU: the GPU renderer's framebuffer passes (src/video/gpu/gpu_render.cpp). Ours. The pixel rules are
+// vdp1_draw.cpp's (ours, after MAME 0.289's saturn_v.cpp and, for the hardware path, Sega's VDP1 manual and Mednafen,
+// both read as documentation only), function for function:
+//  - K_ERASE: vdp1_clear_framebuffer's rectangle; or (mode 1) the serial numbers cleared, the pixels kept, or (mode 2)
+//    the whole framebuffer cleared;
+//  - K_MAME: one thread a MAME row (a span between two edges, or a normal sprite's row): span() and plot();
+//  - K_HWEDGES: one thread a hardware quad, stepping its edges as hw_quad does, writing each line's ends;
+//  - K_HWLINES: one thread a hardware line (hw_line and hw_plot).
+// Each pixel goes into the framebuffer word with the unit's serial number above it, by atomic maximum
+// (gpu_shared.h): the last unit in the CPU renderer's order keeps the pixel. serial_mode: one thread runs every unit
+// of the dispatch in order (primitives whose units overlap and read what is there).
+//
+// Built once per kernel (-D K_...) by tools/gpu/shaders.sh into src/video/gpu/gpu_shaders.h. Resources in SDL_GPU's
+// layout for compute: read-only storage buffers in set 0, read-write ones in set 1, uniforms in set 2.
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#include "../gpu_shared.h"
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+uint linear_id() { return gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * 64u); }
+
+// ---------------------------------------------------------------------------------------------------------------- erase
+#if defined(K_ERASE)
+layout(set = 1, binding = 0, std430) buffer FB { uint fb[]; };
+layout(set = 2, binding = 0, std140) uniform PE { v1erase E; };
+
+void main()
+{
+	if (E.mode != 0u)
+	{
+		const uint i = linear_id();
+		if (i < E.cells) fb[i] = E.mode == 1u ? (fb[i] & 0xffffu) : 0u;
+		return;
+	}
+	const int x = E.sx + int(gl_GlobalInvocationID.x), y = E.sy + int(gl_GlobalInvocationID.y);
+	if (x >= E.ex || y >= E.ey) return;
+	// the stored column: MAME's wrap for x >= 0, the widescreen margin left of 0
+	const int at = x < 0 ? x + E.xoff : x % E.wrap_x + E.xoff;
+	uint v = E.ewdr;
+	if (E.split != 0) v = (((at / E.n - E.cap) & 1) != 0) ? (E.ewdr & 0xffu) : (E.ewdr >> 8);
+	fb[uint(y % E.wrap_y) * uint(E.stride) + uint(at)] = v & 0xffffu;
+}
+#endif
+
+// ---------------------------------------------------------------------------------------------------------------- draw
+#if defined(K_MAME) || defined(K_HWEDGES) || defined(K_HWLINES)
+layout(set = 0, binding = 0, std430) readonly buffer VR { uint vram[]; };   // the list's VDP1 VRAM, bytes as they come
+layout(set = 0, binding = 1, std430) readonly buffer PR { v1prim prims[]; };
+#if defined(K_MAME)
+layout(set = 0, binding = 2, std430) readonly buffer SG { v1seg segs[]; };
+layout(set = 0, binding = 3, std430) readonly buffer SH { v1shade shade[]; };
+#endif
+#if defined(K_HWLINES)
+layout(set = 0, binding = 2, std430) readonly buffer LN { v1line lines[]; };
+#endif
+#if defined(K_HWEDGES)
+layout(set = 1, binding = 0, std430) buffer LNW { v1line lines_out[]; };
+#else
+layout(set = 1, binding = 0, std430) buffer FB { uint fb[]; };
+#endif
+#if defined(K_MAME)
+layout(set = 1, binding = 1, std430) buffer TB { v1shade table[]; };   // MAME's Gouraud table, a fine row an entry
+#endif
+layout(set = 2, binding = 0, std140) uniform PA { v1params P; };
+
+uint vbyte(uint a) { return (vram[a >> 2] >> ((a & 3u) * 8u)) & 0xffu; }
+// be16 (wrapping in the 512 KB)
+uint vbe16(uint a) { return vbyte(a & 0x7ffffu) << 8 | vbyte((a + 1u) & 0x7ffffu); }
+// MAME's 1 MB decode copy: the upper half reads 0
+uint vbyte_mame(int a) { const uint u = uint(a) & 0xfffffu; return u < 0x80000u ? vbyte(u) : 0u; }
+// the hardware's VRAM words
+uint vram_word(int w) { return vbe16(uint(w & 0x3ffff) * 2u); }
+
+int wadd(int a, int b) { return int(uint(a) + uint(b)); }
+int wsub(int a, int b) { return int(uint(a) - uint(b)); }
+int wmul(int a, int b) { return int(uint(a) * uint(b)); }
+int tmod(int a, int b) { return a - (a / b) * b; }   // C's %, whatever the signs
+
+uint pi = 0u;          // the primitive being drawn
+uint serial = 0u;      // its unit's serial number
+#define C prims[pi]
+
+#if !defined(K_HWEDGES)
+// the framebuffer word for (x, y) by MAME's line table (a line past the height reads line y % n)
+uint get(uint cell) { return fb[cell] & 0xffffu; }
+void put(uint cell, uint v) { atomicMax(fb[cell], (serial << 16) | (v & 0xffffu)); }
+#endif
+
+// ======================================================================================================== MAME (K_MAME)
+#if defined(K_MAME)
+
+// the unit's state (raster's per-command and per-span members)
+int end_codes = 0, line_ended = -1;
+bool hss_span = false;
+// MAME's Gouraud table entry for this row, stepped as pixels are drawn
+int sh_x0 = 0, sh_b = 0, sh_g = 0, sh_r = 0, sh_db = 0, sh_dg = 0, sh_dr = 0;
+
+bool quirk(uint q) { return (P.quirks & q) != 0u; }
+
+uint mcell(int x, int y) { const int m = y < P.lines ? y : y % P.n; return uint(m) * uint(P.stride) + uint(x + P.xoff); }
+int nat(int x) { return (x + P.xoff) / P.n - P.cap; }   // the native x of fine x (also left of 0)
+
+int shade1(int colour, int corr) { colour += ((corr >> 16) & 0x1f) - 16; return clamp(colour, 0, 0x1f); }
+
+uint gouraud(int x, uint pix)
+{
+	if (!quirk(Q_GOURAUD_MAME_TABLE))
+	{
+		const int k = x - (sh_x0 >> 16);
+		const int b = shade1(int((pix >> 10) & 0x1fu), wadd(sh_b, wmul(k, sh_db)));
+		const int g = shade1(int((pix >> 5) & 0x1fu), wadd(sh_g, wmul(k, sh_dg)));
+		const int r = shade1(int(pix & 0x1fu), wadd(sh_r, wmul(k, sh_dr)));
+		return (pix & 0x8000u) | uint(b << 10 | g << 5 | r);
+	}
+	const int b = shade1(int((pix >> 10) & 0x1fu), sh_b);
+	const int g = shade1(int((pix >> 5) & 0x1fu), sh_g);
+	const int r = shade1(int(pix & 0x1fu), sh_r);
+	sh_b = wadd(sh_b, sh_db); sh_g = wadd(sh_g, sh_dg); sh_r = wadd(sh_r, sh_dr);
+	sh_x0 = wadd(sh_x0, 1 << 16);
+	return (pix & 0x8000u) | uint(b << 10 | g << 5 | r);
+}
+
+void plot(int x, int y, int texel, uint pattern)
+{
+	const uint pmod = C.pmod;
+	const bool bpp8 = P.bpp8 != 0;
+	if ((C.flags & V1F_PLAIN_POLY) != 0u)
+	{
+		if (x >= P.xlim || y >= P.ylim) return;
+		put(mcell(x, y), C.colr);
+		return;
+	}
+	if ((pmod & 0x100u) != 0u && ((nat(x) ^ (y / P.n)) & 1) == 0) return;   // mesh, by native pixel
+	if (x >= P.xlim || y >= P.ylim) return;
+	if ((C.flags & V1F_USER_OUTSIDE) != 0u && x >= C.user_x0 && x <= C.user_x1 && y >= C.user_y0 && y <= C.user_y1) return;
+	uint raw, pix;
+	const bool ispoly = (C.flags & V1F_ISPOLY) != 0u;
+	if (ispoly) { raw = C.colr; pix = raw; }
+	else
+	{
+		int endcode;
+		const uint colr = C.colr;
+		switch (pmod & 0x38u)
+		{
+		case 0x00u:
+			raw = vbyte_mame(int(pattern) + texel / 2);
+			raw = (texel & 1) != 0 ? (raw & 0x0fu) : (raw >> 4);
+			pix = raw + (colr & 0xfff0u);
+			endcode = 0xf;
+			break;
+		case 0x08u:
+			raw = vbyte_mame(int(pattern) + texel / 2);
+			raw = (texel & 1) != 0 ? (raw & 0x0fu) : (raw >> 4);
+			pix = vbe16(colr * 8u + raw * 2u);
+			endcode = 0xf;
+			break;
+		case 0x10u:
+			raw = vbyte_mame(int(pattern) + texel);
+			pix = quirk(Q_COLOUR_BANK_ADDS_TEXEL) ? raw + (colr & 0xffc0u) : (raw & 0x3fu) | (colr & 0xffc0u);
+			endcode = 0xff;
+			break;
+		case 0x18u:
+			raw = vbyte_mame(int(pattern) + texel);
+			pix = quirk(Q_COLOUR_BANK_ADDS_TEXEL) ? raw + (colr & 0xff80u) : (raw & 0x7fu) | (colr & 0xff80u);
+			endcode = 0xff;
+			break;
+		case 0x20u: raw = vbyte_mame(int(pattern) + texel); pix = raw + (colr & 0xff00u); endcode = 0xff; break;
+		case 0x28u:
+			raw = vbyte_mame(int(pattern) + texel * 2 + 1) | vbyte_mame(int(pattern) + texel * 2) << 8;
+			pix = raw;
+			endcode = 0x7fff;
+			break;
+		case 0x38u: raw = vbyte(1u) | vbyte(0u) << 8; pix = raw; endcode = -1; break;
+		default: return;
+		}
+		if ((pmod & 0x80u) == 0u && int(raw) == endcode)
+		{
+			if (quirk(Q_END_CODE_SKIPS_TEXEL)) return;
+			end_codes++;
+			if (end_codes >= 2 && !hss_span) line_ended = y;
+			return;
+		}
+		if (line_ended == y) return;
+	}
+	if (quirk(Q_MSB_ON_WRITES_COLOUR) || (bpp8 && !quirk(Q_VDP1_8BPP_AS_16BPP))) pix |= pmod & 0x8000u;
+	if (raw == 0u && (pmod & 0x40u) == 0u && (!ispoly || quirk(Q_POLY_COLOUR0_TRANSPARENT))) return;
+	const uint cell = mcell(x, y);
+	if (bpp8 && !quirk(Q_VDP1_8BPP_AS_16BPP))
+	{
+		if ((pmod & 0x8000u) != 0u) { if ((nat(x) & 1) == 0) put(cell, get(cell) | 0x80u); }
+		else put(cell, pix & 0xffu);
+		return;
+	}
+	if ((pmod & 0x8000u) != 0u && !quirk(Q_MSB_ON_WRITES_COLOUR)) { put(cell, get(cell) | 0x8000u); return; }
+	if ((pmod & 4u) != 0u) pix = gouraud(x, pix);
+	switch (pmod & 3u)
+	{
+	case 0u: put(cell, pix); break;
+	case 1u: { const uint d = get(cell); if ((d & 0x8000u) != 0u) put(cell, ((d & ~0x8421u) >> 1) | 0x8000u); break; }
+	case 2u: put(cell, ((pix & ~0x8421u) >> 1) | 0x8000u); break;
+	default:
+	{
+		const uint d = get(cell);
+		if ((d & 0x8000u) != 0u)
+		{
+			const uint s = pix, t = d;
+			const uint m = (((s & 0x001fu) * 0x80u + (t & 0x001fu) * 0x80u) >> 8) |
+					((((s & 0x03e0u) * 0x80u + (t & 0x03e0u) * 0x80u) >> 8) & 0x03e0u) |
+					((((s & 0x7c00u) * 0x80u + (t & 0x7c00u) * 0x80u) >> 8) & 0x7c00u);
+			put(cell, m | 0x8000u);
+		}
+		else put(cell, pix);
+		break;
+	}
+	}
+}
+
+// one line of a quad from x1 to x2 (16.16), texels interpolated between the ends; widened by `wide`
+void span(int y, int x1, int x2, int u1, int u2, int v1, int v2, uint pattern, int xsize)
+{
+	int xx1 = x1 >> 16;
+	const int xx2 = x2 >> 16;
+	int u = u1, v = v1, du = 0, dv = 0;
+	if (xx1 != xx2)
+	{
+		const int d = xx2 - xx1;
+		du = wsub(u2, u1) / d;
+		dv = wsub(v2, v1) / d;
+	}
+	if (!(xx1 <= C.clip_x1 || xx2 >= C.clip_x0)) return;
+	if (xx1 < C.clip_x0)
+	{
+		const int d = C.clip_x0 - xx1;
+		u = wadd(u, wmul(du, d));
+		v = wadd(v, wmul(dv, d));
+		xx1 = C.clip_x0;
+	}
+	const int end = min(xx2 + P.wide, C.clip_x1);
+	if (!quirk(Q_END_CODE_SKIPS_TEXEL)) { end_codes = 0; line_ended = -1; }
+	const bool ispoly = (C.flags & V1F_ISPOLY) != 0u;
+	hss_span = !quirk(Q_HSS_IGNORED) && !ispoly && (C.pmod & 0x1000u) != 0u && (xx2 - xx1 + 1) < P.n * (abs(wsub(u2, u1)) >> 16);
+	if (hss_span)
+	{
+		for (; xx1 <= end; xx1++, u = wadd(u, du), v = wadd(v, dv)) plot(xx1, y, (v >> 16) * xsize + (((u >> 16) & ~1) | (P.eos != 0 ? 1 : 0)), pattern);
+		return;
+	}
+	if (P.wide == 0)
+	{
+		for (; xx1 <= end; xx1++, u = wadd(u, du), v = wadd(v, dv)) plot(xx1, y, (v >> 16) * xsize + (u >> 16), pattern);
+		return;
+	}
+	const int ulo = min(u1, u2), uhi = max(u1, u2), vlo = min(v1, v2), vhi = max(v1, v2);
+	for (; xx1 <= end; xx1++, u = wadd(u, du), v = wadd(v, dv))
+	{
+		const int uu = xx1 > xx2 ? clamp(u, ulo, uhi) : u, vv = xx1 > xx2 ? clamp(v, vlo, vhi) : v;
+		plot(xx1, y, (vv >> 16) * xsize + (uu >> 16), pattern);
+	}
+}
+
+// unit k of primitive pi: its row (MAME's walk can go back up a row and draw it again, as a later unit)
+int unit_row(int k, out int s, out int kk)
+{
+	s = C.seg0;
+	kk = k;
+	if (C.kind == V1K_SPRITE) return C.spr_y0 + k;
+	const int last = C.seg0 + C.nseg - 1;
+	while (s < last && kk >= segs[s].rows) { kk -= segs[s].rows; s++; }
+	return segs[s].y0 + kk;
+}
+
+// row y of primitive pi, as segment s's row kk (a normal sprite: its row), with sh_* holding its Gouraud entry
+void draw_row(int s, int kk, int y)
+{
+	end_codes = 0;
+	line_ended = -1;
+	if (C.kind == V1K_SPRITE)
+	{
+		const int n = P.n, xsize = C.xsize, ysize = C.ysize, dir = C.dir;
+		int ty = (y - C.spr_y) / n;
+		if ((dir & 2) != 0) ty = ysize - 1 - ty;
+		for (int fx = C.spr_x0; fx <= C.spr_x1; fx++)
+		{
+			int tx = (fx - C.spr_x) / n;
+			if ((dir & 1) != 0) tx = xsize - 1 - tx;
+			plot(fx, y, ty * xsize + tx, C.pattern);
+		}
+		return;
+	}
+	const v1seg g = segs[s];
+	span(y, wadd(g.x1, wmul(kk, g.dx1)), wadd(g.x2, wmul(kk, g.dx2)), wadd(g.u1, wmul(kk, g.du1)), wadd(g.u2, wmul(kk, g.du2)),
+			wadd(g.v1, wmul(kk, g.dv1)), wadd(g.v2, wmul(kk, g.dv2)), C.pattern, C.xsize);
+}
+
+void load_shade(v1shade e) { sh_x0 = e.x0; sh_b = e.b0; sh_g = e.g0; sh_r = e.r0; sh_db = e.db; sh_dg = e.dg; sh_dr = e.dr; }
+
+void unit(uint u)
+{
+	const uint at = P.unit0 + u;
+	uint lo = P.prim0, hi = P.prim1 - 1u;
+	while (lo < hi) { const uint mid = (lo + hi + 1u) >> 1; if (prims[mid].unit0 <= at) lo = mid; else hi = mid - 1u; }
+	pi = lo;
+	serial = P.serial0 + u;
+	int s, kk;
+	const int y = unit_row(int(at - C.unit0), s, kk);
+	if ((C.flags & V1F_SHADE_SET) != 0u && y >= C.shade_y0 && y < C.shade_y0 + C.shade_n) load_shade(shade[C.shade0 + (y - C.shade_y0)]);
+	draw_row(s, kk, y);
+}
+
+// a fine row through every primitive of the dispatch in order, MAME's Gouraud table entry for it carried from one to
+// the next (vdp1_draw's band of one row): lists that use Gouraud
+void row(int y)
+{
+	load_shade(table[y]);
+	for (uint p = P.prim0; p < P.prim1; p++)
+	{
+		pi = p;
+		if ((C.pmod & 4u) != 0u && (C.flags & V1F_SHADE_SET) != 0u && y >= C.shade_y0 && y < C.shade_y0 + C.shade_n)
+			load_shade(shade[C.shade0 + (y - C.shade_y0)]);
+		if (C.units == 0u) continue;
+		if (C.kind == V1K_SPRITE)
+		{
+			const int k = y - C.spr_y0;
+			if (k < 0 || k >= int(C.units)) continue;
+			serial = P.serial0 + (C.unit0 + uint(k) - P.unit0);
+			draw_row(C.seg0, k, y);
+			continue;
+		}
+		// each of its units on this row, in order
+		int k0 = 0;
+		for (int s = C.seg0; s < C.seg0 + C.nseg; s++)
+		{
+			const int kk = y - segs[s].y0;
+			if (kk >= 0 && kk < segs[s].rows)
+			{
+				serial = P.serial0 + (C.unit0 + uint(k0 + kk) - P.unit0);
+				draw_row(s, kk, y);
+			}
+			k0 += segs[s].rows;
+		}
+	}
+	v1shade e;
+	e.x0 = sh_x0; e.b0 = sh_b; e.g0 = sh_g; e.r0 = sh_r; e.db = sh_db; e.dg = sh_dg; e.dr = sh_dr; e.pad = 0;
+	table[y] = e;
+}
+
+void main()
+{
+	const uint t = linear_id();
+	if (P.serial_mode == 2u) { if (t < uint(P.ylim)) row(int(t)); return; }
+	if (P.serial_mode != 0u)
+	{
+		if (t != 0u) return;
+		for (uint u = 0u; u < P.units; u++) unit(u);
+		return;
+	}
+	if (t < P.units) unit(t);
+}
+#endif
+
+// ======================================================================================================== hardware
+#if defined(K_HWEDGES) || defined(K_HWLINES)
+
+struct hw_vertex { int x, y; uint g; int t; };
+
+// Gouraud colour (three 5-bit channels packed as in a pixel) stepped over `length` steps, Bresenham per channel
+struct gourauder { uint g, intinc; int ginc[3], error[3], error_inc[3], error_adj[3]; };
+
+void g_setup(inout gourauder s, int length, uint gs, uint ge)
+{
+	s.g = gs & 0x7fffu;
+	s.intinc = 0u;
+	for (int c = 0; c < 3; c++)
+	{
+		const int dg = int((ge >> (c * 5)) & 0x1fu) - int((gs >> (c * 5)) & 0x1fu), ad = abs(dg);
+		s.ginc[c] = int(uint(dg >= 0 ? 1 : -1) << (c * 5));
+		if (length <= ad)
+		{
+			s.error_inc[c] = (ad + 1) * 2;
+			s.error_adj[c] = length * 2;
+			s.error[c] = ad + 1 - (length * 2 + (dg < 0 ? 1 : 0));
+			while (s.error[c] >= 0) { s.g += uint(s.ginc[c]); s.error[c] -= s.error_adj[c]; }
+			while (s.error_inc[c] >= s.error_adj[c]) { s.intinc += uint(s.ginc[c]); s.error_inc[c] -= s.error_adj[c]; }
+		}
+		else
+		{
+			s.error_inc[c] = ad * 2;
+			s.error_adj[c] = (length - 1) * 2;
+			s.error[c] = length - (length * 2 - (dg < 0 ? 1 : 0));
+			if (s.error[c] >= 0) { s.g += uint(s.ginc[c]); s.error[c] -= s.error_adj[c]; }
+			if (s.error_inc[c] >= s.error_adj[c]) { s.intinc += uint(s.ginc[c]); s.error_inc[c] -= s.error_adj[c]; }
+		}
+		s.error[c] = ~s.error[c];
+	}
+}
+void g_step(inout gourauder s)
+{
+	uint d = 0u;
+	for (int c = 0; c < 3; c++)
+	{
+		s.error[c] -= s.error_inc[c];
+		if (s.error[c] < 0) { d += uint(s.ginc[c]); s.error[c] += s.error_adj[c]; }
+	}
+	s.g += s.intinc + d;
+}
+uint g_apply(gourauder s, uint pix)
+{
+	uint r = pix & 0x8000u;
+	for (int c = 0; c < 3; c++)
+	{
+		const int v = int((pix >> (c * 5)) & 0x1fu) + int((s.g >> (c * 5)) & 0x1fu) - 16;
+		r |= uint(clamp(v, 0, 31)) << (c * 5);
+	}
+	return r & 0xffffu;
+}
+
+// texel (or texture row) stepping over `length` pixels from ts to te: Bresenham, one texel at a time
+struct tex_stepper { int t, tinc, error, error_inc, error_adj; };
+void ts_setup(inout tex_stepper s, int length, int ts, int te, int sf, int fudge)
+{
+	const int dt = te - ts, ad = abs(dt);
+	s.t = (ts * sf) | fudge;
+	s.tinc = dt >= 0 ? sf : -sf;
+	if (length <= ad) { s.error_inc = (ad + 1) * 2; s.error_adj = length * 2; s.error = ad + 1 - (length * 2 + (dt < 0 ? 1 : 0)); }
+	else { s.error_inc = ad * 2; s.error_adj = (length - 1) * 2; s.error = length - (length * 2 - (dt < 0 ? 1 : 0)); }
+}
+bool ts_pending(tex_stepper s) { return s.error >= 0; }
+int ts_inc(inout tex_stepper s) { s.t += s.tinc; s.error -= s.error_adj; return s.t; }
+void ts_add(inout tex_stepper s) { s.error += s.error_inc; }
+int ts_prestep(inout tex_stepper s) { while (ts_pending(s)) ts_inc(s); ts_add(s); return s.t; }
+
+// the texel index of fine pixel i of a line of len_f fine pixels, as the native line maps it (vdp1_draw's tex_map)
+struct tex_map { int64_t len_f, ad, n; bool shrink; int64_t num, den, q, r, dq, dr, a, da; };
+void tm_setup(inout tex_map m, int len, int dt, int scale) { m.len_f = int64_t(len); m.ad = int64_t(abs(dt)); m.n = int64_t(scale); m.shrink = m.len_f <= m.n * m.ad; }
+int tm_at(tex_map m, int i)
+{
+	if (m.ad == 0l) return 0;
+	int64_t k;
+	if (m.shrink) k = ((2l * int64_t(i) + 1l) * (m.ad + 1l)) / (2l * m.len_f);
+	else
+	{
+		const int64_t a = (2l * int64_t(i) + 1l - m.n) * m.ad, b = 2l * (m.len_f - m.n);
+		if (a <= 0l || b <= 0l) return 0;
+		k = (2l * a + b - 1l) / (2l * b);
+	}
+	return int(min(k, m.ad));
+}
+void tm_begin(inout tex_map m)
+{
+	if (m.shrink) { m.num = m.ad + 1l; m.den = 2l * m.len_f; const int64_t st = 2l * (m.ad + 1l); m.dq = st / m.den; m.dr = st % m.den; }
+	else
+	{
+		m.a = (1l - m.n) * m.ad; m.da = 2l * m.ad; const int64_t b = 2l * (m.len_f - m.n);
+		m.den = max(2l * b, 1l); m.num = 2l * m.a + b - 1l; const int64_t st = 4l * m.ad; m.dq = st / m.den; m.dr = st % m.den;
+	}
+	m.q = m.num >= 0l ? m.num / m.den : -((-m.num + m.den - 1l) / m.den);
+	m.r = m.num - m.q * m.den;
+}
+int tm_next(inout tex_map m)
+{
+	int64_t k = m.q;
+	if (m.ad == 0l || (!m.shrink && (m.a <= 0l || m.len_f <= m.n))) k = 0l;
+	m.q += m.dq; m.r += m.dr;
+	if (m.r >= m.den) { m.r -= m.den; m.q++; }
+	m.a += m.da;
+	return int(min(k, m.ad));
+}
+
+// edge stepping: a vertex walked from p0 to p1 in dmax+1 steps (one per line of the quad)
+struct edge_stepper
+{
+	int d_error, d_error_inc, d_error_adj, d_error_cmp;
+	int x, x_inc, x_error, x_error_inc, x_error_adj, x_error_cmp;
+	int y, y_inc, y_error, y_error_inc, y_error_adj, y_error_cmp;
+	gourauder g;
+	bool shade;
+};
+void es_setup(inout edge_stepper e, bool gouraud, hw_vertex p0, hw_vertex p1, int dmax)
+{
+	const int dx = p1.x - p0.x, dy = p1.y - p0.y, adx = abs(dx), ady = abs(dy), m = max(adx, ady);
+	e.x = p0.x; e.x_inc = dx >= 0 ? 1 : -1;
+	e.x_error_inc = 2 * adx; e.x_error_adj = -2 * m; e.x_error = -m - 1; e.x_error_cmp = dy < 0 ? -1 : 0;
+	e.y = p0.y; e.y_inc = dy >= 0 ? 1 : -1;
+	e.y_error_inc = 2 * ady; e.y_error_adj = -2 * m; e.y_error = -m - 1; e.y_error_cmp = dx < 0 ? -1 : 0;
+	e.d_error = -dmax - 1; e.d_error_inc = 2 * m; e.d_error_adj = -2 * dmax;
+	e.d_error_cmp = ((ady > adx ? dy : dx) < 0) ? -1 : 0;
+	e.shade = gouraud;
+	e.g.g = 0u;
+	if (gouraud) g_setup(e.g, m + 1, p0.g, p1.g);
+}
+void es_step(inout edge_stepper e)
+{
+	e.d_error += e.d_error_inc;
+	if (e.d_error >= e.d_error_cmp)
+	{
+		e.d_error += e.d_error_adj;
+		e.x_error += e.x_error_inc;
+		if (e.x_error >= e.x_error_cmp) { e.x += e.x_inc; e.x_error += e.x_error_adj; }
+		e.y_error += e.y_error_inc;
+		if (e.y_error >= e.y_error_cmp) { e.y += e.y_inc; e.y_error += e.y_error_adj; }
+		if (e.shade) g_step(e.g);
+	}
+}
+#endif
+
+#if defined(K_HWEDGES)
+// one thread a hardware quad of the dispatch: its lines' ends and texture rows (hw_quad's loop)
+void main()
+{
+	const uint t = linear_id();
+	if (t >= P.prim1 - P.prim0) return;
+	pi = P.prim0 + t;
+	if (C.kind != V1K_HWQUAD) return;
+	const bool gouraud = (C.hmode & V1H_GOURAUD) != 0u;
+	const bool textured = (C.flags & V1F_TEXTURED) != 0u;
+	const int dmax = C.dmax, n = P.n;
+	hw_vertex p0 = hw_vertex(C.px[0], C.py[0], C.pg[0], 0), p1 = hw_vertex(C.px[1], C.py[1], C.pg[1], 0);
+	hw_vertex p2 = hw_vertex(C.px[2], C.py[2], C.pg[2], 0), p3 = hw_vertex(C.px[3], C.py[3], C.pg[3], 0);
+	edge_stepper e0, e1;
+	es_setup(e0, gouraud, p0, p3, dmax);
+	es_setup(e1, gouraud, p1, p2, dmax);
+	const int tv0 = C.tv0, tv1 = C.tv1, stride_w = C.stride_w;
+	tex_stepper rows;
+	tex_map rmap;
+	if (n == 1) ts_setup(rows, dmax + 1, tv0, tv1, stride_w, 0);
+	else tm_setup(rmap, dmax + 1, tv1 - tv0, n);
+	const int base = C.tex_base;
+	const int line0 = C.line0;
+	for (int i = 0; i <= dmax; i++)
+	{
+		v1line l;
+		l.ax = e0.x; l.ay = e0.y; l.ag = e0.g.g & 0xffffu;
+		l.bx = e1.x; l.by = e1.y; l.bg = e1.g.g & 0xffffu;
+		l.tex_base = base;
+		l.pad = 0;
+		if (textured)
+		{
+			const int row = n == 1 ? ts_prestep(rows) : (tv0 + (tv1 >= tv0 ? 1 : -1) * tm_at(rmap, i)) * stride_w;
+			l.tex_base = base + row;
+		}
+		lines_out[line0 + i] = l;
+		es_step(e0);
+		es_step(e1);
+	}
+}
+#endif
+
+#if defined(K_HWLINES)
+// the primitive's hardware state (hw_state), per line
+int ec_count = 0;
+int tex_base = 0;
+
+int fetch(int x)
+{
+	const int base = tex_base;
+	const int cm = C.cm;
+	const bool ecd = (C.hmode & V1H_ECD) != 0u, spd = (C.hmode & V1H_SPD) != 0u;
+	uint rtd;
+	if (cm <= 1)
+	{
+		rtd = (vram_word(base + (x >> 2)) >> (((x & 3) ^ 3) << 2)) & 0xfu;
+		if (!ecd && rtd == 0xfu) { ec_count--; return -1; }
+		const uint col = cm == 0 ? (rtd | uint(C.cb_or)) : ((C.clut[rtd >> 1] >> ((rtd & 1u) * 16u)) & 0xffffu);
+		return int(col | ((!spd && rtd == 0u) ? 0x80000000u : 0u));
+	}
+	if (cm <= 4)
+	{
+		rtd = (vram_word(base + (x >> 1)) >> (((x & 1) ^ 1) << 3)) & 0xffu;
+		if (!ecd && rtd == 0xffu) { ec_count--; return -1; }
+		const uint mask = cm == 2 ? 0x3fu : cm == 3 ? 0x7fu : 0xffu;
+		return int(((rtd & mask) | uint(C.cb_or)) | ((!spd && rtd == 0u) ? 0x80000000u : 0u));
+	}
+	rtd = cm >= 6 ? vram_word(0) : vram_word(base + x);
+	if (!ecd && (rtd & 0xc000u) == 0x4000u) { ec_count--; return -1; }
+	return int(rtd | ((!spd && rtd < 0x4000u) ? 0x80000000u : 0u));
+}
+
+void hw_plot(int x, int y, uint pix, gourauder g)
+{
+	const int n = P.n, lines = P.lines, stride = P.stride;
+	const uint hm = C.hmode;
+	const int nx = (x + P.xoff) / n - P.cap;
+	if ((hm & V1H_MESH) != 0u && ((nx ^ (y / n)) & 1) != 0) return;
+	int row = y;
+	if (uint(y) >= uint(lines)) { row = tmod(y, lines); if (row < 0) row += lines; }
+	int col = x + P.xoff;
+	if (uint(col) >= uint(stride)) { col = tmod(col, stride); if (col < 0) col += stride; }
+	const uint cell = uint(row) * uint(stride) + uint(col);
+	const bool gouraud = (hm & V1H_GOURAUD) != 0u, half_fg = (hm & V1H_HALF_FG) != 0u;
+	if (P.bpp8 != 0)
+	{
+		if ((hm & V1H_MSB_ON) != 0u) { if ((nx & 1) == 0) put(cell, get(cell) | 0x80u); }
+		else put(cell, pix & 0xffu);
+		return;
+	}
+	if ((hm & V1H_MSB_ON) != 0u) { put(cell, get(cell) | 0x8000u); return; }
+	if ((hm & V1H_HALF_BG) != 0u)
+	{
+		const uint bg = get(cell);
+		if ((bg & 0x8000u) != 0u)
+		{
+			if (half_fg) { if (gouraud) pix = g_apply(g, pix); pix = (((pix + bg) - ((pix ^ bg) & 0x8421u)) >> 1) & 0xffffu; }
+			else pix = gouraud ? 0u : (((bg & 0x7bdeu) >> 1) | (bg & 0x8000u));
+		}
+		else
+		{
+			if (half_fg) { if (gouraud) pix = g_apply(g, pix); }
+			else pix = gouraud ? 0u : bg;
+		}
+	}
+	else
+	{
+		if (gouraud) pix = g_apply(g, pix);
+		if (half_fg) pix = ((pix & 0x7bdeu) >> 1) | (pix & 0x8000u);
+	}
+	put(cell, pix);
+}
+
+bool outside(int x, int y, int x0, int x1, int y0, int y1) { return x < x0 || x > x1 || y < y0 || y > y1; }
+bool out_sys(int x, int y) { return outside(x, y, C.clip_x0, C.clip_x1, C.clip_y0, C.clip_y1); }
+bool out_user(int x, int y) { return outside(x, y, C.user_x0, C.user_x1, C.user_y0, C.user_y1); }
+
+// the line-drawing state the pixel step shares with hw_line
+bool unclipped = false, drawn_ac = true, term_user = false;
+int brush = 1;
+
+// one pixel: false when the line ends here (the first clipped pixel after an unclipped one)
+bool pixel(int px_, int py_, uint pix, bool transparent, gourauder g)
+{
+	if (unclipped) { if (!transparent) hw_plot(px_, py_, pix, g); return true; }
+	const bool user_en = (C.hmode & V1H_USER_EN) != 0u, user_out = (C.hmode & V1H_USER_OUTSIDE) != 0u;
+	const bool tclip = term_user ? out_user(px_, py_) : out_sys(px_, py_);
+	if (tclip && !drawn_ac) return false;
+	drawn_ac = drawn_ac && tclip;
+	bool clipped = tclip;
+	if (user_en) clipped = clipped || (user_out ? !out_user(px_, py_) : out_sys(px_, py_));
+	if (transparent || clipped) return true;
+	if (brush <= 1) { hw_plot(px_, py_, pix, g); return true; }
+	for (int by = 0; by < brush; by++)
+		for (int bx = 0; bx < brush; bx++)
+		{
+			const int fx = px_ + bx, fy = py_ + by;
+			if (out_sys(fx, fy) || (user_en && (user_out ? !out_user(fx, fy) : out_user(fx, fy)))) continue;
+			hw_plot(fx, fy, pix, g);
+		}
+	return true;
+}
+
+void hw_line(hw_vertex p0, hw_vertex p1, bool aa, bool textured, bool polygon_opaque)
+{
+	const int n = P.n;
+	const uint hm = C.hmode;
+	const bool user_en = (hm & V1H_USER_EN) != 0u, user_out = (hm & V1H_USER_OUTSIDE) != 0u;
+	if ((hm & V1H_PCD) == 0u)
+	{
+		bool clipped, swapped;
+		if (user_en && !user_out)
+		{
+			clipped = (p0.x > C.user_x1 && p1.x > C.user_x1) || (p0.x < C.user_x0 && p1.x < C.user_x0) ||
+					(p0.y > C.user_y1 && p1.y > C.user_y1) || (p0.y < C.user_y0 && p1.y < C.user_y0);
+			swapped = p0.y == p1.y && (p0.x < C.user_x0 || p0.x > C.user_x1);
+		}
+		else
+		{
+			clipped = (p0.x > C.clip_x1 && p1.x > C.clip_x1) || (p0.x < C.clip_x0 && p1.x < C.clip_x0) || (p0.y > C.clip_y1 && p1.y > C.clip_y1) || (p0.y < 0 && p1.y < 0);
+			swapped = p0.y == p1.y && p0.x > C.clip_x1;
+		}
+		if (clipped) return;
+		if (swapped) { const hw_vertex t = p0; p0 = p1; p1 = t; }
+	}
+	const int dx = p1.x - p0.x, dy = p1.y - p0.y, adx = abs(dx), ady = abs(dy), amax = max(adx, ady);
+	const int xi = dx >= 0 ? 1 : -1, yi = dy >= 0 ? 1 : -1;
+	const bool ymajor = ady > adx;
+	const bool gouraud = (hm & V1H_GOURAUD) != 0u;
+	gourauder g;
+	g.g = 0u;
+	if (gouraud) g_setup(g, amax + 1, p0.g, p1.g);
+	const bool ecd = (hm & V1H_ECD) != 0u, spd = (hm & V1H_SPD) != 0u;
+
+	tex_stepper ts;
+	tex_map tm;
+	int texel = 0, cur = 0, tdir = 1, sf = 1, fudge = 0, t0 = p0.t, t1 = p1.t;
+	if (textured)
+	{
+		ec_count = 2;
+		if ((hm & V1H_HSS) != 0u && amax + 1 < n * (abs(p1.t - p0.t) + 1))
+		{
+			ec_count = 0x7fffffff;
+			t0 >>= 1; t1 >>= 1; sf = 2; fudge = P.eos != 0 ? 1 : 0;
+		}
+		if (n == 1) { ts_setup(ts, amax + 1, t0, t1, sf, fudge); cur = ts.t; }
+		else { tm_setup(tm, amax + 1, t1 - t0, n); tm_begin(tm); cur = t0; tdir = t1 >= t0 ? 1 : -1; }
+		texel = fetch(n == 1 ? cur : (cur * sf) | fudge);
+	}
+	const bool same = (xi > 0) == (yi > 0);
+	const int aax = ymajor ? (same ? xi : 0) : (same ? 0 : -xi), aay = ymajor ? (same ? -yi : 0) : (same ? 0 : yi);
+	const int error_inc = 2 * (ymajor ? adx : ady), error_adj = -2 * (ymajor ? ady : adx);
+	int error = (ymajor ? ady : adx) * -1 - 1, error_cmp = 0;
+	if ((ymajor ? dy : dx) < 0 && !aa) error_cmp--;
+	error -= error_inc;
+	int x = p0.x - (ymajor ? 0 : xi), y = p0.y - (ymajor ? yi : 0);
+	drawn_ac = true;
+	term_user = user_en && !user_out;
+	unclipped = !user_en && brush <= 1 && min(p0.x, p1.x) - 1 >= C.clip_x0 && max(p0.x, p1.x) + 1 <= C.clip_x1 &&
+			min(p0.y, p1.y) - 1 >= C.clip_y0 && max(p0.y, p1.y) + 1 <= C.clip_y1;
+	for (int i = 0; i <= amax; i++)
+	{
+		bool transparent;
+		uint pix;
+		if (textured)
+		{
+			if (n == 1)
+			{
+				while (ts_pending(ts))
+				{
+					texel = fetch(ts_inc(ts));
+					if (!ecd && ec_count <= 0) return;
+				}
+				ts_add(ts);
+			}
+			else
+			{
+				const int target = t0 + tdir * tm_next(tm);
+				while (cur != target)
+				{
+					cur += tdir;
+					texel = fetch((cur * sf) | fudge);
+					if (!ecd && ec_count <= 0) return;
+				}
+			}
+			transparent = (spd && ecd) ? false : ((uint(texel) >> 31) != 0u);
+			pix = uint(texel) & 0xffffu;
+		}
+		else
+		{
+			pix = C.colr;
+			transparent = !polygon_opaque;
+		}
+		if (ymajor) y += yi; else x += xi;
+		error += error_inc;
+		if (error >= error_cmp)
+		{
+			error += error_adj;
+			if (aa && !pixel(x + aax, y + aay, pix, transparent, g)) return;
+			if (ymajor) x += xi; else y += yi;
+		}
+		if (!pixel(x, y, pix, transparent, g)) return;
+		if (gouraud) g_step(g);
+	}
+}
+
+void unit(uint u)
+{
+	const uint at = P.unit0 + u;
+	uint lo = P.prim0, hi = P.prim1 - 1u;
+	while (lo < hi) { const uint mid = (lo + hi + 1u) >> 1; if (prims[mid].unit0 <= at) lo = mid; else hi = mid - 1u; }
+	pi = lo;
+	serial = P.serial0 + u;
+	const int i = int(at - C.unit0);
+	const bool opaque = (C.flags & V1F_OPAQUE) != 0u;
+	if (C.kind == V1K_HWQUAD)
+	{
+		const v1line l = lines[C.line0 + i];
+		const bool textured = (C.flags & V1F_TEXTURED) != 0u;
+		const bool hinv = (C.flags & V1F_HINV) != 0u;
+		const int w = C.w;
+		hw_vertex a = hw_vertex(l.ax, l.ay, l.ag, 0), b = hw_vertex(l.bx, l.by, l.bg, 0);
+		if (textured)
+		{
+			a.t = hinv ? (w != 0 ? w - 1 : 0) : 0;
+			b.t = hinv ? 0 : (w != 0 ? w - 1 : 0);
+		}
+		tex_base = l.tex_base;
+		brush = 1;
+		hw_line(a, b, true, textured, opaque);
+		return;
+	}
+	tex_base = C.tex_base;
+	brush = C.brush;
+	hw_line(hw_vertex(C.px[0], C.py[0], C.pg[0], 0), hw_vertex(C.px[1], C.py[1], C.pg[1], 0), false, false, opaque);
+}
+
+void main()
+{
+	const uint t = linear_id();
+	if (P.serial_mode != 0u)
+	{
+		if (t != 0u) return;
+		for (uint u = 0u; u < P.units; u++) unit(u);
+		return;
+	}
+	if (t < P.units) unit(t);
+}
+#endif
+
+#endif

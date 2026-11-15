@@ -1,0 +1,897 @@
+// See gpu_vdp1.h. The command decoding, clipping and vertex arithmetic are vdp1_draw.cpp's, function for function
+// (its raster::run, normal_sprite, scaled_sprite, distorted, polyline, quad, shading and hw_command / hw_quad); where
+// vdp1_draw plots pixels this records what the shaders need to plot the same ones.
+#include "gpu_vdp1.h"
+#include <algorithm>
+#include <cstdlib>
+#include <utility>
+
+namespace stv {
+
+using namespace gpu;
+
+uint32_t gpu_quirk_bits(const mame_quirks &q)
+{
+	uint32_t b = 0;
+	if (q.poly_colour0_transparent) b |= Q_POLY_COLOUR0_TRANSPARENT;
+	if (q.user_clip_replaces_system) b |= Q_USER_CLIP_REPLACES_SYSTEM;
+	if (q.end_code_skips_texel) b |= Q_END_CODE_SKIPS_TEXEL;
+	if (q.gouraud_mame_table) b |= Q_GOURAUD_MAME_TABLE;
+	if (q.quad_edge_walk) b |= Q_QUAD_EDGE_WALK;
+	if (q.quad_bottom_on_clip_top_dropped) b |= Q_QUAD_BOTTOM_DROPPED;
+	if (q.colour_bank_adds_texel) b |= Q_COLOUR_BANK_ADDS_TEXEL;
+	if (q.high_speed_shrink_ignored) b |= Q_HSS_IGNORED;
+	if (q.vdp1_8bpp_as_16bpp) b |= Q_VDP1_8BPP_AS_16BPP;
+	if (q.msb_on_writes_colour) b |= Q_MSB_ON_WRITES_COLOUR;
+	if (q.painter_order) b |= Q_PAINTER_ORDER;
+	if (q.nbg_tile_by_tile) b |= Q_NBG_TILE_BY_TILE;
+	if (q.roz_black_transparent) b |= Q_ROZ_BLACK_TRANSPARENT;
+	if (q.roz_plane_cache) b |= Q_ROZ_PLANE_CACHE;
+	if (q.roz_coefficient_quirks) b |= Q_ROZ_COEFFICIENT_QUIRKS;
+	if (q.offset_b_off_by_one) b |= Q_OFFSET_B_OFF_BY_ONE;
+	if (q.sprite_shadow_halves_painted) b |= Q_SPRITE_SHADOW_HALVES_PAINTED;
+	if (q.linescroll_integer_only) b |= Q_LINESCROLL_INTEGER_ONLY;
+	return b;
+}
+
+namespace {
+
+const int vram_size = 0x80000;
+
+inline uint16_t be16(const uint8_t *m, uint32_t a) { return uint16_t(m[a & (vram_size - 1)] << 8 | m[(a + 1) & (vram_size - 1)]); }
+inline int32_t fix(int32_t v) { return int32_t(uint32_t(v) << 16); }
+inline int32_t wmul(int32_t a, int32_t b) { return int32_t(uint32_t(a) * uint32_t(b)); }
+inline int32_t wadd(int32_t a, int32_t b) { return int32_t(uint32_t(a) + uint32_t(b)); }
+
+struct command
+{
+	uint16_t ctrl, link, pmod, colr, srca, size, xa, ya, xb, yb, xc, yc, xd, yd, grda;
+};
+struct vertex { int32_t x, y, u, v; };
+struct edge { int32_t x, u, v, dx, du, dv; };
+struct shade_edge { int32_t x, r, g, b, dx, dr, dg, db; };
+
+int native_width(int fb_mode) { return fb_mode == 1 ? 1024 : 512; }
+int native_height(int fb_mode, int die) { return (fb_mode == 3 ? 512 : 256) << (die ? 1 : 0); }
+
+} // namespace
+
+void gpu_vdp1::note(const std::string &what)
+{
+	if (std::find(unported.begin(), unported.end(), what) == unported.end()) unported.push_back(what);
+}
+
+void gpu_vdp1::set_scale(int n)
+{
+	m_scale = std::clamp(n, 1, 8);
+	m_shade.assign(size_t(512 * m_scale), shade_line{});
+}
+
+size_t gpu_vdp1::cells() const { return size_t((1024 + m_cap) * 512) * size_t(m_scale * m_scale) + size_t(2048 * m_scale); }
+
+struct gpu_vdp1::builder
+{
+	struct rect { int min_x, max_x, min_y, max_y; };
+
+	gpu_vdp1 &o;
+	const mame_quirks &q;
+	list &L;
+	const uint8_t *vram = nullptr;
+	int n = 1, wide = 0, lines = 0, stride = 0;
+	bool bpp8 = false, eos = false;
+	int wide_l = 0, wide_r = 0, edge_x = 0;   // widescreen: how far clips at x 0 / at the 4:3 right edge widen
+
+	command c{};
+	rect clip{};
+	int local_x = 0, local_y = 0;
+	bool ispoly = false, plain_poly = false, user_outside = false;
+	rect user_fine{};
+	const uint16_t *shade_override = nullptr;
+
+	v1prim cur{};
+	int cur_rows = 0;
+	int set_y0 = 0, set_y1 = -1;              // the table rows the command's shading just set
+
+	builder(gpu_vdp1 &owner, const mame_quirks &quirks, list &l) : o(owner), q(quirks), L(l) {}
+
+	void command_at(uint32_t addr)
+	{
+		const uint8_t *m = vram;
+		c.ctrl = be16(m, addr + 0x00); c.link = be16(m, addr + 0x02); c.pmod = be16(m, addr + 0x04); c.colr = be16(m, addr + 0x06);
+		c.srca = be16(m, addr + 0x08); c.size = be16(m, addr + 0x0a);
+		c.xa = be16(m, addr + 0x0c); c.ya = be16(m, addr + 0x0e); c.xb = be16(m, addr + 0x10); c.yb = be16(m, addr + 0x12);
+		c.xc = be16(m, addr + 0x14); c.yc = be16(m, addr + 0x16); c.xd = be16(m, addr + 0x18); c.yd = be16(m, addr + 0x1a);
+		c.grda = be16(m, addr + 0x1c);
+	}
+	// widescreen: a clip edge at x 0 or at the 4:3 picture's right edge moves out by the margins (native units)
+	void widen(rect &r) const
+	{
+		if (!wide_l && !wide_r) return;
+		if (r.min_x <= 0) r.min_x = -wide_l;
+		if (r.max_x >= edge_x) r.max_x += wide_r;
+	}
+	int x2s(int v) const { return int32_t(int16_t(v)) + local_x; }
+	int y2s(int v) const { return int32_t(int16_t(v)) + local_y; }
+
+	// ---------------------------------------------------------------- primitives
+
+	void begin(uint32_t kind)
+	{
+		cur = v1prim{};
+		cur.kind = kind;
+		cur.ctrl = c.ctrl; cur.pmod = c.pmod; cur.colr = c.colr;
+		cur.clip_x0 = clip.min_x; cur.clip_x1 = clip.max_x; cur.clip_y0 = clip.min_y; cur.clip_y1 = clip.max_y;
+		cur.user_x0 = user_fine.min_x; cur.user_x1 = user_fine.max_x; cur.user_y0 = user_fine.min_y; cur.user_y1 = user_fine.max_y;
+		if (ispoly) cur.flags |= V1F_ISPOLY;
+		if (plain_poly) cur.flags |= V1F_PLAIN_POLY;
+		if (user_outside) cur.flags |= V1F_USER_OUTSIDE;
+		cur.seg0 = int(L.segs.size());
+		cur.unit0 = L.units;
+		cur_rows = 0;
+	}
+	void add_rows(int y0, int rows, int32_t x1, int32_t x2, int32_t u1, int32_t u2, int32_t v1, int32_t v2,
+			int32_t dx1 = 0, int32_t dx2 = 0, int32_t du1 = 0, int32_t du2 = 0, int32_t dv1 = 0, int32_t dv2 = 0)
+	{
+		if (rows <= 0) return;
+		v1seg s{};
+		s.y0 = y0; s.rows = rows;
+		s.x1 = x1; s.u1 = u1; s.v1 = v1; s.x2 = x2; s.u2 = u2; s.v2 = v2;
+		s.dx1 = dx1; s.du1 = du1; s.dv1 = dv1; s.dx2 = dx2; s.du2 = du2; s.dv2 = dv2;
+		L.segs.push_back(s);
+		cur.nseg++;
+		cur_rows += rows;
+	}
+	// the table rows the command's shading set, as it left them (MAME's table before any pixel steps it)
+	void shade_rows()
+	{
+		if (set_y1 < set_y0) return;
+		cur.flags |= V1F_SHADE_SET;
+		cur.shade0 = int(L.shade.size());
+		cur.shade_y0 = set_y0;
+		cur.shade_n = set_y1 - set_y0 + 1;
+		for (int y = set_y0; y <= set_y1; y++)
+		{
+			const shade_line &s = o.m_shade[size_t(y)];
+			v1shade e{};
+			e.x0 = s.x[0]; e.b0 = s.b[0]; e.g0 = s.g[0]; e.r0 = s.r[0]; e.db = s.db; e.dg = s.dg; e.dr = s.dr;
+			L.shade.push_back(e);
+		}
+		set_y0 = 0; set_y1 = -1;
+	}
+	void finish()
+	{
+		cur.units = uint32_t(std::max(cur_rows, 0));
+		if (c.pmod & 4) { L.rows = true; shade_rows(); }
+		// (one drawing nothing is kept if its shading set rows of the table: a later command can draw from them)
+		if (!cur.units) L.segs.resize(size_t(cur.seg0));
+		if (!cur.units && !(cur.flags & V1F_SHADE_SET)) return;
+		cur.first_row = cur.kind == V1K_SPRITE ? cur.spr_y0 : (cur.units ? L.segs[size_t(cur.seg0)].y0 : 0);
+		L.units += cur.units;
+		L.prims.push_back(cur);
+	}
+
+	// ---------------------------------------------------------------- MAME's quad walk (vdp1_draw's quad), as rows
+
+	void last_line(int y, int32_t x1, int32_t x2, int32_t u1, int32_t u2, int32_t v1, int32_t v2)
+	{
+		const int y0 = std::max(y, std::max(clip.min_y, 0)), y1 = std::min(y + wide, clip.max_y);
+		add_rows(y0, y1 - y0 + 1, x1, x2, u1, u2, v1, v2);
+	}
+
+	static void step(edge &e, int32_t k) { e.x = wadd(e.x, wmul(k, e.dx)); e.u = wadd(e.u, wmul(k, e.du)); e.v = wadd(e.v, wmul(k, e.dv)); }
+
+	void slope(edge &e1, edge &e2, int32_t y1, int32_t y2)
+	{
+		if (y1 > clip.max_y) return;
+		if (y2 <= clip.min_y) { step(e1, y2 - y1); step(e2, y2 - y1); return; }
+		if (y2 > clip.max_y) y2 = clip.max_y + 1;
+		if (y1 < clip.min_y) { step(e1, clip.min_y - y1); step(e2, clip.min_y - y1); y1 = clip.min_y; }
+		edge *l = &e1, *r = &e2;
+		if (e1.x > e2.x || (e1.x == e2.x && e1.dx > e2.dx)) std::swap(l, r);
+		// (rows below 0 are nobody's band in vdp1_draw: not drawn, but stepped)
+		int32_t yy = y1;
+		if (yy < 0) { const int32_t k = std::min(y2, 0) - yy; step(*l, k); step(*r, k); yy += k; }
+		if (y2 > yy) add_rows(yy, y2 - yy, l->x, r->x, l->u, r->u, l->v, r->v, l->dx, r->dx, l->du, r->du, l->dv, r->dv);
+		if (y2 > yy) { step(*l, y2 - yy); step(*r, y2 - yy); }
+	}
+
+	// a quad as one primitive: its rows (none when it is clipped away; it is still kept if its shading set rows of
+	// MAME's table)
+	void quad(const vertex qv[4], uint32_t pattern, int xsize)
+	{
+		begin(V1K_QUAD);
+		cur.pattern = pattern;
+		cur.xsize = xsize;
+		quad_rows(qv);
+		finish();
+	}
+	void quad_rows(const vertex qv[4])
+	{
+		vertex p[8];
+		for (int i = 0; i < 4; i++) p[i] = p[i + 4] = vertex{ fix(qv[i].x), qv[i].y, fix(qv[i].u), fix(qv[i].v) };
+		int top = 0, bottom = 0;
+		for (int i = 1; i < 4; i++)
+		{
+			if (p[i].y < p[top].y) top = i;
+			if (p[i].y > p[bottom].y) bottom = i;
+		}
+		int32_t cury = p[top].y, limy = p[bottom].y;
+		if (cury == limy)
+		{
+			int32_t x1 = p[0].x, x2 = p[0].x, u1 = p[0].u, u2 = p[0].u, v1 = p[0].v, v2 = p[0].v;
+			for (int i = 1; i < 4; i++)
+			{
+				if (p[i].x < x1) { x1 = p[i].x; u1 = p[i].u; v1 = p[i].v; }
+				if (p[i].x > x2) { x2 = p[i].x; u2 = p[i].u; v2 = p[i].v; }
+			}
+			last_line(cury, x1, x2, u1, u2, v1, v2);
+			return;
+		}
+		if (cury > clip.max_y) return;
+		if (limy < clip.min_y || (limy == clip.min_y && q.quad_bottom_on_clip_top_dropped)) return;
+		if (limy > clip.max_y) limy = clip.max_y;
+
+		int a = top + 4, b = top;
+		edge e1{}, e2{};
+		auto start1 = [&] {
+			e1.x = p[a].x; e1.u = p[a].u; e1.v = p[a].v;
+			const int32_t d = cury - p[a - 1].y;
+			e1.dx = (e1.x - p[a - 1].x) / d; e1.du = (e1.u - p[a - 1].u) / d; e1.dv = (e1.v - p[a - 1].v) / d;
+		};
+		auto start2 = [&] {
+			e2.x = p[b].x; e2.u = p[b].u; e2.v = p[b].v;
+			const int32_t d = cury - p[b + 1].y;
+			e2.dx = (e2.x - p[b + 1].x) / d; e2.du = (e2.u - p[b + 1].u) / d; e2.dv = (e2.v - p[b + 1].v) / d;
+		};
+		while (p[a - 1].y == cury) a--;
+		while (p[b + 1].y == cury) b++;
+		start1();
+		start2();
+		for (;;)
+		{
+			const int32_t ya = p[a - 1].y, yb = p[b + 1].y;
+			if (ya == yb)
+			{
+				slope(e1, e2, cury, ya);
+				cury = ya;
+				if (cury >= limy) break;
+				a--; b++;
+				while (a > 1 && p[a - 1].y == cury) a--;
+				while (b < 6 && p[b + 1].y == cury) b++;
+				start1();
+				start2();
+			}
+			else if (ya < yb)
+			{
+				slope(e1, e2, cury, ya);
+				cury = ya;
+				if (cury >= limy) break;
+				a--;
+				while (a > 1 && p[a - 1].y == cury) a--;
+				start1();
+			}
+			else
+			{
+				slope(e1, e2, cury, yb);
+				cury = yb;
+				if (cury >= limy) break;
+				b++;
+				while (b < 6 && p[b + 1].y == cury) b++;
+				start2();
+			}
+		}
+		if (cury == limy) last_line(cury, e1.x, e2.x, e1.u, e2.u, e1.v, e2.v);
+	}
+
+	// ---------------------------------------------------------------- MAME's Gouraud table (vdp1_draw's shading)
+
+	void shade_set(int32_t y, int32_t x1, int32_t x2, int32_t r1, int32_t g1, int32_t b1, int32_t r2, int32_t g2, int32_t b2)
+	{
+		int xx1 = x1 >> 16, xx2 = x2 >> 16;
+		if (xx1 > xx2) { std::swap(xx1, xx2); std::swap(r1, r2); std::swap(g1, g2); std::swap(b1, b2); }
+		if (y < 0 || y >= int32_t(o.m_shade.size())) return;
+		shade_line &s = o.m_shade[size_t(y)];
+		const int32_t dx = xx2 - xx1;
+		auto per = [dx](int32_t c1, int32_t c2) { if (dx == 0) return 0; const int32_t d = std::abs(c2 - c1) / dx; return c2 < c1 ? -d : d; };
+		s.db = per(b1, b2); s.dg = per(g1, g2); s.dr = per(r1, r2);
+		s.x[0] = x1; s.x[1] = x2;
+		s.b[0] = b1; s.g[0] = g1; s.r[0] = r1;
+		s.b[1] = b2; s.g[1] = g2; s.r[1] = r2;
+	}
+	static void step(shade_edge &e) { e.x += e.dx; e.r += e.dr; e.g += e.dg; e.b += e.db; }
+	void shade_slope(shade_edge &e1, shade_edge &e2, int32_t y1, int32_t y2)
+	{
+		shade_edge *l = &e1, *r = &e2;
+		if (e1.x > e2.x || (e1.x == e2.x && e1.dx > e2.dx)) std::swap(l, r);
+		for (; y1 < y2; y1++)
+		{
+			shade_set(y1, l->x, r->x, l->r, l->g, l->b, r->r, r->g, r->b);
+			step(*l);
+			step(*r);
+		}
+	}
+	void shading(const vertex qv[4])
+	{
+		if (!(c.pmod & 4)) return;
+		const uint32_t ga = uint32_t(c.grda) * 8;
+		uint16_t gd[4];
+		for (int i = 0; i < 4; i++) gd[i] = shade_override ? shade_override[i] : be16(vram, ga + uint32_t(i) * 2);
+		struct sp { int32_t x, y, r, g, b; } p[8];
+		for (int i = 0; i < 4; i++)
+			p[i] = p[i + 4] = sp{ fix(qv[i].x), qv[i].y, fix(gd[i] & 0x1f), fix((gd[i] >> 5) & 0x1f), fix((gd[i] >> 10) & 0x1f) };
+		int top = 0, bottom = 0;
+		for (int i = 1; i < 4; i++)
+		{
+			if (p[i].y < p[top].y) top = i;
+			if (p[i].y > p[bottom].y) bottom = i;
+		}
+		int32_t cury = p[top].y;
+		const int32_t limy = p[bottom].y;
+		int32_t sy = cury, ey = limy;
+		auto last = [&](int32_t y, int32_t x1, int32_t x2, const int32_t *c1, const int32_t *c2) {
+			for (int k = 0; k <= wide; k++) shade_set(y + k, x1, x2, c1[0], c1[1], c1[2], c2[0], c2[1], c2[2]);
+		};
+		if (cury == limy)
+		{
+			int32_t x1 = p[0].x, x2 = p[0].x;
+			int s1 = 0, s2 = 0;
+			for (int i = 1; i < 4; i++)
+			{
+				if (p[i].x < x1) { x1 = p[i].x; s1 = i; }
+				if (p[i].x > x2) { x2 = p[i].x; s2 = i; }
+			}
+			const int32_t c1[3] = { p[s1].r, p[s1].g, p[s1].b }, c2[3] = { p[s2].r, p[s2].g, p[s2].b };
+			last(cury, x1, x2, c1, c2);
+		}
+		else
+		{
+			int a = top + 4, b = top;
+			shade_edge e1{}, e2{};
+			auto start1 = [&] {
+				e1.x = p[a].x; e1.r = p[a].r; e1.g = p[a].g; e1.b = p[a].b;
+				const int32_t d = cury - p[a - 1].y;
+				e1.dx = (e1.x - p[a - 1].x) / d; e1.dr = (e1.r - p[a - 1].r) / d; e1.dg = (e1.g - p[a - 1].g) / d; e1.db = (e1.b - p[a - 1].b) / d;
+			};
+			auto start2 = [&] {
+				e2.x = p[b].x; e2.r = p[b].r; e2.g = p[b].g; e2.b = p[b].b;
+				const int32_t d = cury - p[b + 1].y;
+				e2.dx = (e2.x - p[b + 1].x) / d; e2.dr = (e2.r - p[b + 1].r) / d; e2.dg = (e2.g - p[b + 1].g) / d; e2.db = (e2.b - p[b + 1].b) / d;
+			};
+			while (p[a - 1].y == cury) a--;
+			while (p[b + 1].y == cury) b++;
+			start1();
+			start2();
+			for (;;)
+			{
+				const int32_t ya = p[a - 1].y, yb = p[b + 1].y;
+				if (ya == yb)
+				{
+					shade_slope(e1, e2, cury, ya);
+					cury = ya;
+					if (cury >= limy) break;
+					a--; b++;
+					while (a > 1 && p[a - 1].y == cury) a--;
+					while (b < 6 && p[b + 1].y == cury) b++;
+					start1();
+					start2();
+				}
+				else if (ya < yb)
+				{
+					shade_slope(e1, e2, cury, ya);
+					cury = ya;
+					if (cury >= limy) break;
+					a--;
+					while (a > 1 && p[a - 1].y == cury) a--;
+					start1();
+				}
+				else
+				{
+					shade_slope(e1, e2, cury, yb);
+					cury = yb;
+					if (cury >= limy) break;
+					b++;
+					while (b < 6 && p[b + 1].y == cury) b++;
+					start2();
+				}
+			}
+			if (cury == limy)
+			{
+				const int32_t c1[3] = { e1.r, e1.g, e1.b }, c2[3] = { e2.r, e2.g, e2.b };
+				last(cury, e1.x, e2.x, c1, c2);
+			}
+		}
+		ey += wide;
+		const int32_t table = int32_t(o.m_shade.size());
+		if (sy < 0) sy = 0;
+		if (sy >= table) return;
+		if (ey < 0) return;
+		if (ey >= table) ey = table - 1;
+		set_y0 = sy; set_y1 = ey;
+		for (int32_t y = sy; y <= ey; y++)
+		{
+			shade_line &s = o.m_shade[size_t(y)];
+			while ((s.x[0] >> 16) < clip.min_x)
+			{
+				s.x[0] += 1 << 16;
+				s.b[0] += s.db; s.g[0] += s.dg; s.r[0] += s.dr;
+			}
+		}
+	}
+
+	// ---------------------------------------------------------------- MAME's commands
+
+	void normal_sprite()
+	{
+		const int x = x2s(c.xa) * n, y = y2s(c.ya) * n;
+		const int dir = (c.ctrl >> 4) & 3;
+		const int xsize = ((c.size >> 8) & 0x3f) * 8, ysize = c.size & 0xff;
+		const uint32_t pattern = uint32_t(c.srca) * 8;
+		if (x > clip.max_x || y > clip.max_y) return;
+		if (c.pmod & 4)
+		{
+			const vertex qv[4] = { { x, y, 0, 0 }, { x + xsize * n, y, 0, 0 }, { x + xsize * n, y + ysize * n, 0, 0 }, { x, y + ysize * n, 0, 0 } };
+			shading(qv);
+		}
+		const int y0 = std::max(std::max(y, clip.min_y), 0), y1 = std::min(y + ysize * n - 1, clip.max_y);
+		const int x0 = std::max(x, clip.min_x), x1 = std::min(x + xsize * n - 1, clip.max_x);
+		begin(V1K_SPRITE);
+		cur.pattern = pattern; cur.xsize = xsize; cur.ysize = ysize; cur.dir = dir;
+		cur.spr_x = x; cur.spr_y = y; cur.spr_x0 = x0; cur.spr_x1 = x1; cur.spr_y0 = y0;
+		cur_rows = (x0 <= x1) ? y1 - y0 + 1 : 0;
+		finish();
+	}
+
+	static void texels(vertex qv[4], int dir, int xsize, int ysize)
+	{
+		if (dir & 1) { qv[0].u = qv[3].u = xsize - 1; qv[1].u = qv[2].u = 0; }
+		else { qv[0].u = qv[3].u = 0; qv[1].u = qv[2].u = xsize - 1; }
+		if (dir & 2) { qv[0].v = qv[1].v = ysize - 1; qv[2].v = qv[3].v = 0; }
+		else { qv[0].v = qv[1].v = 0; qv[2].v = qv[3].v = ysize - 1; }
+	}
+	void to_fine(vertex qv[4]) const { for (int i = 0; i < 4; i++) { qv[i].x *= n; qv[i].y *= n; } }
+
+	void scaled_sprite()
+	{
+		int dir = (c.ctrl >> 4) & 3;
+		const int xsize = ((c.size >> 8) & 0x3f) * 8, ysize = c.size & 0xff;
+		const uint32_t pattern = uint32_t(c.srca) * 8;
+		const int zoom = (c.ctrl >> 8) & 0xf;
+		int x = c.xa, y = c.ya;
+		int w = int16_t(c.xb), h = int16_t(c.yb);
+		bool h_negative = false;
+		if (w < 0 && zoom) { w = -w; dir |= 1; }
+		if (h < 0 && zoom) { h_negative = true; h = -h; dir |= 2; }
+		switch (zoom)
+		{
+		case 0x6: x -= w / 2; break;
+		case 0x7: x -= w; break;
+		case 0x9: y -= h / 2; break;
+		case 0xa: y -= h / 2; x -= w / 2; break;
+		case 0xb: y -= h / 2; x -= w; break;
+		case 0xd: y -= h; break;
+		case 0xe: y -= h; x -= w / 2; break;
+		case 0xf: y -= h; x -= w; break;
+		default: break;
+		}
+		vertex qv[4];
+		if (zoom)
+		{
+			qv[0] = { x2s(x), y2s(y), 0, 0 };
+			qv[1] = { x2s(x) + w, y2s(y), 0, 0 };
+			qv[2] = { x2s(x) + w, y2s(y) + h, 0, 0 };
+			qv[3] = { x2s(x), y2s(y) + h, 0, 0 };
+			if (h_negative) for (auto &v : qv) v.y += h;
+		}
+		else
+		{
+			qv[0] = { x2s(x), y2s(y), 0, 0 };
+			qv[1] = { x2s(c.xc), y2s(y), 0, 0 };
+			qv[2] = { x2s(c.xc), y2s(c.yc), 0, 0 };
+			qv[3] = { x2s(x), y2s(c.yc), 0, 0 };
+		}
+		texels(qv, dir, xsize, ysize);
+		to_fine(qv);
+		shading(qv);
+		quad(qv, pattern, xsize);
+	}
+
+	void distorted()
+	{
+		int xsize = 1, ysize = 1;
+		uint32_t pattern = 0;
+		if (!ispoly)
+		{
+			xsize = ((c.size >> 8) & 0x3f) * 8;
+			ysize = c.size & 0xff;
+			if (xsize == 0 || ysize == 0) return;
+			pattern = uint32_t(c.srca) * 8;
+		}
+		vertex qv[4] = { { x2s(c.xa), y2s(c.ya), 0, 0 }, { x2s(c.xb), y2s(c.yb), 0, 0 }, { x2s(c.xc), y2s(c.yc), 0, 0 }, { x2s(c.xd), y2s(c.yd), 0, 0 } };
+		texels(qv, (c.ctrl >> 4) & 3, xsize, ysize);
+		to_fine(qv);
+		shading(qv);
+		quad(qv, pattern, xsize);
+	}
+
+	void segment(int xa, int ya, int xb, int yb, bool shade)
+	{
+		vertex qv[4] = { { x2s(xa), y2s(ya), 0, 0 }, { x2s(xb), y2s(yb), 0, 0 }, { x2s(xa), y2s(ya), 0, 0 }, { x2s(xb), y2s(yb), 0, 0 } };
+		to_fine(qv);
+		if (shade) shading(qv);
+		quad(qv, 0, 1);
+	}
+
+	void polyline()
+	{
+		if (!q.gouraud_mame_table && (c.pmod & 4))
+		{
+			const uint32_t ga = uint32_t(c.grda) * 8;
+			uint16_t gd[4];
+			for (int i = 0; i < 4; i++) gd[i] = be16(vram, ga + uint32_t(i) * 2);
+			const uint16_t xs[5] = { c.xa, c.xb, c.xc, c.xd, c.xa }, ys[5] = { c.ya, c.yb, c.yc, c.yd, c.ya };
+			for (int k = 0; k < 4; k++)
+			{
+				const uint16_t side[4] = { gd[k], gd[(k + 1) & 3], gd[k], gd[(k + 1) & 3] };
+				shade_override = side;
+				segment(xs[k], ys[k], xs[k + 1], ys[k + 1], true);
+			}
+			shade_override = nullptr;
+			return;
+		}
+		segment(c.xa, c.ya, c.xb, c.yb, false);
+		segment(c.xb, c.yb, c.xc, c.yc, false);
+		segment(c.xc, c.yc, c.xd, c.yd, false);
+		segment(c.xd, c.yd, c.xa, c.ya, true);
+	}
+
+	// ---------------------------------------------------------------- the hardware's commands (hw_command, hw_quad)
+
+	uint16_t vram_word(int32_t w) const { return be16(vram, uint32_t(w & 0x3ffff) * 2); }
+	static int32_t s13(uint16_t v) { return int32_t(uint32_t(v & 0x1fff) << 19) >> 19; }
+
+	struct hwv { int32_t x = 0, y = 0; uint16_t g = 0; };
+
+	void hw_corners(hwv p[4]) const
+	{
+		if (n == 1) return;
+		const int64_t sx = int64_t(p[0].x) + p[1].x + p[2].x + p[3].x, sy = int64_t(p[0].y) + p[1].y + p[2].y + p[3].y;
+		static const bool right[4] = { false, true, true, false }, down[4] = { false, false, true, true };
+		for (int i = 0; i < 4; i++)
+		{
+			const int64_t ex = int64_t(p[i].x) * 4 - sx, ey = int64_t(p[i].y) * 4 - sy;
+			const bool r = ex > 0 || (ex == 0 && right[i]), d = ey > 0 || (ey == 0 && down[i]);
+			p[i].x = p[i].x * n + (r ? n - 1 : 0);
+			p[i].y = p[i].y * n + (d ? n - 1 : 0);
+		}
+	}
+	static int32_t hw_dmax(const hwv p[4])
+	{
+		return std::max({ std::abs(p[3].x - p[0].x), std::abs(p[3].y - p[0].y), std::abs(p[2].x - p[1].x), std::abs(p[2].y - p[1].y) });
+	}
+
+	// TexFetch for the polygon test (polygon_opaque): the texel at x of a texture at base 0, as the hardware fetches it
+	bool polygon_opaque(int cm, bool ecd, bool spd, int32_t cb_or, const uint16_t *clut) const
+	{
+		if (cm >= 6) return true;
+		const int32_t x = -1;
+		uint32_t rtd;
+		switch (cm)
+		{
+		case 0: case 1:
+			rtd = (vram_word(x >> 2) >> (((x & 3) ^ 3) << 2)) & 0xf;
+			if (!ecd && rtd == 0xf) return false;
+			(void)cb_or; (void)clut;
+			return !(!spd && rtd == 0);
+		case 2: case 3: case 4:
+			rtd = (vram_word(x >> 1) >> (((x & 1) ^ 1) << 3)) & 0xff;
+			if (!ecd && rtd == 0xff) return false;
+			return !(!spd && rtd == 0);
+		default:
+			rtd = vram_word(x);
+			if (!ecd && (rtd & 0xc000) == 0x4000) return false;
+			return !(!spd && rtd < 0x4000);
+		}
+	}
+
+	void hw_command(const vdp1_cmd &k)
+	{
+		const int type = c.ctrl & 0xf;
+		const uint16_t m = c.pmod;
+		v1prim h{};
+		h.ctrl = c.ctrl; h.pmod = m; h.colr = c.colr;
+		h.cm = (m >> 3) & 7;
+		uint32_t hm = 0;
+		if (m & 0x80) hm |= V1H_ECD;
+		if (m & 0x40) hm |= V1H_SPD;
+		if (m & 0x100) hm |= V1H_MESH;
+		if (m & 0x8000) hm |= V1H_MSB_ON;
+		if ((m & 0x8004) == 4) hm |= V1H_GOURAUD;
+		if (m & 2) hm |= V1H_HALF_FG;
+		if (m & 1) hm |= V1H_HALF_BG;
+		if (m & 0x400) hm |= V1H_USER_EN;
+		if (m & 0x200) hm |= V1H_USER_OUTSIDE;
+		if (m & 0x1000) hm |= V1H_HSS;
+		if (m & 0x800) hm |= V1H_PCD;
+		{
+			rect sys = { 0, uint16_t(k.sys_x1) & 0x3ff, 0, uint16_t(k.sys_y1) & 0x3ff };
+			rect user = { uint16_t(k.user_x0) & 0x3ff, uint16_t(k.user_x1) & 0x3ff, uint16_t(k.user_y0) & 0x3ff, uint16_t(k.user_y1) & 0x3ff };
+			widen(sys);
+			widen(user);
+			h.clip_x0 = sys.min_x * n; h.clip_x1 = sys.max_x * n + n - 1; h.clip_y0 = sys.min_y * n; h.clip_y1 = sys.max_y * n + n - 1;
+			h.user_x0 = user.min_x * n; h.user_x1 = user.max_x * n + n - 1; h.user_y0 = user.min_y * n; h.user_y1 = user.max_y * n + n - 1;
+		}
+		const int32_t lx = k.local_x, ly = k.local_y;
+		const uint16_t words[8] = { c.xa, c.ya, c.xb, c.yb, c.xc, c.yc, c.xd, c.yd };
+		hwv p[4];
+		if (m & 4)
+			for (int i = 0; i < 4; i++) p[i].g = vram_word(int32_t(c.grda) * 4 + i);
+		uint16_t clut[16] = {};
+		auto store = [&](uint32_t kind) {
+			h.kind = kind;
+			h.hmode = hm;
+			for (int i = 0; i < 8; i++) h.clut[i] = uint32_t(clut[i * 2]) | uint32_t(clut[i * 2 + 1]) << 16;
+			for (int i = 0; i < 4; i++) { h.px[i] = p[i].x; h.py[i] = p[i].y; h.pg[i] = p[i].g; }
+			h.unit0 = L.units;
+			L.units += h.units;
+			L.prims.push_back(h);
+		};
+		if (type >= 4)
+		{
+			for (int i = 0; i < 4; i++) { p[i].x = s13(words[i * 2]) + lx; p[i].y = s13(words[i * 2 + 1]) + ly; }
+			const bool opaque = polygon_opaque(h.cm, hm & V1H_ECD, hm & V1H_SPD, 0, clut);
+			if (opaque) h.flags |= V1F_OPAQUE;
+			if (type == 4)
+			{
+				quad_prim(h, p, false, 0, 0, 0);
+				h.flags |= V1F_AA;
+				store(V1K_HWQUAD);
+				return;
+			}
+			const int count = (c.ctrl & 1) ? 4 : 1;
+			const hwv q4[4] = { p[0], p[1], p[2], p[3] };
+			for (int i = 0; i < count; i++)
+			{
+				hwv a = q4[i], b = q4[(i + 1) & 3];
+				a.x *= n; a.y *= n; b.x *= n; b.y *= n;
+				p[0] = a; p[1] = b; p[2] = p[3] = hwv{};
+				h.brush = n;
+				h.units = 1;
+				store(V1K_HWLINE);
+			}
+			return;
+		}
+		const int dir = (c.ctrl >> 4) & 3;
+		const int w = ((c.size >> 8) & 0x3f) * 8, ht = c.size & 0xff;
+		switch (h.cm)
+		{
+		case 0: h.cb_or = c.colr & ~0xf; break;
+		case 1: for (int i = 0; i < 16; i++) clut[i] = vram_word(((c.colr & ~3) << 2) | i); break;
+		case 2: h.cb_or = c.colr & ~0x3f; break;
+		case 3: h.cb_or = c.colr & ~0x7f; break;
+		case 4: h.cb_or = c.colr & ~0xff; break;
+		default: break;
+		}
+		h.tex_base = int32_t(c.srca) << 2;
+		if (h.cm == 5) h.tex_base &= ~7;
+		if (type == 0)
+		{
+			p[0].x = s13(c.xa) + lx; p[0].y = s13(c.ya) + ly;
+			p[1].x = p[0].x + std::max(w, 1) - 1; p[1].y = p[0].y;
+			p[2].x = p[1].x; p[2].y = p[0].y + std::max(ht, 1) - 1;
+			p[3].x = p[0].x; p[3].y = p[2].y;
+		}
+		else if (type == 1)
+		{
+			const int zp = (c.ctrl >> 8) & 0xf;
+			const int32_t zx = s13(c.xa), zy = s13(c.ya), dw = s13(c.xb), dh = s13(c.yb), ax = s13(c.xc), ay = s13(c.yc);
+			for (auto &v : p) { v.x = zx; v.y = zy; }
+			switch (zp >> 2)
+			{
+			case 0: p[2].y = ay; p[3].y = ay; break;
+			case 1: p[2].y += dh; p[3].y += dh; break;
+			case 2: p[0].y -= dh >> 1; p[1].y -= dh >> 1; p[2].y += (dh + 1) >> 1; p[3].y += (dh + 1) >> 1; break;
+			case 3: p[0].y -= dh; p[1].y -= dh; break;
+			}
+			switch (zp & 3)
+			{
+			case 0: p[1].x = ax; p[2].x = ax; break;
+			case 1: p[1].x += dw; p[2].x += dw; break;
+			case 2: p[0].x -= dw >> 1; p[1].x += (dw + 1) >> 1; p[2].x += (dw + 1) >> 1; p[3].x -= dw >> 1; break;
+			case 3: p[0].x -= dw; p[3].x -= dw; break;
+			}
+			for (auto &v : p) { v.x += lx; v.y += ly; }
+		}
+		else
+			for (int i = 0; i < 4; i++) { p[i].x = s13(words[i * 2]) + lx; p[i].y = s13(words[i * 2 + 1]) + ly; }
+		if (bpp8) hm &= ~V1H_HALF_FG;
+		h.flags |= V1F_TEXTURED | V1F_OPAQUE | V1F_AA;
+		quad_prim(h, p, true, w, ht, dir);
+		store(V1K_HWQUAD);
+	}
+
+	void quad_prim(v1prim &h, hwv p[4], bool textured, int w, int ht, int dir)
+	{
+		static const int wshift[8] = { 2, 2, 1, 1, 1, 0, 0, 0 };
+		const int32_t dmax_native = hw_dmax(p) & 0xfff;
+		hw_corners(p);
+		const int32_t dmax = n == 1 ? dmax_native : hw_dmax(p);
+		h.dmax = dmax;
+		h.w = w; h.ht = ht; h.dir = dir;
+		h.tv0 = (dir & 2) ? (ht ? ht - 1 : 0) : 0;
+		h.tv1 = (dir & 2) ? 0 : (ht ? ht - 1 : 0);
+		h.stride_w = w >> wshift[h.cm];
+		if (dir & 1) h.flags |= V1F_HINV;
+		(void)textured;
+		h.units = uint32_t(dmax + 1);
+		h.line0 = int(L.lines);
+		L.lines += h.units;
+		L.hw_quads++;
+	}
+
+	// ---------------------------------------------------------------- the list (vdp1_draw's raster::run)
+
+	void run(const vdp1_event &e)
+	{
+		vram = e.vram->data();
+		for (const vdp1_cmd &k : e.cmds)
+		{
+			command_at(k.addr);
+			local_x = k.local_x;
+			local_y = k.local_y;
+			const int type = c.ctrl & 0xf;
+			if (!q.quad_edge_walk)
+			{
+				if (type <= 7) hw_command(k);
+				continue;
+			}
+			clip = { 0, int(uint16_t(k.sys_x1)), 0, int(uint16_t(k.sys_y1)) };
+			widen(clip);
+			user_outside = false;
+			user_fine = {};
+			if (c.pmod & 0x400)
+			{
+				rect user = { int(uint16_t(k.user_x0)), int(uint16_t(k.user_x1)), int(uint16_t(k.user_y0)), int(uint16_t(k.user_y1)) };
+				widen(user);
+				if (q.user_clip_replaces_system) clip = user;
+				else if (c.pmod & 0x200) { user_outside = true; user_fine = { user.min_x * n, user.max_x * n + wide, user.min_y * n, user.max_y * n + wide }; }
+				else clip = { std::max(user.min_x, clip.min_x), std::min(user.max_x, clip.max_x), std::max(user.min_y, clip.min_y), std::min(user.max_y, clip.max_y) };
+			}
+			clip = { clip.min_x * n, clip.max_x * n + wide, clip.min_y * n, clip.max_y * n + wide };
+			ispoly = type >= 4;
+			plain_poly = ispoly && !(c.pmod & 0x100) && (c.pmod & 0x80) && !(c.pmod & 7) && !(c.pmod & 0x8000) && !user_outside &&
+					(q.vdp1_8bpp_as_16bpp || !bpp8);
+			switch (type)
+			{
+			case 0x0: normal_sprite(); break;
+			case 0x1: scaled_sprite(); break;
+			case 0x2: case 0x3: case 0x4: distorted(); break;
+			case 0x5: case 0x7: polyline(); break;
+			case 0x6: segment(c.xa, c.ya, c.xb, c.yb, false); break;
+			default: break;
+			}
+		}
+	}
+
+	// does a primitive's pixel read the framebuffer (and so need everything before it drawn first)?
+	bool reads(const v1prim &p) const
+	{
+		if (L.hw)
+		{
+			if (bpp8) return p.hmode & V1H_MSB_ON;
+			return p.hmode & (V1H_MSB_ON | V1H_HALF_BG);
+		}
+		if (p.flags & V1F_PLAIN_POLY) return false;
+		if (bpp8 && !q.vdp1_8bpp_as_16bpp) return p.pmod & 0x8000;
+		if ((p.pmod & 0x8000) && !q.msb_on_writes_colour) return true;
+		return (p.pmod & 3) == 1 || (p.pmod & 3) == 3;
+	}
+	// does one of its units write a framebuffer word another of its units writes too?
+	bool self_overlaps(const v1prim &p) const
+	{
+		if (L.hw) return p.kind == V1K_HWQUAD || p.brush > 1;
+		// MAME rows: only through the line table's wrap below the framebuffer, or a span past the line's end
+		int last = 0;
+		if (p.kind == V1K_SPRITE) last = p.spr_y0 + int(p.units) - 1;
+		else for (int i = p.seg0; i < p.seg0 + p.nseg; i++) last = std::max(last, L.segs[size_t(i)].y0 + L.segs[size_t(i)].rows - 1);
+		return last >= lines || p.clip_x0 < -L.p.xoff || p.clip_x1 + L.p.xoff >= stride;
+	}
+
+	// consecutive primitives in one dispatch, up to the serial numbers' room; a primitive that reads the framebuffer
+	// (or overwrites its own pixels with new colours) alone
+	void groups()
+	{
+		group g;
+		bool open = false;
+		for (uint32_t i = 0; i < L.prims.size(); i++)
+		{
+			const v1prim &p = L.prims[i];
+			const bool r = reads(p);
+			// hardware lines with a Gouraud brush overwrite their own pixels with new colours: in order
+			const bool ordered = L.hw && p.kind == V1K_HWLINE && p.brush > 1 && (p.hmode & V1H_GOURAUD);
+			if (r || ordered)
+			{
+				if (open) { L.groups.push_back(g); open = false; }
+				group s;
+				s.prim0 = i; s.prim1 = i + 1; s.unit0 = p.unit0; s.units = p.units;
+				s.reads = r;
+				s.serial = ordered || self_overlaps(p);
+				L.groups.push_back(s);
+				continue;
+			}
+			if (open && g.units + p.units > 0xfff0) { L.groups.push_back(g); open = false; }
+			if (!open) { g = group{}; g.prim0 = i; g.unit0 = p.unit0; open = true; }
+			g.prim1 = i + 1;
+			g.units += p.units;
+		}
+		if (open) L.groups.push_back(g);
+	}
+};
+
+bool gpu_vdp1::build(const vdp1_event &e, const mame_quirks &q, list &out)
+{
+	out = list{};
+	if (!e.vram || e.vram->size() < size_t(vram_size)) return false;
+	const int n = m_scale;
+	const int fb_mode = e.fb_mode == 0xff ? 0 : e.fb_mode, die = e.double_interlace == 0xff ? 0 : e.double_interlace;
+	const int width = native_width(fb_mode), height = native_height(fb_mode, die);
+	for (const vdp1_cmd &k : e.cmds)
+	{
+		const uint16_t pmod = be16(e.vram->data(), k.addr + 4);
+		if ((e.vram->data()[k.addr + 1] & 0x0f) == 0 && (pmod & 0x38) == 0x30) note("VDP1 sprite colour mode 6 (MAME draws random pixels)");
+	}
+	builder b(*this, q, out);
+	b.n = n;
+	b.wide = n - 1;
+	b.stride = (width + m_cap) * n;
+	b.wide_l = m_wide_l;
+	b.wide_r = m_wide_r;
+	b.edge_x = m_edge_x;
+	b.lines = height * n;
+	b.bpp8 = e.tvmr & 1;
+	b.eos = e.fbcr & 0x10;
+	out.hw = !q.quad_edge_walk;
+	out.fb = e.fb & 1;
+	out.p.n = n;
+	out.p.wide = n - 1;
+	out.p.stride = b.stride;
+	out.p.lines = b.lines;
+	out.p.xlim = 1024 * n;
+	out.p.ylim = 512 * n;
+	out.p.bpp8 = b.bpp8;
+	out.p.eos = b.eos;
+	out.p.quirks = gpu_quirk_bits(q);
+	out.p.xoff = m_cap * n;
+	out.p.cap = m_cap;
+	b.run(e);
+	b.groups();
+	return !out.prims.empty();
+}
+
+void gpu_vdp1::erase(const vdp1_event &e, const mame_quirks &q, v1erase &out) const
+{
+	const int n = m_scale;
+	const int tvm = e.tvmr & 7, die = e.double_interlace == 0xff ? 0 : e.double_interlace + 1;
+	const int unit = (tvm & 1) ? 16 : 8;
+	out = v1erase{};
+	out.sx = ((e.ewlr & 0x7e00) >> 9) * unit * n;
+	out.sy = (e.ewlr & 0x1ff) * die * n;
+	out.ex = ((e.ewrr & 0xfe00) >> 9) * unit * n;
+	out.ey = ((e.ewrr & 0x1ff) + 1) * die * n;
+	out.wrap_x = ((tvm & 1) ? 1024 : 512) * n;
+	// widescreen: a rectangle reaching x 0 or the 4:3 right edge reaches the margin too
+	if (m_wide_l || m_wide_r)
+	{
+		if (out.sx <= 0) out.sx = -m_wide_l * n;
+		if (out.ex >= (m_edge_x + 1) * n) out.ex += m_wide_r * n;
+	}
+	out.xoff = m_cap * n;
+	out.cap = m_cap;
+	out.stride = out.wrap_x + out.xoff;
+	out.wrap_y = 512 * n;
+	out.n = n;
+	out.split = (tvm & 1) && !q.vdp1_8bpp_as_16bpp;
+	out.ewdr = e.ewdr;
+	out.mode = 0;
+}
+
+} // namespace stv

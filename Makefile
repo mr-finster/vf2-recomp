@@ -109,6 +109,45 @@ $(OBJ)/src/gpu/gpu3d_sdlgpu.o: CXXFLAGS += $(SDL_CFLAGS)
 $(OBJ)/src/host/main.o: CXXFLAGS += -DVF2_GPU3D_SDL=1
 endif
 
+# The ST-V board, for Virtua Fighter Kids (Game > Version, --game kids): src/stv and MAME's 68000, SCSP and SCU DSP in
+# third_party/mame, copied as they are from the ST-V repo by tools/stv/sync.sh (the same tree in VF1 Recomp, for VF
+# Remix). Built with the ST-V repo's own flags, not VF2's. The host's side: src/host/board.h (the board interface),
+# stv_board.cpp (the ST-V board behind it) and kids.cpp (the host for it).
+# What the two boards share, and what they keep apart (tools/stv/syms.sh lists every name both define):
+# - MAME's 68000 (third_party/mame/m68000): one copy, built once as $(M68000) above with VF2's flags, for VF2's sound
+#   board and the ST-V's. The ST-V tree's copy is VF2's (the same MAME files, byte for byte) with three getters and the
+#   RESET instruction's line added to m68000.h; VF2 binds no line, so its 68000 runs as before. The framework stand-in
+#   it compiles against (core/shim_include/emu.h) is the same file in both trees, so cpu_device is one class.
+# - The 68000's shim functions (mame_fatal, logerror's switch, the formatter): VF2's src/core/mame_shim.cpp for both;
+#   the ST-V tree's copy (src/stv/core/mame_shim.cpp) is the same but for VF2's i960 trap, which only the i960's own
+#   thread sets, so it isn't built.
+# - MAME's SCSP: VF2's own port (src/machine/scsp.*) and the ST-V's MAME 0.289 copy (third_party/mame/scsp) are both
+#   scsp_device and SCSPDSP: the ST-V's three objects rename them (stv_scsp_device, stv_SCSPDSP), so each board has its
+#   own and the linker never mixes them. The SCU DSP shim's cpu_device and device_t are renamed as in the ST-V repo.
+STV = src/stv
+STV_TP = third_party/mame
+STV_SCSP = $(STV_TP)/scsp/scsp.cpp $(STV_TP)/scsp/scspdsp.cpp
+STV_SCUDSP = $(STV_TP)/scudsp/scudsp.cpp
+STV_SRC = $(STV)/emu/sched.cpp $(STV)/emu/screen.cpp $(STV)/sh2/sh2.cpp $(STV)/sh2/sh7604.cpp $(STV)/machine/romset.cpp \
+	$(STV)/machine/smpc.cpp $(STV)/machine/scu.cpp $(STV)/machine/eeprom93c46.cpp $(STV)/machine/stv.cpp $(STV)/machine/audiocpu.cpp \
+	$(STV)/machine/scudsp_port.cpp $(STV)/video/vdp1.cpp $(STV)/video/frame.cpp $(STV)/machine/patches.cpp $(STV)/machine/widescreen.cpp \
+	$(STV)/machine/parallax.cpp $(STV)/machine/fixes.cpp $(STV)/sound/scsp_port.cpp \
+	$(STV)/video/render.cpp $(STV)/video/vdp1_draw.cpp $(STV)/video/vdp2_draw.cpp \
+	$(STV)/video/gpu/gpu_render.cpp $(STV)/video/gpu/gpu_vdp1.cpp $(STV)/video/gpu/gpu_vdp2.cpp \
+	$(STV_SCSP) $(STV_SCUDSP)
+STV_OBJ = $(call objs,$(STV_SRC))
+STV_CXXFLAGS = -std=c++20 -O2 -g -Wall -Wno-unused-function $(EXTRA_CFLAGS)
+$(STV_OBJ): CXXFLAGS = $(STV_CXXFLAGS)
+$(OBJ)/$(STV)/sh2/sh2.o: CXXFLAGS += -Wno-unused-variable -Wno-unused-but-set-variable
+$(OBJ)/$(STV)/machine/audiocpu.o: CXXFLAGS += -I$(STV)/core/shim_include -I$(STV_TP)/m68000
+$(call objs,$(STV_SCSP)) $(OBJ)/$(STV)/sound/scsp_port.o: CXXFLAGS += -I$(STV)/sound/shim -I$(STV_TP)/scsp -Wno-unused-variable -Wno-unused-but-set-variable \
+	-Dscsp_device=stv_scsp_device -DSCSPDSP=stv_SCSPDSP
+$(call objs,$(STV_SCUDSP)) $(OBJ)/$(STV)/machine/scudsp_port.o: CXXFLAGS += -I$(STV)/machine/scudsp_shim -I$(STV_TP)/scudsp \
+	-Dcpu_device=stv_scudsp_cpu_device -Ddevice_t=stv_scudsp_device_t
+$(OBJ)/$(STV)/video/gpu/gpu_render.o: CXXFLAGS += $(SDL_CFLAGS)
+stv: $(STV_OBJ)
+.PHONY: stv
+
 $(BIN)/vf2: $(call objs,src/host/main.cpp src/host/menu.cpp src/host/online.cpp src/host/online_room.cpp src/host/i18n.cpp src/host/text.cpp src/host/links.cpp src/host/vf2_netplay.cpp $(NET_SRC) src/host/sysinfo.cpp src/host/d3d11_map.cpp src/host/stb_image_impl.cpp $(MACHINE) $(HOST) $(CORE) $(GEN_NONE) $(M68000) $(RML_SRC)) $(SLJIT_OBJ) $(GPU3D_OBJ)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $^ -o $@ $(LDLIBS) $(SDL_LIBS) $(FT_LIBS) $(GPU3D_LIBS)

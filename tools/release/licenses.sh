@@ -57,6 +57,40 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF 
 IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
 OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 BSD
+sec "MAME: for Virtua Fighter Kids (the ST-V board), the Hitachi SH-2 (SH7604), the Yamaha SCSP and its DSP as MAME 0.289 has them, the SCU DSP, the SCU, the SMPC, the 93C46 EEPROM, and the scheduler and screen timing (BSD-3-Clause)"
+cat <<'BSD'
+From MAME 0.289 (https://github.com/mamedev/mame), the ST-V board's (src/stv, third_party/mame/scsp and scudsp):
+  cpu/sh (SH-2 / SH7604 core): David Haywood, Juergen Buchmueller, R. Belmont
+  sound/scsp.cpp, sound/scspdsp.cpp (SCSP and its DSP): ElSemi, R. Belmont
+  cpu/scudsp (SCU DSP): Angelo Salese, Mariusz Wojcieszek
+  machine/smpc.cpp, the SCU (machine/saturn's DMA and interrupt glue): Angelo Salese
+  machine/eepromser.cpp (93C46 EEPROM), emu/schedule.cpp and emu/screen.cpp (scheduling, screen timing): Aaron Giles
+  cpu/m68000 (the 68000, shared with the sound board above): Olivier Galibert
+
+Copyright-holders: David Haywood, Juergen Buchmueller, R. Belmont, Olivier Galibert, ElSemi, Angelo Salese,
+Mariusz Wojcieszek, Aaron Giles, and the MAME team.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted
+provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions
+   and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice, this list of
+   conditions and the following disclaimer in the documentation and/or other materials provided
+   with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors may be used to
+   endorse or promote products derived from this software without specific prior written
+   permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER
+IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
+OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+BSD
 sec "SLJIT, Zoltan Herczeg (BSD-2-Clause): the native code the game is recompiled to"; cat third_party/sljit/LICENSE
 sec "RmlUi (MIT)"; cat third_party/rmlui/LICENSE.txt
 sec "robin_hood and itlib (MIT), built into RmlUi"; cat third_party/rmlui/Include/RmlUi/Core/Containers/LICENSE.txt

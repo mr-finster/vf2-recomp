@@ -1,0 +1,113 @@
+// See widescreen.h and docs/widescreen.md. Ours: the replacement code below is written here, instruction by
+// instruction; the only things taken from the games are addresses, lengths and the CRC-32 of the bytes replaced.
+//
+// VF Remix: nothing to patch. Its 3D path (master 0x060247D8, slave 0x06024C88) projects every model of both
+// fighters every frame and keeps every front-facing polygon whatever its screen x; the only tests are depth range and
+// facing. Polygons already reach x = -691 and 953 in the 4:3 game (docs/widescreen.md).
+//
+// VF Kids: polygons are dropped after projection when any corner is past a box around the screen centre. The box
+// comes from a table of 7 (x, y) half-sizes, picked by a setter (0x0602A98C) that copies the chosen pair into the
+// literal pools of the two main polygon routines; two more routines carry a fixed box. In fights the setter picks
+// entry 0 (no test); the close-ups after a round and the attract demo pick 1, 2 or 6 (x 382 = 352 + 30). We move the
+// x bound out by the wider picture's extra half-width plus one more of its half-widths as a guard (the 4:3 game itself
+// lost partly visible polygons at its edges); y and the projection are unchanged.
+#include "widescreen.h"
+#include <cmath>
+
+namespace stv {
+
+namespace {
+
+// a few SH-2 encodings (big-endian words), enough for the replacement code here
+struct sh2_asm
+{
+	uint32_t at;                     // address of the next word
+	std::vector<uint8_t> out;
+	void w16(uint16_t v) { out.push_back(uint8_t(v >> 8)); out.push_back(uint8_t(v)); at += 2; }
+	void w32(uint32_t v) { w16(uint16_t(v >> 16)); w16(uint16_t(v)); }
+	// PC-relative loads: the displacement is checked against where the literal really is
+	void mov_l_pc(uint32_t lit, int rn) { uint32_t d = (lit - ((at & ~3u) + 4)) / 4; w16(uint16_t(0xd000 | rn << 8 | (d & 0xff))); }
+	void mov_w_pc(uint32_t lit, int rn) { uint32_t d = (lit - (at + 4)) / 2; w16(uint16_t(0x9000 | rn << 8 | (d & 0xff))); }
+	void mova(uint32_t target) { uint32_t d = (target - ((at & ~3u) + 4)) / 4; w16(uint16_t(0xc700 | (d & 0xff))); }
+	void mov_b_store(int rm, int rn) { w16(uint16_t(0x2000 | rn << 8 | rm << 4)); }        // MOV.B Rm,@Rn
+	void mov_l_store(int rm, int rn) { w16(uint16_t(0x2002 | rn << 8 | rm << 4)); }        // MOV.L Rm,@Rn
+	void mov_l_r0_index(int rm, int rn) { w16(uint16_t(0x000e | rn << 8 | rm << 4)); }     // MOV.L @(R0,Rm),Rn
+	void add_imm(int imm, int rn) { w16(uint16_t(0x7000 | rn << 8 | (imm & 0xff))); }
+	void add(int rm, int rn) { w16(uint16_t(0x300c | rn << 8 | rm << 4)); }
+	void shll2(int rn) { w16(uint16_t(0x4008 | rn << 8)); }
+	void shll16(int rn) { w16(uint16_t(0x4028 | rn << 8)); }
+	void rts() { w16(0x000b); }
+	void nop() { w16(0x0009); }
+};
+
+// len is the span the CRC was taken over; patch_set::apply skips a patch whose code isn't that long
+code_patch make(const char *what, uint32_t addr, uint32_t len, uint32_t crc, std::vector<uint8_t> code)
+{
+	code_patch p;
+	p.what = what;
+	p.addr = addr;
+	p.len = len;
+	p.crc = crc;
+	p.code = std::move(code);
+	return p;
+}
+
+void vfkids(patch_set &s, int add)
+{
+	// 1. The box setter, 0x0602A98C-0x0602A9B7 (44 bytes: code and its literals; the table follows at 0x0602A9B8).
+	//    The game's: store the index in the two flag bytes 0x06097A94/95, then copy table[index] (x in the high
+	//    half-word, y in the low) to 0x0602A900 and 0x0602AB84. Ours does the same with x + add, in the same number
+	//    of instructions (15), so the game's timing up to the first close-up is unchanged.
+	{
+		const uint32_t at = 0x0602a98c, lit_add = 0x0602a9aa, lit_flags = 0x0602a9ac, lit_pool_a = 0x0602a9b0,
+			lit_pool_b = 0x0602a9b4, table = 0x0602a9b8;
+		sh2_asm a{ at, {} };
+		a.mov_l_pc(lit_flags, 1);         // R1 = 0x06097A94
+		a.mov_b_store(4, 1);              // flag byte for routine 0x0602A734 = index
+		a.add_imm(1, 1);
+		a.mov_b_store(4, 1);              // flag byte for routine 0x0602A9D4 = index
+		a.mova(table);                    // R0 = table
+		a.shll2(4);
+		a.mov_l_r0_index(4, 0);           // R0 = table[index]: x << 16 | y
+		a.mov_w_pc(lit_add, 1);
+		a.shll16(1);
+		a.add(1, 0);                      // x += add (y untouched)
+		a.mov_l_pc(lit_pool_a, 3);
+		a.mov_l_store(0, 3);              // into the literal of routine 0x0602A734
+		a.mov_l_pc(lit_pool_b, 3);
+		a.rts();
+		a.mov_l_store(0, 3);              // (delay slot) into the literal of routine 0x0602A9D4
+		a.w16(uint16_t(add));             // 0x0602A9AA
+		a.w32(0x06097a94);                // 0x0602A9AC
+		a.w32(0x0602a900);                // 0x0602A9B0
+		a.w32(0x0602ab84);                // 0x0602A9B4
+		s.patches.push_back(make("VF Kids: polygon box setter widens x", at, 44, 0xde756981u, std::move(a.out)));
+	}
+	// 2. The two routines with a fixed box (x 382, y 256): 0x0602E4B0 (its x at 0x0602E668) and 0x0602E66C (its x
+	//    at 0x0602E84A). Each patch covers the delay-slot NOP before the literal and the literal.
+	for (uint32_t lit : { 0x0602e668u, 0x0602e84au })
+	{
+		sh2_asm a{ lit - 2, {} };
+		a.nop();
+		a.w16(uint16_t(382 + add));
+		s.patches.push_back(make("VF Kids: fixed polygon box x widened", lit - 2, 4, 0x803389e9u, std::move(a.out)));
+	}
+}
+
+} // namespace
+
+patch_set widescreen_patches(game g, double aspect)
+{
+	patch_set s;
+	// both games draw 704 pixels across the 4:3 picture: half is the wider picture's half-width in those pixels
+	// (469.3 at 16:9). VF Kids' x bound moves out by (half - 352) to reach the new edge, plus half as a guard: 587 at
+	// 16:9, so its 382 becomes 969.
+	const double half = 352.0 * aspect / (4.0 / 3.0);
+	if (half <= 352.0) return s;
+	const int add = int(std::ceil(2.0 * half - 352.0));
+	if (add > 0x7fff - 500) return s;
+	if (g == game::vfkids) vfkids(s, add);
+	return s;
+}
+
+} // namespace stv

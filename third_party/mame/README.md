@@ -39,3 +39,21 @@ lines of the MAME files it comes from:
 BSD-3-Clause: redistribution in source and binary form requires keeping the copyright notice,
 the list of conditions and the disclaimer; see https://opensource.org/license/bsd-3-clause. The
 packages carry them in LICENSES.txt (tools/release/licenses.sh).
+
+For Virtua Fighter Kids (the ST-V board, Game > Version), from MAME 0.289, BSD-3-Clause, their licence lines kept.
+Copied with `src/stv/` from the ST-V working repo by `tools/stv/sync.sh`, never edited here (VF1 Recomp holds the same
+copy, for VF Remix):
+
+- `m68000/`: the Motorola 68000 (Olivier Galibert), the copy above: the ST-V repo's is the same MAME files and adds
+  three getters and the RESET instruction's line (`set_reset_cb`) to `m68000.h`, so the sync keeps one copy for both
+  boards (VF2's sound board binds no line: it runs as before)
+- `scsp/`: the Yamaha YMF292-F SCSP and its DSP (ElSemi, R. Belmont), unchanged: MAME 0.289's, not the port in
+  `src/machine/scsp.*` that VF2's sound board plays. Both are `scsp_device`: the Makefile renames this one in its
+  objects (`stv_scsp_device`, `stv_SCSPDSP`)
+- `scudsp/`: the SCU DSP (Angelo Salese, Mariusz Wojcieszek)
+
+And ported into `src/stv/`, with their headers: the Hitachi SH-2 / SH7604 (`sh2/`: David Haywood, Juergen Buchmueller,
+R. Belmont), the scheduler and screen timing (`emu/`: Aaron Giles), the SMPC, the SCU and the 93C46 EEPROM
+(`machine/`: Angelo Salese, Aaron Giles). The board itself (`machine/stv.cpp`) and the VDP1 and VDP2 renderers
+(`video/`) are the ST-V repo's own; MAME's `stv.cpp` and `saturn*.cpp` (LGPL) and Mednafen, Kronos and Yabause (GPL)
+were read as documentation only, no code taken.

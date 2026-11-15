@@ -1,6 +1,8 @@
 # Third-party code
 
-- `mame/`: MAME's i960 core and disassembler and its 68000, BSD-3-Clause (see mame/README.md for what else was ported from MAME).
+- `mame/`: MAME's i960 core and disassembler and its 68000, and for Virtua Fighter Kids its SCSP and SCU DSP,
+  BSD-3-Clause (see mame/README.md for what else was ported from MAME, and `src/stv/`, the ST-V board, copied by
+  tools/stv/sync.sh).
 - `sljit/`: Zoltan Herczeg's SLJIT (BSD-2-Clause, see sljit/LICENSE; the commit in sljit/VERSION), as
   vf1-recomp has it: the native code the i960 program is recompiled to when the game starts (src/rec).
 - `rmlui/`: RmlUi 6.3 (MIT, see rmlui/LICENSE.txt), the in-game menu: Include, Source/Core and the SDL
