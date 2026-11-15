@@ -101,7 +101,11 @@ public:
 			for (int i = 0; i < KS_COUNT; i++)
 				if (stv::arcade_setting_index(g, IDS[i]) != i) fprintf(stderr, "%s: the arcade setting %s isn't where board.h has it\n", name, IDS[i]);
 	}
-	~stv_board() override { m_v3d.reset(); m_board.reset(); m_gpu.reset(); m_gpu_parked.reset(); }
+	~stv_board() override
+	{
+		if (m_gpu_pictures) fprintf(stderr, "%s: the GPU %.2f ms a smooth picture (%llu timed, STV_GPU_TIMES)\n", m_name, m_gpu_ms / double(m_gpu_pictures), (unsigned long long)m_gpu_pictures);
+		m_v3d.reset(); m_board.reset(); m_gpu.reset(); m_gpu_parked.reset();
+	}
 
 	const char *name() const override { return m_name; }
 	double frame_hz() const override { return m_hz; }
@@ -135,13 +139,7 @@ public:
 		return true;
 	}
 
-	void power_cycle() override
-	{
-		const std::vector<uint8_t> nv = m_board->save_nvram();
-		{ std::lock_guard<std::mutex> l(m_mu); m_queue.clear(); m_arrived.clear(); m_reset_picture = true; }
-		std::string why;
-		power_on(nv, why);
-	}
+	void power_cycle() override { restart_with(m_board->save_nvram()); }
 
 	void run_frame(const uint8_t pressed[3]) override
 	{
@@ -155,11 +153,11 @@ public:
 
 	void set_options(const board_options &o) override
 	{
-		// (the fight switches: the options' own, the clock's start kept in m_cheat.seen)
-		m_cheat.infinite = o.infinite & 3;
-		m_cheat.one_hit = o.one_hit;
-		m_cheat.no_time = o.no_time;
-		m_cheat.ring = std::clamp(o.ring, 0, 2);
+		// (the fight switches: the options' own, the clock's start kept in m_cheats.seen)
+		m_cheats.infinite = o.infinite & 3;
+		m_cheats.one_hit = o.one_hit;
+		m_cheats.no_time = o.no_time;
+		m_cheats.ring = std::clamp(o.ring, 0, 2);
 		// (on the machine's thread, between frames: the next frame update puts the new patches in)
 		const stv::game g = m_game;
 		const bool wide = o.aspect > 4.0 / 3.0 + 1e-6;
@@ -281,7 +279,10 @@ public:
 		for (auto &p : m_recent) rp.push_back(&p);
 		stv::gpu_renderer::smooth_info si;
 		bool drawn = false;
-		if (m_gpu->compose_smooth(g, rp, &si)) drawn = m_smoothing = true;
+		if (m_gpu->compose_smooth(g, rp, &si)) {
+			drawn = m_smoothing = true;
+			if (gpu_times()) { m_gpu_ms += m_gpu->last_timing().gpu_ms; m_gpu_pictures++; }
+		}
 		else if (m_smoothing) { m_smoothing = false; m_gpu->compose(m_recent.back()); drawn = true; }   // (a scene change, or no 3D)
 		if (note) {
 			char t[160];
@@ -317,6 +318,13 @@ public:
 	size_t frames_waiting() const override { std::lock_guard<std::mutex> l(m_mu); return m_queue.size(); }
 
 private:
+	// off and on again with this NVRAM: the picture side's frames dropped and its framebuffers cleared
+	void restart_with(const std::vector<uint8_t> &nv)
+	{
+		{ std::lock_guard<std::mutex> l(m_mu); m_queue.clear(); m_arrived.clear(); m_reset_picture = true; }
+		std::string why;
+		power_on(nv, why);
+	}
 	// the EEPROM's arcade settings as the host asked (set_arcade), and free play (set_free_play), into the image `nv`
 	void write_arcade(std::vector<uint8_t> &nv)
 	{
@@ -364,7 +372,17 @@ private:
 	void read_arcade()
 	{
 		std::vector<int> v;
-		if (!stv::settings_read(m_game, m_board->save_nvram(), v) || v.size() != size_t(KS_COUNT)) v.clear();
+		const std::vector<uint8_t> nv = m_board->save_nvram();
+		if (!stv::settings_read(m_game, nv, v)) v.clear();
+		// VF Remix keeps the BIOS region it wrote its record under beside it (EEPROM byte 0x1E) and, finding another at
+		// boot, plays in that region's language (Japanese in Japan, else English) whatever is stored (docs/cheats.md):
+		// the language it shows, then, not the stored one (written back with the region at the next write)
+		const int lang = stv::arcade_setting_index(m_game, "language");
+		if (m_game == stv::game::vfremix && lang >= 0 && nv.size() > 0x1E && !v.empty()) {
+			const int region = stv::bios_region(*m_board);
+			if (region > 0 && nv[0x1E] != region) v[size_t(lang)] = region == 1 ? 0 : 1;
+		}
+		if (m_game == stv::game::vfkids && v.size() != size_t(KS_COUNT)) v.clear();
 		std::lock_guard<std::mutex> l(m_arcade_mu);
 		m_arcade_now = std::move(v);
 	}
@@ -396,7 +414,7 @@ private:
 			m_backdrop.apply(bd);
 			m_fixes.apply(bd);
 			m_attract.apply(bd);
-			stv::fight_cheats(bd, m_cheat);   // (Cheats > Fight switches: in a round being fought only)
+			stv::fight_cheats(bd, m_cheats);   // (Cheats > Fight switches: in a round being fought only)
 			if (m_updates % 60 == 20 && !m_quiet) read_arcade();   // (the arcade settings, as the test menu may have changed them)
 			if (m_quiet) return;   // (power_on's first frames for a fresh EEPROM: no picture)
 			uint8_t w[7] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
@@ -425,6 +443,7 @@ private:
 			// the HUD kept in the 4:3 middle (the renderer's own rule: NBGs fixed to the screen across); the wings beside
 			// the full-screen panels (select, title, logos) are the renderer's default, as in the ST-V repo's player
 			m_gpu->set_hud_layers(-1);
+			m_gpu->set_wait(gpu_times());   // (tests: each picture's GPU work waited for, and timed)
 			m_gpu->set_3d(m_pic.use_3d);
 			m_gpu->set_sharp(m_pic.sharp);
 			m_gpu->set_edge_aa(m_pic.edge_aa);
@@ -443,6 +462,10 @@ private:
 		}
 	}
 
+	// tests: STV_GPU_TIMES=1 waits for each picture's GPU work and logs its mean time at the end
+	static bool gpu_times() { static const bool on = getenv("STV_GPU_TIMES") != nullptr; return on; }
+	double m_gpu_ms = 0;
+	uint64_t m_gpu_pictures = 0;
 	const stv::game m_game;
 	const char *const m_name;
 	stv::romset::result m_rom;
@@ -473,7 +496,7 @@ private:
 	std::vector<int> m_arcade_now, m_arcade_pending;
 	bool m_free_set = false, m_free_on = false;
 	int32_t m_kept = -1;
-	stv::cheat_options m_cheat;
+	stv::cheat_options m_cheats;
 	std::atomic<bool> m_quiet{ false };   // (power_on's frames for a fresh EEPROM: unseen, unheard)
 	// smooth motion (the window's thread)
 	game_clock m_clock;
