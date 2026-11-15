@@ -193,6 +193,21 @@ T(UPD_OUT_HELP, "Opens its page on GitHub in your browser, where you download it
 T(UPD_TOAST, "Version {v} is out. Get it from the menu.")   // (a note once, over the game, at the start)
 T(G_UPDATES, "Check for updates")   // Game > Check for updates: On / Off
 T(G_UPDATES_HELP, "Once a day at the start, asks GitHub whether a newer version is out and says so in the menu. It never downloads or installs anything. Off: no request at all.")
+T(G_VERSION, "Version")   // Game > Version: which game, Virtua Fighter 2 or Virtua Fighter Kids (the games' names aren't translated)
+T(G_VERSION_HELP, "Virtua Fighter 2 (Model 2, 1994) or Virtua Fighter Kids (ST-V, 1996). Each keeps its own settings and saves. Changing it starts the game again.")
+T(G_SWITCH_Q, "Play {game}?")   // (a page's name: the switch asked; {game}: a game's name)
+T(G_SWITCH_RESTART, "Switch and restart")
+T(G_SWITCH_RESTART_HELP, "Saves everything and starts the game again as {game}.")
+T(G_STAY_IN, "Keep playing {game}.")
+T(CANCEL, "Cancel")
+T(G_ADD_KIDS, "Add Virtua Fighter Kids")   // (Game: when its files aren't there)
+T(G_ADD_KIDS_HELP, "Virtua Fighter Kids, the ST-V version: choose your MAME sets stvbios.zip and vfkids.zip (both, or vfkids.zip with stvbios.zip beside it). They're copied into the ROM folder, and the game starts again as Kids.")
+T(G_CHOOSING, "Choosing...")   // (the row's value while the file picker is open)
+T(G_ADD_NO_PICKER, "No file picker here: put stvbios.zip and vfkids.zip in the ROM folder, beside vf2.zip, and start the game again.")
+T(G_ADD_NOT_KIDS, "Not added: {why}")   // ({why}: what's wrong with the files, in English)
+T(G_ADD_NO_COPY, "Couldn't copy it: {why}")
+T(G_START_AGAIN, "Start the game again to play the version you chose.")   // (a box: the game couldn't start itself again)
+T(G_SWITCH_NOT_ONLINE, "Not while playing online: stop it first.")   // (a notice: Version or Add asked for with anything online on)
 
 // ---- Arcade settings (the arcade's own test menu's) ----
 T(P_ARCADE, "Arcade settings: a change restarts the game when the menu closes")   // (the page's name: one line over its rows)
@@ -834,3 +849,15 @@ T(FAIL_VIDEO, "Couldn't start the video: {why}")   // ({why}: SDL's words, in En
 T(FAIL_WINDOW, "Couldn't open the window: {why}")
 T(FAIL_GRAPHICS, "Couldn't start the graphics: {why}")
 T(FAIL_PICTURE, "Couldn't make the picture: {why}")
+// Virtua Fighter Kids' menu (kids.cpp): its own helps where VF2's say more than it has
+T(KD_DISPLAY_HELP, "Picture shape, fullscreen, render scale, the backdrop, V-Sync and the frame rate.")
+T(KD_SOUND_HELP, "The volume.")
+T(KD_GAME_HELP, "Version, language, play style, the service menu, reset and the log file.")
+T(D_BACKDROP, "Backdrop")   // Display > Backdrop (Kids): how far the scenery behind the ring turns with the camera
+T(D_BACKDROP_HELP, "Turns with the camera: the scenery turns as far as the floor and the fighters do, as a distant backdrop would. Arcade: as the arcade drew it, about a third as far.")
+T(D_BACKDROP_CAMERA, "Turns with the camera")
+T(D_BACKDROP_ARCADE, "Arcade")
+T(KD_PLAY_STYLE_HELP, "PC: Start puts in a credit and starts, so there's nothing to pay. Arcade: coins and credits, like the real cabinet: Start needs a credit, and Coin adds one (5 and 6, or set it in Controls).")
+T(KD_SERVICE_HELP, "The ST-V's own test menu: the game's settings (difficulty, rounds and more), input and sound tests, bookkeeping. 9 moves, F2 selects. Choose EXIT to come back.")
+T(KD_FILES_GONE, "Virtua Fighter Kids' files, stvbios.zip and vfkids.zip, aren't in {folder}. Virtua Fighter 2 starts instead: Game > Add Virtua Fighter Kids adds them.")
+T(KD_FAIL, "Virtua Fighter Kids couldn't start: {why}")   // ({why}: in English)

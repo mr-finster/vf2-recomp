@@ -1,7 +1,8 @@
 // What the hosts share: VF2's (main.cpp) and Virtua Fighter Kids' (kids.cpp, Game > Version). Moved here from
 // main.cpp as they were: the message boxes, the render scales and picture shapes, the program's folder, sticks SDL
 // doesn't know and the player's pad mappings, the saves written whole, and settings.ini. Each file that includes it
-// has its own copy (an unnamed namespace, as they had in main.cpp).
+// has its own copy (an unnamed namespace, as they had in main.cpp). Added with Kids: the game played (settings' game),
+// its backdrop setting, a file copied whole, and the game started again in place (relaunch, VF1's and VF3's).
 #pragma once
 #include "version.h"      // VF2_VERSION, VF2_DATE, VF2_COMMIT (made by the Makefile from git)
 #include "online.h"
@@ -12,8 +13,19 @@
 #include <SDL3/SDL.h>
 #ifdef _WIN32
 #include <io.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>         // (relaunch: CreateProcessW)
 #else
 #include <unistd.h>
+#endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>     // (_NSGetExecutablePath: relaunch)
+#include <spawn.h>           // (posix_spawn: relaunch, the app opened again by macOS)
 #endif
 #include <algorithm>
 #include <cerrno>
@@ -25,6 +37,10 @@
 #include <set>
 #include <string>
 #include <vector>
+
+#if !defined(_WIN32)
+extern char **environ;
+#endif
 
 namespace {
 
@@ -297,6 +313,10 @@ struct settings
 	bool update_check = true;
 	int64_t update_checked = 0;
 	std::string update_tag, update_url, update_seen;
+	// Game > Version: the game the next start plays, "" Virtua Fighter 2, "kids" Virtua Fighter Kids (--game picks one
+	// run's). VF2's settings.ini only; written only when it's Kids, so VF2's file is as before otherwise
+	std::string game;
+	bool backdrop_turns = true;   // (Kids' settings.ini) Display > Backdrop: the scenery turns with the camera; off, as the arcade
 
 	void load(const std::string &path)
 	{
@@ -394,6 +414,8 @@ struct settings
 			if (auto it = kv.find(p ? "random_p2" : "random_p1"); it != kv.end()) random_player[p] = trimmed(it->second) == "normal" ? std::string() : trimmed(it->second);
 			if (auto it = kv.find(p ? "random_p2_name" : "random_p1_name"); it != kv.end()) random_named[p] = trimmed(it->second);
 		}
+		if (auto it = kv.find("game"); it != kv.end()) game = trimmed(it->second) == "kids" ? "kids" : "";
+		flag("backdrop_turns", backdrop_turns);
 		flag("random_opponents", random_cpu);
 		num("infinite_energy", infinite_energy, 0, 3);
 		flag("one_hit_ko", one_hit_ko);
@@ -520,6 +542,8 @@ struct settings
 		if (!gpu3d_failed.empty()) fprintf(f, "gpu_3d_failed = %s\n", gpu3d_failed.c_str());
 		if (!gpu3d_failed.empty() || !auto3d.empty()) fprintf(f, "gpu_learnt_build = %s\n", BUILD);
 		if (!roms_folder.empty()) fprintf(f, "roms_folder = %s\n", roms_folder.c_str());
+		if (!game.empty()) fprintf(f, "game = %s\n", game.c_str());
+		if (!backdrop_turns) fprintf(f, "backdrop_turns = 0\n");
 		fprintf(f, "online_name = %s\nonline_delay = %d\nonline_connection = %d\nonline_port = %d\n", online.name.c_str(), online.delay,
 				online.show_connection, online.port);
 		if (!online.address.empty()) fprintf(f, "online_address = %s\n", online.address.c_str());
@@ -539,5 +563,92 @@ struct settings
 		return false;
 	}
 };
+
+// A file copied whole: to a temporary name, then renamed (std::filesystem::copy_file left an empty
+// file in Valve's container on a shared folder, and a cut-short copy mustn't look like a set)
+static bool copy_whole(const std::filesystem::path &from, const std::filesystem::path &to, std::string &why)
+{
+	FILE *in = fopen(from.string().c_str(), "rb");
+	if (!in) { why = "can't read " + from.string(); return false; }
+	const std::filesystem::path tmp = to.string() + ".tmp";
+	FILE *out = fopen(tmp.string().c_str(), "wb");
+	if (!out) { fclose(in); why = "can't write " + tmp.string(); return false; }
+	std::vector<char> buf(1 << 20);
+	bool ok = true;
+	for (size_t n; (n = fread(buf.data(), 1, buf.size(), in)) > 0;)
+		if (fwrite(buf.data(), 1, n, out) != n) { ok = false; break; }
+	ok = ok && !ferror(in);
+	fclose(in);
+	ok = (fclose(out) == 0) && ok;
+	if (ok) ok = replace_file(to.string(), tmp.string());
+	else { std::error_code ec; std::filesystem::remove(tmp, ec); }
+	if (!ok) why = "couldn't write " + to.string();
+	return ok;
+}
+
+// The game started again, in place (Game > Version: the other game), after everything's saved and closed: the same
+// program and arguments, without --game (the version just chosen in the menu is the one the next start plays). Linux:
+// this process becomes the new one (execv); a Mac app: opened again by macOS (open -n); Windows: a new process, then
+// this one ends. False if it couldn't (the player is told to start it again). VF1's, from VF3's Team Battle.
+[[maybe_unused]] bool relaunch(int argc, char **argv)
+{
+	std::vector<char *> kept;
+	for (int i = 0; i < argc; i++) {
+		if (i > 0 && !strcmp(argv[i], "--game")) { i++; continue; }
+		if (i > 0 && !strncmp(argv[i], "--game=", 7)) continue;
+		kept.push_back(argv[i]);
+	}
+	argc = int(kept.size());
+	kept.push_back(nullptr);
+	argv = kept.data();
+	(void)argc; (void)argv;
+#ifdef _WIN32
+	wchar_t exe[32768];
+	const DWORD n = GetModuleFileNameW(nullptr, exe, 32768);
+	if (n == 0 || n >= 32768) return false;
+	STARTUPINFOW si{};
+	si.cb = sizeof si;
+	PROCESS_INFORMATION pi{};
+	std::wstring cmd = GetCommandLineW();
+	for (const wchar_t *g : { L" --game=vf2", L" --game=kids", L" --game vf2", L" --game kids" })
+		for (size_t at; (at = cmd.find(g)) != std::wstring::npos && (at + wcslen(g) == cmd.size() || cmd[at + wcslen(g)] == L' ');)
+			cmd.erase(at, wcslen(g));
+	if (!CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return false;
+	CloseHandle(pi.hThread);
+	CloseHandle(pi.hProcess);
+	return true;
+#elif defined(__ANDROID__)
+	return false;   // (no second game on a phone)
+#else
+	std::string exe;
+#ifdef __APPLE__
+	uint32_t size = 0;
+	_NSGetExecutablePath(nullptr, &size);
+	exe.resize(size);
+	if (_NSGetExecutablePath(exe.data(), &size) != 0) return false;
+	exe.resize(strlen(exe.c_str()));
+	// The app: opened again by macOS as a new instance (open -n), as the Finder opens it, and this one ends. execv
+	// here made a process macOS doesn't take for an app in front (VF3's finding: its task policy refused, and it ran
+	// throttled)
+	if (const size_t app = exe.find(".app/Contents/MacOS/"); app != std::string::npos) {
+		const std::string bundle = exe.substr(0, app + 4);
+		std::vector<std::string> args = { "open", "-n", bundle };
+		if (argc > 1) { args.push_back("--args"); for (int i = 1; i < argc; i++) args.push_back(argv[i]); }
+		std::vector<char *> av;
+		for (auto &a : args) av.push_back(a.data());
+		av.push_back(nullptr);
+		pid_t pid = 0;
+		return posix_spawn(&pid, "/usr/bin/open", nullptr, nullptr, av.data(), environ) == 0;
+	}
+#else
+	std::error_code ec;
+	exe = std::filesystem::read_symlink("/proc/self/exe", ec).string();
+	if (ec) exe = argv[0];
+#endif
+	fflush(stderr);
+	execv(exe.c_str(), argv);   // (returns only if it failed)
+	return false;
+#endif
+}
 
 } // namespace

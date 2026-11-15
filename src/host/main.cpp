@@ -5,8 +5,11 @@
 //
 //   vf2 [vf2.zip] [--arcade] [--fullscreen | --window] [--no-sound] [--music N] [--effects N]
 //       [--volume N] [--scale N] [--aspect fit|4:3|16:10|16:9|21:9] [--show-boot] [--no-scene-sync]
-//       [--interp] [--roms <folder>]
+//       [--interp] [--roms <folder>] [--game vf2|kids]
 //       [--host [--port N] | --join ADDRESS[:PORT]]   (online by address: a LAN or a VPN, as Online > Play by address)
+//
+// --game kids plays Virtua Fighter Kids (the ST-V board, src/host/kids.h) for this run, --game vf2 Virtua Fighter 2;
+// without it, the one Game > Version chose last (settings.ini's game). Not on Android.
 //
 // The game's i960 code is recompiled to native code from the player's ROM as it starts (src/rec,
 // tens of milliseconds); --interp (or VF2_INTERP=1) runs it on MAME's interpreter instead, the
@@ -196,6 +199,8 @@
 //   VF2_TEST_RAM_DUMP=d  the game's work RAM to d/ram_<frame>.bin every 10 game frames (tests: finding a place)
 //   VF2_TEST_POKE=a=v@f  the work RAM's byte a (hex, from 0x500000) set to v (hex) at game frame f (tests)
 //   VF2_TEST_CHIME_WAV=f the match found chime's sound (the game's coin, made at the start) to f, a .wav
+//   VF2_TEST_ADD_KIDS=a.zip,b.zip  Game > Add Virtua Fighter Kids' file picker answering with these at pass 60
+//                        (Kids' own test variables: src/host/kids.cpp)
 #include "version.h"      // VF2_VERSION, VF2_DATE (made by the Makefile from git)
 #include "update_check.h"
 #include "../machine/model2a.h"
@@ -257,6 +262,10 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include <tuple>
 #include <vector>
 #include "host_common.h"   // (what VF2's host and Virtua Fighter Kids' share: settings.ini, the saves, sticks SDL doesn't know)
+#if !defined(__ANDROID__)
+#include "kids.h"          // (Game > Version's other game: Virtua Fighter Kids, on the ST-V board; not on a phone)
+#define VF2_KIDS 1
+#endif
 #ifdef _WIN32
 #include <io.h>
 #define isatty _isatty
@@ -864,6 +873,7 @@ int main(int argc, char **argv)
 	bool arg_arcade = false, sound = true, show_boot = false, no_scene_sync = false, arg_interp = false;
 	int arg_music = -1, arg_effects = -1, arg_volume = -1, arg_scale = 0, arg_aspect = -1, arg_full = -1;
 	std::string arg_roms;   // --roms <folder>: where the player's vf2.zip is (over VF2_ROMS and settings.ini's roms_folder)
+	std::string arg_game;   // --game vf2|kids: this run's game, whatever Game > Version remembers (kids.h)
 	// Playing by address from the command line (a LAN, a VPN): --host waits for a player, --join ADDRESS joins one;
 	// --port N the host's UDP port (7700); as Online > Play by address, started as the game is up
 	bool arg_host = false;
@@ -876,6 +886,11 @@ int main(int argc, char **argv)
 		else if (a == "--roms" && i + 1 < argc) arg_roms = argv[++i];
 		else if (a.rfind("--roms=", 0) == 0) arg_roms = a.substr(7);
 		else if (a == "--interp") arg_interp = true;   // MAME's i960 interpreter instead of the recompiled code
+		else if (a == "--game" || a.rfind("--game=", 0) == 0) {
+			const std::string v = a == "--game" ? (i + 1 < argc ? argv[++i] : "") : a.substr(7);
+			if (v == "vf2" || v == "kids" || v == "vfkids") arg_game = v == "vf2" ? "vf2" : "kids";
+			else { fprintf(stderr, "--game %s: vf2 (Virtua Fighter 2) or kids (Virtua Fighter Kids)\n", v.c_str()); return 2; }
+		}
 		else if (a == "--fullscreen") arg_full = 1;
 		else if (a == "--window") arg_full = 0;
 		else if (a == "--no-sound") sound = false;
@@ -1029,6 +1044,9 @@ int main(int argc, char **argv)
 	const bool fullscreen = cfg.fullscreen;
 
 	romset::result roms;
+#ifdef VF2_KIDS
+	kids::start kids_start;   // (where Virtua Fighter Kids' files and data are: empty data, not offered, for a zip named on the command line)
+#endif
 	if (players) {
 		// the player's ROM folder: the command line's, else VF2_ROMS, else settings.ini's
 		std::string roms_folder, from;
@@ -1047,6 +1065,20 @@ int main(int argc, char **argv)
 #endif
 		if (!roms_folder.empty()) fprintf(stderr, "ROM folder (%s): %s\n", from.c_str(), roms_folder.c_str());
 		else fprintf(stderr, "ROM folder: %s\n", (std::filesystem::path(data) / "roms").string().c_str());
+#ifdef VF2_KIDS
+		// Game > Version (or --game for this run): Virtua Fighter Kids, on a board and a host of its own (kids.h). Its
+		// files gone: Virtua Fighter 2 this time. (Not for a link, --host or --join: online play is VF2's for now, and a
+		// link that comes while Kids runs starts VF2 by itself: Kids isn't the copy links are handed to.)
+		kids_start = { data, roms_folder, find_assets(data), argc, argv, arg_scale, arg_aspect, arg_full };
+		if ((arg_game.empty() ? cfg.game : arg_game) == "kids" && arg_link.empty() && !arg_host && arg_join.empty()) {
+			links::stopped(data);
+			const int r = kids::run(kids_start);
+			if (r != kids::PLAY_VF2) return r;
+			fprintf(stderr, "Virtua Fighter 2 this time\n");
+			cfg.game.clear();   // (kids.cpp has put VF2's settings.ini back to VF2: this run's saves keep it so)
+			links::running(data);
+		}
+#endif
 		std::string first_link;   // (a link that came while the ROM was being chosen: a Mac's, the app started by it)
 		if (!first_launch(data, roms_folder, roms, first_link)) return hidden ? 1 : 0;   // (a test run without the game: an error)
 		if (arg_link.empty() && !first_link.empty()) arg_link = first_link;
@@ -3252,6 +3284,17 @@ int main(int argc, char **argv)
 		p.items.push_back(back_item());
 		return p;
 	};
+#ifdef VF2_KIDS
+	// Game > Version: the program started again as it quits, the other game (Virtua Fighter Kids: kids.h)
+	bool restart = false;
+	// (Kids' files there: Version offered; else Add Virtua Fighter Kids, whose file picker answers on its own thread:
+	// what it wrote is read once done is set)
+	const bool kids_ready = !kids_start.data.empty() && !kids::find_files(kids_start).empty();
+	struct zip_pick { std::atomic<bool> done{ false }; bool failed = false; std::vector<std::string> files; };
+	std::unique_ptr<zip_pick> add_pick;
+	std::string add_error;
+	std::function<bool()> online_busy = [] { return g_match_board; };   // (anything online on: no switch. Set once online play is made, below)
+#endif
 	auto game_page = [&] {
 		menu_page p{ tr::P_GAME, "", {} };
 		p.items.push_back({ tr::G_LANGUAGE, tr::G_LANGUAGE_HELP,
@@ -3275,6 +3318,48 @@ int main(int argc, char **argv)
 			auto flip = [&] { cfg.update_check = !cfg.update_check; cfg_dirty = true; if (menus_relabelled) menus_relabelled(); };
 			p.items.push_back({ tr::G_UPDATES, tr::G_UPDATES_HELP, [&] { return on_off(cfg.update_check); }, [flip](int) { flip(); }, flip });
 		}
+#ifdef VF2_KIDS
+		// Version: the other game, Virtua Fighter Kids (its files there), asked first: the switch starts the program
+		// again in it. Not with anything online on. Without its files: Add Virtua Fighter Kids, which asks for them
+		if (kids_ready) {
+			auto ask = [&] {
+				if (online_busy()) { menu.toast(tr::G_SWITCH_NOT_ONLINE); return; }
+				menu_page q{ tr::fill(tr::G_SWITCH_Q, { { "game", "Virtua Fighter Kids" } }), "", {} };
+				q.items.push_back({ tr::G_SWITCH_RESTART, tr::fill(tr::G_SWITCH_RESTART_HELP, { { "game", "Virtua Fighter Kids" } }), {}, {},
+					[&] {
+						cfg.game = "kids";
+						cfg_dirty = true;
+						fprintf(stderr, "Game > Version: Virtua Fighter Kids, the game starts again\n");
+						restart = true;
+						running = false;
+					} });
+				q.items.push_back({ tr::CANCEL, tr::fill(tr::G_STAY_IN, { { "game", "Virtua Fighter 2" } }), {}, {}, [&] { menu.pop(); } });
+				q.start = 1;   // (Cancel: a press too many changes nothing)
+				menu.push(q);
+			};
+			p.items.push_back({ tr::G_VERSION, tr::G_VERSION_HELP, [] { return std::string("Virtua Fighter 2"); }, [ask](int) { ask(); }, ask });
+		} else if (!kids_start.data.empty()) {
+			p.items.push_back({ tr::G_ADD_KIDS, tr::G_ADD_KIDS_HELP,
+				[&] { return add_pick ? std::string(tr::G_CHOOSING) : std::string("vfkids.zip"); }, {},
+				[&] {
+					if (add_pick) return;
+					if (online_busy()) { menu.toast(tr::G_SWITCH_NOT_ONLINE); return; }
+					add_error.clear();
+					add_pick = std::make_unique<zip_pick>();
+					static std::string filter_name;   // (kept: the dialog reads it later)
+					filter_name = tr::G_ZIP_FILTER;
+					static SDL_DialogFileFilter filters[] = { { "", "zip" } };
+					filters[0].name = filter_name.c_str();
+					SDL_ShowOpenFileDialog([](void *ud, const char *const *list, int) {
+						auto *c = static_cast<zip_pick *>(ud);
+						if (!list) c->failed = true;
+						else for (; *list; list++) c->files.push_back(*list);
+						c->done.store(true, std::memory_order_release);
+					}, add_pick.get(), win, filters, 1, nullptr, true);   // (both zips at once, or vfkids.zip with stvbios.zip beside it)
+				} });
+			p.items.back().below = [&] { return add_error; };   // (why the last try didn't add it: under the row, whole)
+		}
+#endif
 		p.items.push_back(back_item());
 		return p;
 	};
@@ -3848,6 +3933,9 @@ int main(int argc, char **argv)
 	online.set_room2_file(data + "/room2.txt");   // (a Rooms 2 room's membership: taken back after a crash, within 30 s)
 	if (const char *r = getenv("VF2_ROOM2_READY")) online.room2_test_ready = r;
 	if (const char *r = getenv("VF2_ROOM2_REGATHER_S")) online.room2_regather_ms = std::max(5.0, atof(r)) * 1000;
+#ifdef VF2_KIDS
+	online_busy = [&] { return online.phase() != Online::Phase::off || g_match_board; };
+#endif
 	std::vector<uint8_t> own_backup;
 	uint16_t own_eeprom[64] = {};
 	bool match_on = false, resimmed = false;
@@ -4796,6 +4884,30 @@ int main(int argc, char **argv)
 				menu.push(online_page());
 			}
 		}
+#ifdef VF2_KIDS
+		// (tests: VF2_TEST_ADD_KIDS=a.zip,b.zip: Game > Add Virtua Fighter Kids' picker answering with those, at pass 60)
+		if (static const char *t = getenv("VF2_TEST_ADD_KIDS"); t && pass == 60 && !add_pick && !kids_start.data.empty()) {
+			add_pick = std::make_unique<zip_pick>();
+			for (std::string all = std::string(t) + ","; !all.empty(); all.erase(0, all.find(',') + 1))
+				if (const std::string f = all.substr(0, all.find(',')); !f.empty()) add_pick->files.push_back(f);
+			add_pick->done = true;
+		}
+		if (add_pick && add_pick->done.load(std::memory_order_acquire)) {   // (Game > Add Virtua Fighter Kids: the zips chosen)
+			if (add_pick->failed) add_error = tr::G_ADD_NO_PICKER;
+			else if (!add_pick->files.empty()) {
+				add_error = kids::add_files(kids_start, add_pick->files);
+				if (add_error.empty()) {
+					fprintf(stderr, "Game > Add Virtua Fighter Kids: its files copied to %s; the game starts again in it\n", kids::copy_to(kids_start).c_str());
+					cfg.game = "kids";
+					cfg_dirty = true;
+					restart = true;
+					running = false;
+				} else fprintf(stderr, "Game > Add Virtua Fighter Kids: %s\n", add_error.c_str());
+			}
+			add_pick.reset();
+			menu.refresh();
+		}
+#endif
 		static const char *test_host_room = getenv("VF2_HOST_ROOM"), *test_join_code = getenv("VF2_JOIN_CODE"), *test_random = getenv("VF2_RANDOM");
 		// a link (the command line, a Mac's open-URL event, or handed over by another copy): once the game's up, into
 		// the room or the match, as Online > Enter code (only the link's own form: links::parse)
@@ -6096,5 +6208,11 @@ int main(int argc, char **argv)
 	g3.dev.reset();   // (the GPU's 3D before the renderer whose device it may share)
 	marker_done(true);
 	SDL_Quit();
+#ifdef VF2_KIDS
+	if (restart && !relaunch(argc, argv)) {   // (Game > Version: the other game)
+		fprintf(stderr, "couldn't start the game again: the player starts it\n");
+		message_box(SDL_MESSAGEBOX_INFORMATION, "Virtua Fighter 2", tr::G_START_AGAIN);
+	}
+#endif
 	return 0;
 }
