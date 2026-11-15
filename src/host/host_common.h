@@ -10,6 +10,7 @@
 #include "controls.h"
 #include "crt_colours.h"
 #include "update_check.h"
+#include "menu.h"
 #include <SDL3/SDL.h>
 #ifdef _WIN32
 #include <io.h>
@@ -571,6 +572,224 @@ struct settings
 		if (!said) fprintf(stderr, "couldn't save the settings to %s\n", path.c_str());
 		said = true;
 		return false;
+	}
+};
+
+// Set up buttons: each of the game's controls asked for in turn, read from the pad's own joystick (its buttons,
+// hats and axes as they are, not through its mapping), and a mapping made of them for its GUID (as SDL's database's):
+// the directions the d-pad, Guard Punch Kick X A B (the Pad buttons' defaults, set back to them) and Start, Menu on
+// View (the menu's own button, tapped), the buttons left over Y RB LB RT (the combinations' defaults: Guard + Punch,
+// Punch + Kick, Guard + Kick, all three) and the rest, a pad's left stick kept where it rests in the middle and
+// wasn't pressed for something else. Kept in settings.ini (pad_mapping), so a DirectInput stick's own layout,
+// whatever it is, works from then on. Esc stops; Delete skips one (a stick without it); 10 s with nothing pressed
+// stops too.
+// (VF2's, moved here from main.cpp as it was, for Kids' Controls too: each host makes one over its menu, settings and pads,
+// and calls poll() each pass of its loop)
+struct pad_setup
+{
+	static constexpr struct { const char *name, *target; int action; } SETUP_STEPS[] = {
+		{ "Up", "dpup", -1 }, { "Down", "dpdown", -1 }, { "Left", "dpleft", -1 }, { "Right", "dpright", -1 },
+		{ "Guard", "x", C_GUARD }, { "Punch", "a", C_PUNCH }, { "Kick", "b", C_KICK },
+		{ "Start", "start", C_START }, { "Menu (View or Select; Start again if it has none)", "back", -1 } };
+	static constexpr int N_SETUP = int(sizeof SETUP_STEPS / sizeof SETUP_STEPS[0]);
+	static constexpr int SETUP_START = N_SETUP - 2, SETUP_FIRST_BUTTON = 4;   // (Start's step, Menu after it; Guard's the first button's)
+	static_assert(N_SETUP == 9, "SETUP_START, SETUP_FIRST_BUTTON and the Pad buttons' CODE follow SETUP_STEPS");
+	game_menu &menu;
+	settings &cfg;
+	bool &cfg_dirty;
+	SDL_Gamepad **pads;   // (the host's two)
+	int player = -1;            // the player whose pad's being set up (-1: none)
+	SDL_Joystick *joy = nullptr;
+	int step = 0;
+	bool wait_release = true;   // (the press before, or the button that chose Set up buttons, let go first)
+	uint64_t since = 0;         // (SDL_GetTicks: the prompt's, for its time out)
+	bool skip = false;          // (Delete: this one skipped)
+	std::vector<std::string> got;   // each prompt's input, as a mapping has it ("b3", "h0.1", "-a1"; empty: skipped)
+	std::vector<Sint16> rest;   // the axes as they were at the start (a trigger's rest is one end)
+	std::string orig;           // the pad's mapping before (what of it isn't pressed for something else is kept)
+	void end()
+	{
+		if (joy) SDL_CloseJoystick(joy);
+		joy = nullptr;
+		player = -1;
+	}
+	void prompt()
+	{
+		const int p = player;
+		static const tr::text SETUP_NAMES[] = { tr::CTL_UP, tr::CTL_DOWN, tr::CTL_LEFT, tr::CTL_RIGHT, tr::CTL_GUARD, tr::CTL_PUNCH, tr::CTL_KICK,
+			tr::CTL_START, tr::SETUP_MENU_STEP };
+		static_assert(sizeof SETUP_NAMES / sizeof SETUP_NAMES[0] == N_SETUP, "a name for each of SETUP_STEPS");
+		menu.capture(tr::fill(tr::SETUP_PRESS, { { "button", SETUP_NAMES[step] }, { "player", std::to_string(p + 1) }, { "n", std::to_string(step + 1) }, { "of", std::to_string(N_SETUP) } }),
+			[this](const SDL_Event &e) {   // (the pad's own events are swallowed meanwhile: what counts is read below)
+				if (e.type == SDL_EVENT_KEY_DOWN && (e.key.scancode == SDL_SCANCODE_DELETE || e.key.scancode == SDL_SCANCODE_BACKSPACE)) skip = true;
+				return false;
+			},
+			[this] { end(); fprintf(stderr, "set up buttons: stopped\n"); });
+	}
+	void start(int p)
+	{
+		if (!pads[p]) { menu.toast(tr::SETUP_NO_PAD); return; }
+		end();
+		joy = SDL_OpenJoystick(SDL_GetGamepadID(pads[p]));   // (a reference of its own: pads are opened again as they come and go)
+		if (!joy) { menu.toast(tr::SETUP_UNREADABLE); return; }
+		player = p;
+		step = 0;
+		wait_release = true;
+		skip = false;
+		since = SDL_GetTicks();
+		got.clear();
+		rest.clear();
+		if (char *om = SDL_GetGamepadMapping(pads[p])) { orig = om; SDL_free(om); } else orig.clear();
+		for (int a = 0; a < SDL_GetNumJoystickAxes(joy); a++) rest.push_back(SDL_GetJoystickAxis(joy, a));
+		fprintf(stderr, "set up buttons: player %d, %s (%s): %d buttons, %d hats, %d axes\n", p + 1, SDL_GetJoystickName(joy),
+		        joystick_guid(SDL_GetJoystickID(joy)).c_str(), SDL_GetNumJoystickButtons(joy), SDL_GetNumJoystickHats(joy),
+		        SDL_GetNumJoystickAxes(joy));
+		prompt();
+	}
+	bool forget_mapping(const std::string &guid)   // (settings.ini's pad_mapping for that GUID: true if there was one)
+	{
+		auto &all = cfg.pad_mappings;
+		const size_t was = all.size();
+		all.erase(std::remove_if(all.begin(), all.end(), [&](const std::string &o) { return o.compare(0, o.find(','), guid) == 0; }), all.end());
+		return all.size() != was;
+	}
+	void finish()
+	{
+		SDL_Joystick *j = joy;
+		const int p = player;
+		const std::string guid = joystick_guid(SDL_GetJoystickID(j));
+		std::string m = guid + "," + mapping_name(SDL_GetJoystickName(j)) + ",";
+		std::set<std::string> targets, sources;   // (what's mapped, and from what: an axis without its sign)
+		auto source = [](std::string v) {   // (an axis's sign and SDL's ~ for one turned round off)
+			if (v.size() > 1 && (v[0] == '+' || v[0] == '-')) v.erase(0, 1);
+			if (!v.empty() && v.back() == '~') v.pop_back();
+			return v;
+		};
+		auto add = [&](const std::string &t, const std::string &v) { m += t + ":" + v + ","; targets.insert(t); sources.insert(source(v)); };
+		for (size_t i = 0; i < got.size(); i++)
+			if (!got[i].empty()) add(SETUP_STEPS[i].target, got[i]);
+		// the pad's own mapping where it doesn't clash: a pad's triggers, sticks and the rest kept as they were
+		for (size_t at = orig.find(',', orig.find(',') + 1); at != std::string::npos && at + 1 < orig.size();) {
+			const size_t end = orig.find(',', at + 1);
+			const std::string f = orig.substr(at + 1, end == std::string::npos ? std::string::npos : end - at - 1);
+			at = end;
+			const size_t colon = f.find(':');
+			if (colon == std::string::npos || f.compare(0, colon, "platform") == 0 || f.compare(0, colon, "crc") == 0) continue;
+			const std::string t = f.substr(0, colon), v = f.substr(colon + 1);
+			if (!targets.count(t) && !sources.count(source(v))) add(t, v);
+		}
+		if (!targets.count("leftx") && !sources.count("a0") && !sources.count("a1") && rest.size() >= 2 &&
+		    std::abs(int(rest[0])) < 8000 && std::abs(int(rest[1])) < 8000) {
+			add("leftx", "a0");
+			add("lefty", "a1");
+		}
+		// (the buttons left over: the combinations' Pad buttons first, Y RB LB RT as player_controls::defaults has them)
+		static const char *const EXTRA[] = { "y", "rightshoulder", "leftshoulder", "righttrigger", "lefttrigger", "misc1", "paddle1", "paddle2", "paddle3", "paddle4" };
+		size_t x = 0;
+		for (int b = 0; b < SDL_GetNumJoystickButtons(j); b++) {
+			if (sources.count("b" + std::to_string(b))) continue;
+			while (x < std::size(EXTRA) && targets.count(EXTRA[x])) x++;
+			if (x == std::size(EXTRA)) break;
+			add(EXTRA[x], "b" + std::to_string(b));
+		}
+		end();
+		menu.end_capture();
+		// (a mapping given before ours with more say, as Steam's SDL_GAMECONTROLLERCONFIG, keeps its place: not taken)
+		const int added = SDL_AddGamepadMapping(m.c_str());
+		char *now = added < 0 ? nullptr : SDL_GetGamepadMappingForGUID(SDL_StringToGUID(guid.c_str()));
+		const std::string body = m.substr(guid.size() + 1, m.size() - guid.size() - 2);   // (the name and the fields, no last comma)
+		const bool taken = now && std::string(now).find(body) != std::string::npos;
+		if (now) SDL_free(now);
+		if (!taken) {
+			fprintf(stderr, "set up buttons: the mapping wasn't taken (%s): %s\n", added < 0 ? SDL_GetError() : "another, from Steam or SDL_GAMECONTROLLERCONFIG, decides", m.c_str());
+			menu.toast(added < 0 ? tr::SETUP_FAILED : tr::SETUP_STEAM);
+			return;
+		}
+		fprintf(stderr, "set up buttons: %s\n", m.c_str());
+		g_stick_guids.erase(guid);   // (the player's own now: an Any pad like any other)
+		forget_mapping(guid);
+		cfg.pad_mappings.push_back(m);
+		// the Pad buttons back on what was pressed for them (each code taken from whatever else had it), for this player
+		// and the other if theirs is the same kind of pad (a mapping is a GUID's: two identical sticks share it)
+		static const int CODE[] = { SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_START };
+		for (int q = 0; q < 2; q++) {
+			if (q != p && !(pads[q] && joystick_guid(SDL_GetGamepadID(pads[q])) == guid)) continue;
+			for (int i = SETUP_FIRST_BUTTON; i <= SETUP_START && i < int(got.size()); i++) {
+				if (got[i].empty()) continue;
+				const int code = CODE[i - SETUP_FIRST_BUTTON];
+				for (int b = C_GUARD; b < C_COUNT; b++) { if (cfg.ctl[q].pad[b] == code) cfg.ctl[q].pad[b] = PAD_NONE; if (cfg.ctl[q].pad2[b] == code) cfg.ctl[q].pad2[b] = PAD_NONE; }
+				cfg.ctl[q].pad[SETUP_STEPS[i].action] = code;
+			}
+		}
+		cfg_dirty = true;
+		menu.refresh();
+		menu.toast(pads[1 - p] && joystick_guid(SDL_GetGamepadID(pads[1 - p])) == guid
+		           ? tr::fill(tr::SETUP_DONE_BOTH, { { "player", std::to_string(p + 1) }, { "other", std::to_string(2 - p) } })
+		           : tr::fill(tr::SETUP_DONE, { { "player", std::to_string(p + 1) } }));
+	}
+	// each pass of the loop while it's on: the joystick's state read (SDL updates it as the events are polled)
+	void poll()
+	{
+		if (player < 0) return;
+		SDL_Joystick *j = joy;
+		if (!menu.capturing() || !SDL_JoystickConnected(j)) {
+			const bool gone = menu.capturing();
+			end();
+			if (gone) { menu.end_capture(); menu.toast(tr::SETUP_DISCONNECTED); }
+			return;
+		}
+		const int nb = SDL_GetNumJoystickButtons(j), nh = SDL_GetNumJoystickHats(j), na = std::min(SDL_GetNumJoystickAxes(j), int(rest.size()));
+		std::string in;   // the first input pressed now, as a mapping has it
+		bool any = false;
+		for (int b = 0; b < nb; b++)
+			if (SDL_GetJoystickButton(j, b)) { any = true; if (in.empty()) in = "b" + std::to_string(b); }
+		for (int h = 0; h < nh; h++) {
+			const Uint8 v = SDL_GetJoystickHat(j, h);
+			if (v == SDL_HAT_CENTERED) continue;
+			any = true;
+			if (in.empty() && (v == SDL_HAT_UP || v == SDL_HAT_RIGHT || v == SDL_HAT_DOWN || v == SDL_HAT_LEFT))   // (not a diagonal)
+				in = "h" + std::to_string(h) + "." + std::to_string(v);
+		}
+		for (int a = 0; a < na; a++) {
+			const int v = SDL_GetJoystickAxis(j, a), d = v - rest[a];
+			if (std::abs(d) > 8000) any = true;
+			if (in.empty() && std::abs(d) > 16000) in = (d < 0 ? "-a" : "+a") + std::to_string(a);
+		}
+		const uint64_t now = SDL_GetTicks();
+		if (wait_release) {
+			if (!any) { wait_release = false; since = now; }
+			else if (now - since > 10000) {   // (a switch that reads as held, or an axis off its rest: never let go)
+				end();
+				menu.end_capture();
+				menu.toast(tr::SETUP_HELD);
+				fprintf(stderr, "set up buttons: something held for 10 s\n");
+			}
+			return;
+		}
+		// (Start again on Menu, its last: skipped, for a pad without one and a player without a keyboard)
+		const bool start_again = step > SETUP_START && !in.empty() && in == got[SETUP_START];
+		if (skip || start_again) { skip = false; in.clear(); }
+		else if (in.empty() || std::find(got.begin(), got.end(), in) != got.end()) {   // (nothing new pressed)
+			if (now - since > 10000) {
+				if (step > SETUP_START) {   // (Start's had: what was pressed kept, Menu left as it was)
+					fprintf(stderr, "set up buttons: Menu not pressed for 10 s: kept as it was\n");
+					got.push_back("");
+					finish();
+					return;
+				}
+				end();
+				menu.end_capture();
+				menu.toast(tr::SETUP_TIMEOUT);
+				fprintf(stderr, "set up buttons: nothing pressed for 10 s\n");
+			}
+			return;
+		}
+		fprintf(stderr, "set up buttons: %s is %s\n", SETUP_STEPS[step].name, in.empty() ? "skipped" : in.c_str());
+		got.push_back(in);
+		wait_release = true;
+		since = now;
+		if (++step == N_SETUP) finish();
+		else prompt();
 	}
 };
 

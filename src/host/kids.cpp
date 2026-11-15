@@ -473,6 +473,7 @@ int run(const start &s)
 
 	// ---- the pads ----
 	SDL_Gamepad *pads[2] = { nullptr, nullptr };
+	bool pads_swapped = false;           // two pads that look alike (same GUID): swapped by hand (Controls > Swap pads, VF2's)
 	SDL_Joystick *test_pad = nullptr;   // (VF2_TEST_PAD's, below)
 	auto guid_of = [](SDL_JoystickID id) { char g[64]; SDL_GUIDToString(SDL_GetGamepadGUIDForID(id), g, sizeof g); return std::string(g); };
 	auto open_pads = [&] {   // (each player's chosen pad if it's there, else the next free one: as VF2's)
@@ -499,6 +500,7 @@ int run(const start &s)
 						}
 			}
 		SDL_free(ids);
+		if (pads_swapped && pads[0] && pads[1]) std::swap(pads[0], pads[1]);
 		for (int p = 0; p < 2; p++) if (pads[p]) fprintf(stderr, "player %d: %s\n", p + 1, SDL_GetGamepadName(pads[p]));
 	};
 	// testing: VF2_TEST_PAD="a@600,start@400,...": a virtual pad, each button held 8 frames from that game frame
@@ -883,7 +885,8 @@ int run(const start &s)
 		p.items.push_back(back_item());
 		return p;
 	};
-	// ---- Controls: each player's pad, keys and pad buttons (as VF2's, without Set up buttons and Swap pads) ----
+	// ---- Controls: each player's pad, keys (two of each, and the button combinations), pad buttons (two of each), Set up
+	// buttons and Swap pads, as VF2's ----
 	auto key_name = [](SDL_Scancode k) { return std::string(k ? SDL_GetScancodeName(k) : "-"); };
 	auto control_name = [](int a) -> std::string {
 		static const tr::text names[C_COUNT] = { tr::CTL_UP, tr::CTL_DOWN, tr::CTL_LEFT, tr::CTL_RIGHT, tr::CTL_GUARD, tr::CTL_PUNCH, tr::CTL_KICK,
@@ -986,20 +989,35 @@ int run(const start &s)
 		pg.items.push_back(back_item());
 		return pg;
 	};
-	auto player_page = [&](int p) {
+	// Set up buttons (host_common.h's pad_setup, VF2's): each of the game's controls asked for in turn, a mapping made of
+	// them for the pad's GUID, kept in Kids' settings.ini
+	pad_setup setup{ menu, cfg, cfg_dirty, pads };
+	auto player_page = [&](int p) {   // (VF2's rows, in its order)
 		menu_page pg{ p ? tr::P_PLAYER_2 : tr::P_PLAYER_1, "", {} };
 		pg.items.push_back({ tr::CTL_PAD, tr::CTL_PAD_HELP, [&, p] { return pad_name(p); }, [&, p](int d) { cycle_pad(p, d); } });
 		pg.items.push_back({ tr::CTL_KEYBOARD, tr::CTL_KEYBOARD_HELP, {}, {}, [&, p] { menu.push(keys_page(p, 0, false)); } });
-		pg.items.push_back({ tr::CTL_PAD_BUTTONS, tr::CTL_PAD_BUTTONS_HELP, {}, {}, [&, p] { menu.push(pad_buttons_page(p, 0)); } });
 		pg.items.push_back({ tr::CTL_KEYBOARD2, tr::CTL_KEYBOARD2_HELP, {}, {}, [&, p] { menu.push(keys_page(p, 1, false)); } });
+		pg.items.push_back({ tr::CTL_PAD_BUTTONS, tr::CTL_PAD_BUTTONS_HELP, {}, {}, [&, p] { menu.push(pad_buttons_page(p, 0)); } });
 		pg.items.push_back({ tr::CTL_PAD_BUTTONS2, tr::CTL_PAD_BUTTONS2_HELP, {}, {}, [&, p] { menu.push(pad_buttons_page(p, 1)); } });
-		pg.items.push_back({ tr::CTL_RESET, tr::CTL_RESET_HELP, {}, {}, [&, p] {
-			const std::string pc = cfg.ctl[p].pad_choice;
-			cfg.ctl[p] = player_controls::defaults(p);
-			cfg.ctl[p].pad_choice = pc;
-			cfg_dirty = true;
-			menu.refresh();
-		} });
+		pg.items.push_back({ tr::CTL_SETUP, tr::CTL_SETUP_HELP, {}, {}, [&, p] { setup.start(p); } });
+		pg.items.push_back({ tr::CTL_RESET, tr::CTL_RESET_HELP, {}, {},
+			[&, p] {
+				// (a pad's set-up buttons forgotten: SDL keeps a mapping for the run, so its own is back next start)
+				// (not while the other player's pad is the same kind: the mapping's theirs too)
+				if (pads[p]) {
+					const std::string g = joystick_guid(SDL_GetGamepadID(pads[p]));
+					if (pads[1 - p] && joystick_guid(SDL_GetGamepadID(pads[1 - p])) == g)
+						menu.toast(tr::CTL_RESET_SAME_KIND);
+					else if (setup.forget_mapping(g))
+						menu.toast(tr::CTL_RESET_FORGOTTEN);
+				}
+				cfg.ctl[p] = player_controls::defaults(p);
+				// the default keys may be the other player's now: take them off there
+				for (auto k : cfg.ctl[p].key)
+					if (k) { for (auto &x : cfg.ctl[1 - p].key) if (x == k) x = SDL_SCANCODE_UNKNOWN; for (auto &x : cfg.ctl[1 - p].key2) if (x == k) x = SDL_SCANCODE_UNKNOWN; }
+				cfg_dirty = true;
+				open_pads();
+			} });
 		pg.items.push_back(back_item());
 		return pg;
 	};
@@ -1007,6 +1025,20 @@ int run(const start &s)
 		menu_page pg{ tr::P_CONTROLS, "", {} };
 		pg.items.push_back({ tr::P_PLAYER_1, tr::CTL_P1_HELP, [&] { return pad_name(0); }, {}, [&] { menu.push(player_page(0)); } });
 		pg.items.push_back({ tr::P_PLAYER_2, tr::CTL_P2_HELP, [&] { return pad_name(1); }, {}, [&] { menu.push(player_page(1)); } });
+		pg.items.push_back({ tr::CTL_SWAP, tr::CTL_SWAP_HELP, {}, {},
+			[&] {
+				auto choice = [&](int q) { return pads[q] ? guid_of(SDL_GetGamepadID(pads[q])) : std::string("none"); };
+				std::string a = choice(0), c = choice(1);
+				if (a == c) {          // alike (same model, Steam Input): swap who holds which
+					pads_swapped = !pads_swapped;
+					std::swap(pads[0], pads[1]);
+					return;
+				}
+				cfg.ctl[0].pad_choice = c;
+				cfg.ctl[1].pad_choice = a;
+				cfg_dirty = true;
+				open_pads();
+			} });
 		pg.items.push_back(back_item());
 		return pg;
 	};
@@ -1125,6 +1157,7 @@ int run(const start &s)
 				}
 			}
 		}
+		setup.poll();   // (Controls > Set up buttons, while it's on: the pad's own joystick read)
 		// the menu (and P) stop the game and its sound
 		const bool stop = menu.is_open() || paused;
 		if (stop != stopped) {
