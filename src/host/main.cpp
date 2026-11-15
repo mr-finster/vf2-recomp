@@ -2371,86 +2371,20 @@ int main(int argc, char **argv)
 		if (aa_now() == 1) memcpy(out.data(), b.data(), out.size() * 4);
 		else aa_into(b, out.data(), size_t(w));
 	};
-	// Screen filters: a picture of the monitor's glass multiplied over the game's, at the window's own
-	// pixels (made again when the picture's size changes). Scanlines darkens between the arcade's 384
-	// lines; CRT adds an aperture grille (red, green and blue stripes) and slightly darker corners.
-	SDL_Texture *glass = nullptr;
-	int glass_w = 0, glass_h = 0, glass_kind = 0;
+	// Screen filters (host_common.h's screen_glass): Scanlines and CRT over the arcade's 384 lines
+	screen_glass glass;
 	// CRT colours, brightness and gamma (crt_colours.h): the game's picture drawn through them as it goes to the window
 	crt::Colours crt_paint;
 	bool crt_on = false;   // (any of them set: the menu says when this renderer can't)
 	auto draw_filter = [&] {
 		SDL_FRect pic;
 		if (!cfg.filter || !SDL_GetRenderLogicalPresentationRect(ren, &pic)) return;
-		// on whole pixels, one of the glass's to each (as VF3's, vf3-recomp #7): the picture's edges can fall between
-		// them (a borderless fullscreen's 1920 x 1081, 4:3: 1441.33 wide from 239.33), and the glass stretched by a
-		// fraction, sampled to the nearest, drew one column twice in the middle (a line down the screen)
-		const float x0 = std::round(pic.x), y0 = std::round(pic.y);
-		const SDL_FRect r{ x0, y0, std::round(pic.x + pic.w) - x0, std::round(pic.y + pic.h) - y0 };
-		const int w = int(r.w), h = int(r.h);
-		if (w < 1 || h < 1) return;
-		if (!glass || w != glass_w || h != glass_h || cfg.filter != glass_kind) {
-			if (glass) SDL_DestroyTexture(glass);
-			glass = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, w, h);
-			if (!glass) return;
-			glass_w = w; glass_h = h; glass_kind = cfg.filter;
-			const bool crt = cfg.filter == 2;
-			// the lines want a couple of pixels each to show: they fade in from 1.5 to 3 per line
-			const float per_line = h / 384.0f;
-			const float depth = (crt ? 0.45f : 0.6f) * std::clamp((per_line - 1.5f) / 1.5f, 0.0f, 1.0f);
-			// The lines are a whole number of screen pixels apart: the picture's lines to the nearest,
-			// so every line looks the same. Sampled at a fraction of a line apart (the Steam Deck's
-			// 800-pixel screen: 2.08 pixels a line), the pattern beat into uneven bands every dozen
-			// lines. At a whole number of pixels a line this is the picture's own lines, as before;
-			// two pixels a line: a bright row and a dark one.
-			const int period = std::max(1, int(std::lround(per_line)));
-			std::vector<float> row(h);
-			for (int y = 0; y < h; y++) {
-				const float f = period == 2 ? float(y % 2) * 0.5f : (float(y % period) + 0.5f) / float(period);
-				row[y] = 1 - depth * (1 - std::sin(f * 3.14159265f));   // 1 mid-line, darker at its edges
-			}
-			auto glass_at = [&](int x, int y, float rgb[3]) {
-				rgb[0] = rgb[1] = rgb[2] = row[y];
-				if (!crt) return;
-				for (int c = 0; c < 3; c++) if (c != x % 3) rgb[c] *= 0.78f;   // the grille: one colour per pixel column
-				const float dx = (x + 0.5f) / w * 2 - 1, dy = (y + 0.5f) / h * 2 - 1;
-				const float d = std::min(1.0f, (dx * dx + dy * dy) / 2);
-				for (int c = 0; c < 3; c++) rgb[c] *= 1 - 0.22f * d * d;      // the corners
-			};
-			// Multiplying only darkens: drawn as twice the product instead (dst * glass * 2), the glass
-			// also brightens the middle of each line, so the picture keeps about its brightness.
-			const SDL_BlendMode times2 = SDL_ComposeCustomBlendMode(SDL_BLENDFACTOR_DST_COLOR, SDL_BLENDFACTOR_SRC_COLOR,
-				SDL_BLENDOPERATION_ADD, SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD);
-			const bool doubled = SDL_SetTextureBlendMode(glass, times2);
-			if (!doubled) SDL_SetTextureBlendMode(glass, SDL_BLENDMODE_MOD);   // a renderer without it: darker
-			float gain = 1;
-			if (doubled) {
-				double sum = 0; int n = 0;
-				for (int y = 0; y < h; y += 3)
-					for (int x = 0; x < w; x += 7) { float v[3]; glass_at(x, y, v); sum += v[0] + v[1] + v[2]; n += 3; }
-				gain = std::min(1.4f, float(n / sum));
-			}
-			const float k = 255 * gain / (doubled ? 2 : 1);
-			std::vector<uint32_t> px(size_t(w) * h);
-			parallel_rows(h, [&](int y0, int y1) {   // on every core: a 4K window's is ~20 ms on one
-				for (int y = y0; y < y1; y++)
-					for (int x = 0; x < w; x++) {
-						float v[3];
-						glass_at(x, y, v);
-						uint32_t c[3];
-						for (int i = 0; i < 3; i++) c[i] = uint32_t(std::min(255.0f, v[i] * k + 0.5f));
-						px[size_t(y) * w + x] = 0xff000000u | c[0] << 16 | c[1] << 8 | c[2];
-					}
-			}, 4);
-			SDL_UpdateTexture(glass, nullptr, px.data(), w * 4);
-			SDL_SetTextureScaleMode(glass, SDL_SCALEMODE_NEAREST);
-		}
 		// over the picture, under the menu: in the window's own pixels (the logical presentation off for it)
 		int lw = 0, lh = 0;
 		SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
 		SDL_GetRenderLogicalPresentation(ren, &lw, &lh, &mode);
 		SDL_SetRenderLogicalPresentation(ren, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
-		SDL_RenderTexture(ren, glass, nullptr, &r);
+		glass.draw(ren, pic, cfg.filter, 384.0f);
 		SDL_SetRenderLogicalPresentation(ren, lw, lh, mode);
 	};
 
@@ -4503,7 +4437,7 @@ int main(int argc, char **argv)
 		gpu_pic.lost();
 		g3_free();
 		gpu.shown = false;
-		if (glass) { SDL_DestroyTexture(glass); glass = nullptr; glass_w = glass_h = 0; }
+		glass.drop();
 		menu.textures_lost();
 		if (!make_texture()) { running = false; return; }
 		redraw_shown();
