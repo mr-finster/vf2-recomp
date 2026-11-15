@@ -566,8 +566,18 @@ void scsp_device::Compute_LFO(SCSP_SLOT *slot)
 		LFO_ComputeStep(&(slot->ALFO), LFOF(slot), ALFOWS(slot), ALFOS(slot), 1);
 }
 
+void scsp_device::set_group_gain(int group, float gain)
+{
+	m_group_gain[group & 1] = gain;
+	m_group_gains = false;
+	for (float g : m_group_gain) m_group_gains |= g != 1.0f;
+	if (!m_group_gains) m_fx_env = 0, m_fx_level = 1;
+}
+
 void scsp_device::StartSlot(SCSP_SLOT *slot)
 {
+	m_slot_group[slot->slot] = m_next_group[slot->slot];   // not MAME's: the voice's group (set_group_gain)
+	if (on_key_on) on_key_on(slot->slot);
 	slot->active = 1;
 	slot->cur_addr = 0;
 	slot->nxt_addr = 1 << SHIFT;
@@ -1308,6 +1318,7 @@ void scsp_device::DoMasterSamples(sound_stream &stream)
 	for (int s = 0; s < stream.samples(); ++s)
 	{
 		s32 smpl = 0, smpr = 0;
+		s32 fxl = 0, fxr = 0, fxd = 0;   // the effects' direct output and their send to the DSP, before their volume and the leveller (not MAME's)
 
 		for (int sl = 0; sl < 32; ++sl)
 		{
@@ -1322,6 +1333,16 @@ void scsp_device::DoMasterSamples(sound_stream &stream)
 				u16 Enc;
 
 				s32 sample = UpdateSlot(slot);
+				if (m_group_gains) {   // not MAME's: the host's per-group volume (off: MAME's mix)
+					const int g = m_slot_group[sl];
+					if (g == 1) {
+						const u16 e = (SDIR(slot) ? 0 : TL(slot)) | (DIPAN(slot) << 0x8) | (DISDL(slot) << 0xd);
+						fxl += (sample * m_LPANTABLE[e]) >> SHIFT;
+						fxr += (sample * m_RPANTABLE[e]) >> SHIFT;
+						fxd += (sample * m_LPANTABLE[(SDIR(slot) ? 0 : TL(slot)) | (IMXL(slot) << 0xd)]) >> (SHIFT - 2);
+					}
+					sample = s32(float(sample) * (g == 1 ? m_group_gain[1] * m_fx_level : m_group_gain[g]));
+				}
 
 				// SDIR ("sound direct") sends the raw sample straight to the output,
 				// bypassing the envelope generator AND the TL attenuator (the EG/ALFO
@@ -1356,6 +1377,17 @@ void scsp_device::DoMasterSamples(sound_stream &stream)
 		}
 
 		m_DSP.Step();
+
+		if (m_group_gains) {   // not MAME's: the effects' leveller, its gain for the next sample (VF2 Recomp's)
+			const float l = float(fxl >> 2) / 32768, r = float(fxr >> 2) / 32768;
+			const float d = float(fxd) / 131072;
+			// the DSP's return, as the effects' share of it comes out: about 0.6 of the power sent in (VF2's
+			// measure, over its fights)
+			const float p = 0.5f * (l * l + r * r) + 0.3f * d * d;
+			const float c = p > m_fx_env ? FX_ATTACK : FX_RELEASE;
+			m_fx_env = c * m_fx_env + (1 - c) * p;
+			m_fx_level = m_fx_env > FX_THRESHOLD ? std::pow(m_fx_env / FX_THRESHOLD, -0.5f * (1 - 1 / FX_RATIO)) : 1.0f;
+		}
 
 		for (int i = 0; i < 16; ++i)
 		{
