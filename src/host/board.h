@@ -80,6 +80,13 @@ public:
 	// time kept locked to when they were run. True if there's a new picture. `note`: what it drew, for a test's log.
 	virtual bool smooth() const = 0;
 	virtual bool draw_smooth(double show_at, std::string *note = nullptr) = 0;
+	// The GPU's start-up check: want_gpu_check keeps the frames drawn from then on; gpu_check, once 5 are kept, puts them
+	// together again on a fresh GPU renderer and on the CPU's at 1x with the arcade's own drawing and compares them:
+	// 1 the same (or close), 0 wrong (report says how), -1 nothing to check (not on the GPU, not asked, not 5 yet).
+	// use_cpu: the picture on the CPU from then on (the check wrong, Auto's choice).
+	virtual void want_gpu_check() = 0;
+	virtual int gpu_check(std::string &report) = 0;
+	virtual void use_cpu() = 0;
 	virtual void set_picture(const picture_options &o) = 0;
 	// The newest picture: an SDL_GPUTexture * on the window renderer's device (RGBA8), its size, and a number that
 	// changes when the textures are made again (wrapped textures then go)

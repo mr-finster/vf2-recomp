@@ -296,6 +296,18 @@ bool replace_file(const std::string &path, const std::string &tmp)
 	return true;
 }
 
+// The GPU's start marker: written in place and flushed (no swap: a rename's not on the disk until the folder is, and
+// a crash that takes the machine down in the driver would lose it). (VF2's, moved here from main.cpp as it was, for
+// Kids' marker too)
+bool write_marker(const std::string &path, const char *text)
+{
+	FILE *f = fopen(path.c_str(), "wb");
+	if (!f) return false;
+	const size_t n = strlen(text);
+	const bool ok = fwrite(text, 1, n, f) == n && flush_to_disk(f);
+	return fclose(f) == 0 && ok;
+}
+
 // Written beside the old file, flushed to the disk, then swapped in: a crash mid-save leaves the
 // previous one whole.
 bool save_blob(const std::string &path, const void *src, size_t n)

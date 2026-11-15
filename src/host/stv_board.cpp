@@ -94,7 +94,7 @@ public:
 	{
 		set_picture(pic);
 	}
-	~stv_board() override { m_v3d.reset(); m_board.reset(); m_gpu.reset(); }
+	~stv_board() override { m_v3d.reset(); m_board.reset(); m_gpu.reset(); m_gpu_parked.reset(); }
 
 	const char *name() const override { return m_name; }
 	double frame_hz() const override { return m_hz; }
@@ -144,6 +144,61 @@ public:
 
 	bool in_bios() const override { return m_in_bios; }
 
+	// The GPU's start-up check, as the ST-V repo's stvgpu --check: the last 5 frames drawn put together again by a
+	// fresh GPU renderer on the same device and by the CPU's, both at 1x with the arcade's own drawing (3D models,
+	// texels, antialiasing and smooth motion off: the settings it found the two identical under), and compared by
+	// VF2's rule: more than 1% of the pixels off by more than 8 is wrong.
+	void want_gpu_check() override { m_check_wanted = m_gpu != nullptr; m_check_buf.clear(); }
+	int gpu_check(std::string &report) override
+	{
+		if (!m_gpu || !m_check_wanted || m_check_buf.size() < CHECK_FRAMES) return -1;
+		m_check_wanted = false;
+		const std::deque<stv::frame_packet> frames = std::move(m_check_buf);
+		m_check_buf.clear();
+		const stv::mame_quirks q = m_pic.hardware ? stv::mame_quirks::hardware() : stv::mame_quirks::mame();
+		std::unique_ptr<stv::gpu_renderer> g = stv::gpu_renderer::create(1, q, m_gpu->device());
+		if (!g) { report = std::string("a second GPU renderer wouldn't start: ") + SDL_GetError(); return 0; }
+		stv::renderer c(1, q);
+		g->set_aspect(m_pic.aspect); c.set_aspect(m_pic.aspect);
+		g->set_hud_layers(-1); c.set_hud_layers(-1);
+		g->set_3d(false); g->set_sharp(false); g->set_edge_aa(false); g->set_smooth(false);
+		for (const stv::frame_packet &p : frames) { g->apply(p); c.apply(p); }
+		const std::vector<uint32_t> &gp = g->picture();
+		const std::vector<uint32_t> &cp = c.picture();
+		char t[200];
+		if (g->width() != c.width() || g->height() != c.height() || gp.size() != cp.size() || gp.empty()) {
+			snprintf(t, sizeof t, "the pictures' sizes differ (GPU %d x %d, CPU %d x %d)", g->width(), g->height(), c.width(), c.height());
+			report = t;
+			return 0;
+		}
+		size_t differ = 0, far = 0;
+		int most = 0;
+		for (size_t i = 0; i < gp.size(); i++) {
+			if ((gp[i] & 0xffffff) == (cp[i] & 0xffffff)) continue;
+			differ++;
+			int d = 0;
+			for (int sh = 0; sh < 24; sh += 8) d = std::max(d, std::abs(int(gp[i] >> sh & 255) - int(cp[i] >> sh & 255)));
+			most = std::max(most, d);
+			if (d > 8) far++;
+		}
+		const bool wrong = far * 100 > gp.size();
+		snprintf(t, sizeof t, "frames %llu-%llu at 1x, %d x %d: %zu pixels differ, %zu by more than 8 (colours by %d at most)",
+		         (unsigned long long)frames.front().frame, (unsigned long long)frames.back().frame, c.width(), c.height(), differ, far, most);
+		report = t;
+		return wrong ? 0 : 1;
+	}
+	// The picture on the CPU from now on (2x at most), the GPU's renderer kept aside to the end
+	void use_cpu() override
+	{
+		if (!m_gpu) return;
+		m_gpu_parked = std::move(m_gpu);
+		m_recent.clear();
+		m_smoothing = false;
+		m_check_wanted = false;
+		m_check_buf.clear();
+		m_pic_dirty = true;   // (the CPU's scale and shape with the next frames)
+	}
+
 	std::vector<uint8_t> nvram() const override { return m_board ? m_board->save_nvram() : std::vector<uint8_t>(); }
 
 	bool draw(bool compose) override
@@ -166,6 +221,12 @@ public:
 		if (m_pic_dirty) apply_picture();
 		const bool keep = smooth();
 		bool composed = false;
+		if (reset) m_check_buf.clear();
+		if (m_check_wanted)
+			for (const stv::frame_packet &p : batch) {
+				m_check_buf.push_back(p);
+				if (m_check_buf.size() > CHECK_FRAMES) m_check_buf.pop_front();
+			}
 		for (size_t i = 0; i < batch.size(); i++) {
 			stv::frame_packet &p = batch[i];
 			if (keep && i < arrived.size()) m_clock.arrive(p.frame, arrived[i]);
@@ -274,7 +335,7 @@ private:
 		};
 		// the 3D behind each VDP1 command, from the game's own projection, for the GPU renderer: after the board is made
 		// and the lists are recorded (it reads, never changes, the game's running)
-		if (m_gpu) m_v3d = stv::vertex3d::attach(b);
+		if (m_with_3d) m_v3d = stv::vertex3d::attach(b);   // (made on the GPU: m_gpu is the window thread's)
 	}
 
 	void apply_picture()
@@ -311,6 +372,10 @@ private:
 	stv::romset::result m_rom;
 	std::unique_ptr<stv::board> m_board;
 	std::unique_ptr<stv::gpu_renderer> m_gpu;
+	std::unique_ptr<stv::gpu_renderer> m_gpu_parked;   // (use_cpu: the GPU's, kept to the end, not drawn with)
+	const bool m_with_3d = m_gpu != nullptr;          // (the 3D read for the packets: made on the GPU)
+	bool m_check_wanted = false;
+	std::deque<stv::frame_packet> m_check_buf;        // (the last frames drawn since gpu_check was wanted)
 	stv::renderer m_cpu;               // (idle while the GPU draws)
 	std::unique_ptr<stv::vertex3d> m_v3d;   // (on the GPU)
 	stv::patch_set m_wide, m_backdrop, m_fixes, m_attract;
@@ -326,6 +391,7 @@ private:
 	std::atomic<bool> m_in_bios{ true };
 	std::deque<double> m_arrived;      // (when each queued frame was run: now_s)
 	bool m_reset_picture = false;
+	static constexpr size_t CHECK_FRAMES = 5;
 	// smooth motion (the window's thread)
 	game_clock m_clock;
 	std::deque<stv::frame_packet> m_recent;   // the last frames drawn (compose_smooth's VDP2)
