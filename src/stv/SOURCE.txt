@@ -1,5 +1,5 @@
 # The ST-V board, copied by tools/stv/sync.sh. Not edited here: change it in the ST-V repo and copy again.
-commit 4b3e18d994fde58ad0af5e23a5b11ded928ff7ca
+commit 76129d80335c36d0160207a30e092df2628a77be
 2290c642a557fd09793e52b83ecedee85ec52978cb4139f243bd7b6d787465d6  src/stv/core/dasm_shim.h
 736bf55132d66558eb6edfe5c1a7bb501a02af77fd8081a1fdc562bae54bc97f  src/stv/core/mame_shim.cpp
 5416055912261cc3218b7be9f0a9f5d4f832183589b6ac9ccf8385b98b6f13d8  src/stv/core/mame_shim.h
@@ -12,8 +12,8 @@ f057a2b925d19e33989b57a41560ca7a7d69868296172d22358459b876f57344  src/stv/emu/sc
 ec5f3ef14d2a7908753b89aff4b9252a28a11891065f739475a3eaab34901fc1  src/stv/emu/screen.h
 e580e67af62e20f384f5d4a9f5c27ef3573edda094ab2a939468cf4d8d0e22ed  src/stv/machine/arcade_settings.cpp
 481b332f6d01ff7094c930dd7b23ea3c619bdd1d8e1790d3e022e1ad5ba9240b  src/stv/machine/arcade_settings.h
-6bc3dd8627590a3ae42826f517f991c80a9adec6b1f8dfe23f222921e2176021  src/stv/machine/attract_sound.cpp
-f6c93472a01892696fedad8b7c0c60b76c55b36fe0e6ec7c3f129b2b013e75bd  src/stv/machine/attract_sound.h
+1871ec2e625ca5f66d4bcd85758529bb6ac108c6f93352b17510d34c52d2d3f7  src/stv/machine/attract_sound.cpp
+c73d4f45f295a6379c0f0a8601ec8fa67299bd1d1343f80b05fdacc2b29c8ea4  src/stv/machine/attract_sound.h
 5a7a74533fcdf439c2a3c353b99524c43472a7d1a21428c1fd366459b46bf16e  src/stv/machine/audiocpu.cpp
 8fde6395b21ae0b878bfce9dcdcae580bcd1455e44263cda2fd3861992a42207  src/stv/machine/audiocpu.h
 ac0af256a9f0a634490368e18e785c3f68795c803215bc147ecda831efc5f3ab  src/stv/machine/cheats.cpp
@@ -60,17 +60,17 @@ c596e8ba89bfaa6b3aa7b40557eddbba660a9fd1543bd769732ab577477d7f8a  src/stv/sound/
 dc88e5a41c6e33d1cb7a44810ebc5ea793bcac06fc7ceb7a0cc4188c2a496f77  src/stv/sound/shim/emu.h
 235236b18fc2881f60e2c79225583ec99829ce970e68c741a135ee538068bdea  src/stv/video/frame.cpp
 f3787fff42b674aa66fcf2b9fdc7ca463276c4e6e42be7d4f56289e327c8ac2d  src/stv/video/frame.h
-29d9cb3957e2aaf28ab31e7fd3214132d0e61d6ed5ab6f4d03afe3cb1035a561  src/stv/video/gpu/gpu_render.cpp
-44151bc7609ac563b2676787790b21ff9b60f19b3bf8a873811f2da307ed42e5  src/stv/video/gpu/gpu_render.h
-da90823d91c063da037590c73c1c143942d6420cf39d942eafa1c6af17745b51  src/stv/video/gpu/gpu_shaders.h
-e510a49a569a84a2dc70801c4e4efb7ee3e189344d58a641ac2d7785e2d6cc3f  src/stv/video/gpu/gpu_shared.h
+81ba1b72e6dee978e84ba60231e184cdad77acbc616c634ffae7d76d17bb2e94  src/stv/video/gpu/gpu_render.cpp
+02aa014f41c1a382a52a8fac6637a98a55e3eb26656f5a46e16814d88b6a9148  src/stv/video/gpu/gpu_render.h
+020483b1e82a9f8fae3f3067821175d744fe952bcdde2b86c1beaea7db9b0100  src/stv/video/gpu/gpu_shaders.h
+f10efde9ee0b8f4980f19eb23132b1fd2efa280932cd253f3ae2e44cff52c1fd  src/stv/video/gpu/gpu_shared.h
 5fb62aafb12ec5e511e7457216d5676a270a1504bea149c4593d721b2ae368ee  src/stv/video/gpu/gpu_vdp1.cpp
 89c0e15677b5a34dd2aac0989822aaa57ac978d375def8dbbd5884f930a93a85  src/stv/video/gpu/gpu_vdp1.h
-e05a807f9393a232a13a30f70e7151b0ee956dde75f83f8ae94860b1de05f771  src/stv/video/gpu/gpu_vdp2.cpp
-6717df58a91d8dd6307cd36ac4cb086fa3e1620088770d6d3de347bb6d1edf63  src/stv/video/gpu/gpu_vdp2.h
+3eb32f4230bba67a4318bca28b88782fd4067d9eac2af9407b37c33aafb36e0f  src/stv/video/gpu/gpu_vdp2.cpp
+f496b8cbad5720e756a1a42ea788835ec7f8e460f08d202df75b2ec90889a983  src/stv/video/gpu/gpu_vdp2.h
 5ee73c049921bf2fe759528a06d475e4a9503d3afa339f43c3930bd67bc7c4c9  src/stv/video/gpu/shaders/exact.glsl
 4a83bcb1f44bd202599aa09e4d04ccc6444f06709209f948b30eda966bf294e4  src/stv/video/gpu/shaders/vdp1.comp
-852e89ed4d3b844370ddc04e33b1331797d41b349bbb431d4b3ac916616edf48  src/stv/video/gpu/shaders/vdp2.comp
+ed57221e19b4ea8a29cfbb5b2dd41e52af5765c4d13e0b896d35f22245573ae7  src/stv/video/gpu/shaders/vdp2.comp
 012794d602e9db552d0d7393f668d69a19814af01114068c16326baeb4c160af  src/stv/video/mame_quirks.h
 b5c862456407602908f8ab2064cb9c9e8decb0e628ac62be1f4e4ad443bc4030  src/stv/video/render.cpp
 93b07f41c6ce43e1ed4428ca582e2cad49947c48970a5f40822adc36a604f89e  src/stv/video/render.h

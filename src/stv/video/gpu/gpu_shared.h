@@ -180,6 +180,11 @@ struct v2layer
 	                                      // cc: its dots a fine column and native line (the column cache, from word
 	                                      // cc_base: two lines of out_w a native line, its first fine line's and its
 	                                      // last's; 0: none)
+	int sm_base, sm_u0, sm_v0, sm_w;      // the background filter (Smooth, as VF2 Recomp's): the layer's map softened, in
+	int sm_h, cc_w, sm_pad1, sm_pad2;     // the plane buffer from word sm_base, sm_w x sm_h map dots from (sm_u0, sm_v0)
+	                                      // (wrapping with the map); 0: none. cc_w: the column cache's line, out_w, or the
+	                                      // native width (ml + width + mr) when every line steps whole map dots from a
+	                                      // whole one (a fine dot's dot is then its native dot's)
 	int base[16];
 };
 

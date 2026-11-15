@@ -417,9 +417,49 @@ uint nbg_dot(int k, int f, int fy, bool sw)
 		const uint incy = uint(LY(k).incy);
 		const int row = (my0 + int(incy * uint(mn(fy))) / F.n) >> 16;
 		const int which = row == (my0 >> 16) ? 0 : row == ((my0 + int(incy * uint(F.n - 1)) / F.n) >> 16) ? 1 : -1;
-		if (which >= 0) return PLANE_RD(uint(LY(k).cc_base + (y * 2 + which) * F.out_w + f));
+		if (which >= 0) return PLANE_RD(uint(LY(k).cc_base + (y * 2 + which) * LY(k).cc_w + (LY(k).cc_w == F.out_w ? f : dn(f))));
 	}
 	return tile_dot(k, f, fy, noclip, sw, false);
+}
+// the background filter (gpu_vdp2.cpp): dot d of NBG k at fine (f, fy) with its colour from the layer's softened map,
+// by straight lines between the map dots' middles (VF2 Recomp's model2a::backdrop_smooth enlarging), the dots that
+// don't show left out
+uint soft_dot(int k, int f, int fy, uint d)
+{
+	if ((d & dot_clear) != 0u || LY(k).sm_base <= 0) return d;
+	const int y = dn(fy), lt = LY(k).lines + y * V2_LS_WORDS;
+	// the fine dot's middle in the map (16.16, 32 bits do: incx is below 2^19 and a native dot's number below 2^11),
+	// less half a map dot
+	const int incx = lines[lt + 2], incy = LY(k).incy;
+	const int px = lines[lt + 3] + incx * nx(f) + dn(int(uint(incx) * uint(2 * mn(f) + 1))) / 2 - 0x8000;
+	const int py = lines[lt + 4] + dn(int(uint(incy) * uint(2 * mn(fy) + 1))) / 2 - 0x8000;
+	const int sw = LY(k).sm_w;
+	const int iu = ((px >> 16) - LY(k).sm_u0) & (LY(k).mapw - 1), iv = ((py >> 16) - LY(k).sm_v0) & (LY(k).maph - 1);
+	if (iu + 1 >= sw || iv + 1 >= LY(k).sm_h) return d;
+	const uint fx = uint(px >> 8) & 255u, fv = uint(py >> 8) & 255u;
+	const uint at = uint(LY(k).sm_base + iv * sw + iu);
+	const uint c0 = PLANE_RD(at), c1 = PLANE_RD(at + 1u), c2 = PLANE_RD(at + uint(sw)), c3 = PLANE_RD(at + uint(sw) + 1u);
+	uint w0 = (256u - fx) * (256u - fv), w1 = fx * (256u - fv), w2 = (256u - fx) * fv, w3 = fx * fv;
+	if (((c0 | c1 | c2 | c3) & dot_clear) == 0u)
+	{
+		// (all four show: across, then down, red and blue together, 8-bit weights that come to 256 each way)
+		const uint rb0 = (((c0 & 0xff00ffu) * (256u - fx) + (c1 & 0xff00ffu) * fx) >> 8) & 0xff00ffu;
+		const uint g0 = (((c0 & 0xff00u) * (256u - fx) + (c1 & 0xff00u) * fx) >> 8) & 0xff00u;
+		const uint rb1 = (((c2 & 0xff00ffu) * (256u - fx) + (c3 & 0xff00ffu) * fx) >> 8) & 0xff00ffu;
+		const uint g1 = (((c2 & 0xff00u) * (256u - fx) + (c3 & 0xff00u) * fx) >> 8) & 0xff00u;
+		const uint rb = ((rb0 * (256u - fv) + rb1 * fv) >> 8) & 0xff00ffu, g = ((g0 * (256u - fv) + g1 * fv) >> 8) & 0xff00u;
+		return (d & 0xff000000u) | rb | g;
+	}
+	if ((c0 & dot_clear) != 0u) w0 = 0u;
+	if ((c1 & dot_clear) != 0u) w1 = 0u;
+	if ((c2 & dot_clear) != 0u) w2 = 0u;
+	if ((c3 & dot_clear) != 0u) w3 = 0u;
+	const uint ws = w0 + w1 + w2 + w3;
+	if (ws == 0u) return d;
+	const uint r = (c0 >> 16 & 255u) * w0 + (c1 >> 16 & 255u) * w1 + (c2 >> 16 & 255u) * w2 + (c3 >> 16 & 255u) * w3;
+	const uint g = (c0 >> 8 & 255u) * w0 + (c1 >> 8 & 255u) * w1 + (c2 >> 8 & 255u) * w2 + (c3 >> 8 & 255u) * w3;
+	const uint b = (c0 & 255u) * w0 + (c1 & 255u) * w1 + (c2 & 255u) * w2 + (c3 & 255u) * w3;
+	return (d & 0xff000000u) | ((r + ws / 2u) / ws) << 16 | ((g + ws / 2u) / ws) << 8 | (b + ws / 2u) / ws;
 }
 // ---------------------------------------------------------------------------------------------------------------- rotation coordinates
 
@@ -539,6 +579,31 @@ void main()
 {
 	const int px = int(gl_GlobalInvocationID.x), py = int(gl_GlobalInvocationID.y);
 	if (px >= pl_prx || py >= pl_pry) return;
+	if (pl_rot <= -30)
+	{
+		// the background filter's softened map (gpu_vdp2.cpp): a Gaussian of 0.6 map dots (VF2 Recomp's weights, in
+		// 256ths), over the dots that show; a dot that doesn't show stays so
+		const int li = -30 - pl_rot;
+		const int u = (LY(li).sm_u0 + px) & (LY(li).mapw - 1), v = (LY(li).sm_v0 + py) & (LY(li).maph - 1);
+		uint o = tile_colour(li, u, v);
+		if ((o & dot_clear) == 0u)
+		{
+			const uint K[5] = uint[5](1u, 42u, 170u, 42u, 1u);
+			uint sw = 0u, r = 0u, g = 0u, b = 0u;
+			for (int j = -2; j <= 2; j++)
+				for (int i = -2; i <= 2; i++)
+				{
+					const uint c = tile_colour(li, (u + i) & (LY(li).mapw - 1), (v + j) & (LY(li).maph - 1));
+					if ((c & dot_clear) != 0u) continue;
+					const uint w = K[i + 2] * K[j + 2];
+					sw += w;
+					r += (c >> 16 & 255u) * w; g += (c >> 8 & 255u) * w; b += (c & 255u) * w;
+				}
+			o = ((r + sw / 2u) / sw) << 16 | ((g + sw / 2u) / sw) << 8 | (b + sw / 2u) / sw;
+		}
+		plane_out[uint(pl_word0) + uint(py) * uint(pl_prx) + uint(px)] = o;
+		return;
+	}
 	if (pl_rot <= -20)
 	{
 		// a rotation parameter's footprints for anti-aliased nearest, a fine line each: from the dots right of and
@@ -566,7 +631,8 @@ void main()
 			const int my0 = lines[LY(li).lines + y * V2_LS_WORDS + 4];
 			if ((my0 >> 16) == ((my0 + int(uint(LY(li).incy) * uint(F.n - 1)) / F.n) >> 16)) return;
 		}
-		plane_out[uint(pl_word0) + uint(py) * uint(pl_prx) + uint(px)] = tile_dot(li, px, y * F.n + ((py & 1) != 0 ? F.n - 1 : 0), noclip, false, false);
+		const int f = pl_prx == F.out_w ? px : px * F.n;   // (a native dot's: its first fine column's)
+		plane_out[uint(pl_word0) + uint(py) * uint(pl_prx) + uint(px)] = tile_dot(li, f, y * F.n + ((py & 1) != 0 ? F.n - 1 : 0), noclip, false, false);
 		return;
 	}
 	if (pl_rot < 0) { row_cache(-1 - pl_rot, px, py); return; }
@@ -1044,20 +1110,39 @@ uint compose_mix(int f, int fy, out bool keep)
 #endif
 		if (w_any(F.spr.win) && !window(F.spr.win, F.spr.double_x != 0 ? nx(f) >> 1 : nx(f), F.spr.interlace_fb != 0 ? y >> 1 : y, sw)) lay[5].prio = 0;
 	}
-	for (int k = 3; k >= 0; k--)
-	{
-		if (LY(k).enabled == 0 || (k == 0 && F.rbg1 != 0) || (F.debug & 1) != 0) continue;
-		const uint c = nbg_dot(k, f, fy, sw);
-		if ((c & dot_clear) == 0u) lay[3 - k] = make_dot(k, c);
-	}
 	for (int ri = 0; ri < F.nrot && (F.debug & 2) == 0; ri++)
 	{
 		uint pix;
 		if (rot_pixel(ri, f, fy, sw, pix)) lay[4] = make_dot(4 + ri, pix);
 	}
+	// the NBGs, except one that can't show: below a dot already found that shows alone (not blended with what is
+	// under it, nor a shadow over it), whatever its own dot's priority bit
+	int found = 0;
+	bool alone = true;
+	for (int l = 4; l < 6; l++)
+		if (lay[l].prio != 0 && lay[l].prio * 8 + l > found) { found = lay[l].prio * 8 + l; alone = (lay[l].flags & (f_cce | f_doshad)) == 0; }
+	for (int k = 3; k >= 0; k--)
+	{
+		if (LY(k).enabled == 0 || (k == 0 && F.rbg1 != 0) || (F.debug & 1) != 0) continue;
+		if (alone && found > (LY(k).prio | (LY(k).priomode != 0 ? 1 : 0)) * 8 + 3 - k) continue;
+		const uint c = nbg_dot(k, f, fy, sw);
+		if ((c & dot_clear) == 0u) lay[3 - k] = make_dot(k, c);
+	}
 	int best = 0, bl = -1;
 	for (int l = 0; l < 6; l++)
 		if (lay[l].prio != 0 && lay[l].prio * 8 + l > best) { best = lay[l].prio * 8 + l; bl = l; }
+	// the background filter's colours (soft_dot), for the backdrop dot on top, or for all of them when what is under
+	// the top one shows too (colour calculation, a sprite's shadow: mix): the rest are hidden whatever their colour
+	if (bl >= 0 && (F.layer[0].sm_base | F.layer[1].sm_base | F.layer[2].sm_base | F.layer[3].sm_base) > 0)
+	{
+		if ((lay[bl].flags & (f_cce | f_doshad)) == 0)   // (an offset or the dot's own shadow is the top's alone)
+		{
+			if (bl < 4 && LY(3 - bl).sm_base > 0) lay[bl].rgb = soft_dot(3 - bl, f, fy, lay[bl].rgb);
+		}
+		else
+			for (int k = 0; k < 4; k++)
+				if (LY(k).sm_base > 0 && lay[3 - k].prio != 0) lay[3 - k].rgb = soft_dot(k, f, fy, lay[3 - k].rgb);
+	}
 	keep = bl >= 0 && bl < 4 && LY(3 - bl).hud != 0;
 	if (bl != 5) post_ask = 0u;
 	return mix(f, fy, lay, sw);
@@ -1088,7 +1173,7 @@ uint compose_paint(int f, int fy, out bool keep)
 			if (F.prin[k] == pri && LY(k).enabled != 0 && (F.debug & 1) == 0)
 			{
 				if (k == 0 && F.rbg1 != 0) continue;
-				const uint c = nbg_dot(k, f, fy, false);
+				const uint c = soft_dot(k, f, fy, nbg_dot(k, f, fy, false));
 				if ((c & dot_clear) == 0u) { d = put_blend(d, c & 0xffffffu, LY(k).blend, LY(k).alpha); owner = k; }
 			}
 		if (F.r0pri == pri && (F.debug & 2) == 0)

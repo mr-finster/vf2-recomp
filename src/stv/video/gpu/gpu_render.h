@@ -57,6 +57,13 @@ public:
 	// pixel the polygon covers; done on the composed picture, so whatever is behind shows (off, the default)
 	void set_edge_aa(bool on);
 	bool edge_aa() const;
+	// the background filter, VF2 Recomp's "Background filter: Smooth" (model2a::set_backdrop_filter): the stage backdrops
+	// (the NBGs behind RBG0, the floor, while it shows: VF Remix's sky and sea, VF Kids' scenery) softened a touch (a
+	// Gaussian of 0.6 of their dots) and enlarged with straight lines between their dots' middles instead of as blocks;
+	// whether each dot shows, its priority and colour calculation stay its own, and the layers in front (scores, text)
+	// stay sharp. Above 1x only (off, the default: every dot exactly as the hardware's)
+	void set_backdrop_filter(bool smooth);
+	bool backdrop_filter() const;
 
 	// stv::renderer::apply: replay p's VDP1 operations, then compose the picture VDP2 shows (compose = false: a
 	// player behind skips the composition). The GPU's work is submitted, not waited for (but see set_wait).

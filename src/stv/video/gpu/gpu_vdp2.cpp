@@ -1123,9 +1123,61 @@ bool gpu_vdp2::setup(const frame_packet &p, int n, const mame_quirks &q, frame_d
 		v2layer &g = F.layer[k];
 		g.cc_base = 0;
 		if (g.lines < 0 || (g.win & 8)) continue;
+		// (a dot a native dot, not a fine column, when each line's map x starts on a whole dot and steps a whole one)
+		bool block = true;
+		for (int y = 0; y < f.height && block; y++)
+		{
+			const int32_t *w = out.lines.data() + g.lines + y * V2_LS_WORDS;
+			block = w[2] == 0x10000 && (w[3] & 0xffff) == 0;
+		}
+		g.cc_w = block ? f.ml + f.width + f.mr : out.w;
 		g.cc_base = int(out.plane_words);
-		out.planes.push_back(plane_job{ -10 - k, g.cc_base, out.w, f.height * 2 });
-		out.plane_words += uint32_t(out.w) * uint32_t(f.height) * 2;
+		out.planes.push_back(plane_job{ -10 - k, g.cc_base, g.cc_w, f.height * 2 });
+		out.plane_words += uint32_t(g.cc_w) * uint32_t(f.height) * 2;
+	}
+	// The background filter (VF2 Recomp's "Background filter: Smooth", model2a::backdrop_smooth): the stage backdrops,
+	// the NBGs drawn behind RBG0 (the floor) while it shows (VF Remix's sky and sea, VF Kids' scenery), have their map
+	// softened (a Gaussian of 0.6 dots) over the part this frame shows, once a frame; the mixer then takes a fine dot's
+	// colour from it by straight lines between the map dots' middles. Whether a dot shows, and its priority and colour
+	// calculation bits, stay the dot's own. Above 1x only; the layers in front (scores, text) and the RBGs as they are.
+	const bool rbg0_on = (f.R(0x020) & 0x10) && (f.R(0x0fc) & 7) != 0;
+	for (int k = 0; k < 4; k++)
+	{
+		v2layer &g = F.layer[k];
+		g.sm_base = g.sm_u0 = g.sm_v0 = g.sm_w = g.sm_h = 0;
+		if (!backdrop_smooth || n == 1 || !rbg0_on || g.lines < 0 || !g.enabled || g.prio == 0 || g.prio >= (f.R(0x0fc) & 7)) continue;
+		int64_t u0 = INT64_MAX, u1 = INT64_MIN, v0 = INT64_MAX, v1 = INT64_MIN;
+		const int64_t fl_lo = -int64_t(f.ml) * n, fl_hi = int64_t(f.width + f.mr) * n - 1;
+		for (int y = 0; y < f.height; y++)
+		{
+			const int32_t *w = out.lines.data() + g.lines + y * V2_LS_WORDS;
+			if (w[2] == 0 || g.incy == 0) continue;
+			const int64_t a = int64_t(uint32_t(w[2])) << 16;
+			int64_t lo = ((int64_t(w[3]) << 16) + a * (fl_lo / n)) >> 32, hi = ((int64_t(w[3]) << 16) + a * (fl_hi / n) + (a * (fl_hi % n)) / n) >> 32;
+			int64_t top = int64_t(w[4]) >> 16, bottom = (int64_t(w[4]) + g.incy) >> 16;
+			// (each line's part moved by whole maps to within half a map of the first line's, the map wrapping round)
+			if (u0 <= u1)
+			{
+				const int64_t mu = (lo - u0 + g.mapw / 2) >= 0 ? (lo - u0 + g.mapw / 2) / g.mapw : -((u0 - lo - g.mapw / 2 + g.mapw - 1) / g.mapw);
+				lo -= mu * g.mapw; hi -= mu * g.mapw;
+				const int64_t mv = (top - v0 + g.maph / 2) >= 0 ? (top - v0 + g.maph / 2) / g.maph : -((v0 - top - g.maph / 2 + g.maph - 1) / g.maph);
+				top -= mv * g.maph; bottom -= mv * g.maph;
+			}
+			u0 = std::min(u0, lo); u1 = std::max(u1, hi);
+			v0 = std::min(v0, top); v1 = std::max(v1, bottom);
+		}
+		if (u0 > u1) continue;
+		// (two dots more each way for the softening's reach, one for the straight lines', and the whole map's width
+		// or height where the part shown wraps round it)
+		u0 -= 3; u1 += 3; v0 -= 3; v1 += 3;
+		const int64_t sw = std::min<int64_t>(u1 - u0 + 1, g.mapw), sh = std::min<int64_t>(v1 - v0 + 1, g.maph);
+		if (sw * sh > (int64_t(1) << 20)) continue;
+		g.sm_u0 = int(sw == g.mapw ? 0 : u0 & (g.mapw - 1));
+		g.sm_v0 = int(sh == g.maph ? 0 : v0 & (g.maph - 1));
+		g.sm_w = int(sw); g.sm_h = int(sh);
+		g.sm_base = int(out.plane_words);
+		out.planes.push_back(plane_job{ -30 - k, g.sm_base, g.sm_w, g.sm_h });
+		out.plane_words += uint32_t(sw * sh);
 	}
 	F.nrot = int(rot.size());
 	for (size_t i = 0; i < rot.size() && i < 2; i++)
