@@ -36,6 +36,9 @@ public:
 	// for renderers (frame.h): with record on, every erase, swap, config reset and list is added to events
 	bool record = false;
 	std::vector<vdp1_event> events;
+	// called with each recorded command list as it ends (machine/vertex3d.h fills its cmds3d there, while the game's
+	// projection records for it are still in work RAM)
+	std::function<void(vdp1_event &)> on_list_recorded;
 	int display_fb() const { return m_fb_current_display; }
 	int fb_mode() const { return m_fb_mode; }
 	int fb_double_interlace() const { return m_fb_double_interlace; }

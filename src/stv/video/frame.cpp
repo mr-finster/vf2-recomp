@@ -21,6 +21,7 @@ struct in
 };
 
 const uint32_t magic = 0x31465453;   // "STF1"
+const uint32_t magic2 = 0x32465453;  // "STF2": the same, plus each draw's cmds3d
 
 } // namespace
 
@@ -29,7 +30,7 @@ bool save_packet(const frame_packet &p, const std::string &path)
 	FILE *f = std::fopen(path.c_str(), "wb");
 	if (!f) return false;
 	out o{ f };
-	o.v(magic); o.v(p.frame); o.v(p.vblank_frame);
+	o.v(magic2); o.v(p.frame); o.v(p.vblank_frame);
 	o.vec(p.vdp2_regs); o.vec(p.vdp2_vram); o.vec(p.vdp2_cram);
 	o.v(p.odd); o.v(p.vdp1_display); o.v(p.vdp1_fb_mode); o.v(p.vdp1_double_interlace); o.v(p.vdp1_tvmr); o.v(p.vdp1_fbcr);
 	uint32_t n = uint32_t(p.vdp1.size()); o.v(n);
@@ -40,6 +41,7 @@ bool save_packet(const frame_packet &p, const std::string &path)
 		uint8_t has = e.vram ? 1 : 0; o.v(has);
 		if (has) o.vec(*e.vram);
 		o.vec(e.cmds);
+		o.vec(e.cmds3d);
 	}
 	return std::fclose(f) == 0;
 }
@@ -50,7 +52,7 @@ bool load_packet(frame_packet &p, const std::string &path)
 	if (!f) return false;
 	in i{ f };
 	uint32_t m = 0; i.v(m);
-	if (m != magic) { std::fclose(f); return false; }
+	if (m != magic && m != magic2) { std::fclose(f); return false; }
 	i.v(p.frame); i.v(p.vblank_frame);
 	i.vec(p.vdp2_regs); i.vec(p.vdp2_vram); i.vec(p.vdp2_cram);
 	i.v(p.odd); i.v(p.vdp1_display); i.v(p.vdp1_fb_mode); i.v(p.vdp1_double_interlace); i.v(p.vdp1_tvmr); i.v(p.vdp1_fbcr);
@@ -64,6 +66,7 @@ bool load_packet(frame_packet &p, const std::string &path)
 		uint8_t has = 0; i.v(has);
 		if (has) { auto v = std::make_shared<std::vector<uint8_t>>(); i.vec(*v); e.vram = v; }
 		i.vec(e.cmds);
+		if (m == magic2) i.vec(e.cmds3d);
 	}
 	std::fclose(f);
 	return i.ok;

@@ -5,7 +5,9 @@
 //    the whole framebuffer cleared;
 //  - K_MAME: one thread a MAME row (a span between two edges, or a normal sprite's row): span() and plot();
 //  - K_HWEDGES: one thread a hardware quad, stepping its edges as hw_quad does, writing each line's ends;
-//  - K_HWLINES: one thread a hardware line (hw_line and hw_plot).
+//  - K_HWLINES: one thread a hardware line (hw_line and hw_plot);
+//  - K_CUTS: one thread a texture row of a 3D primitive (V1K_P3D): where VDP1's line would stop at its second end code.
+// K_MAME and K_HWLINES also draw 3D primitives, a thread a fine row (p3d_row), each pixel through the path's own plot.
 // Each pixel goes into the framebuffer word with the unit's serial number above it, by atomic maximum
 // (gpu_shared.h): the last unit in the CPU renderer's order keeps the pixel. serial_mode: one thread runs every unit
 // of the dispatch in order (primitives whose units overlap and read what is there).
@@ -45,18 +47,24 @@ void main()
 #endif
 
 // ---------------------------------------------------------------------------------------------------------------- draw
-#if defined(K_MAME) || defined(K_HWEDGES) || defined(K_HWLINES)
+#if defined(K_MAME) || defined(K_HWEDGES) || defined(K_HWLINES) || defined(K_CUTS)
 layout(set = 0, binding = 0, std430) readonly buffer VR { uint vram[]; };   // the list's VDP1 VRAM, bytes as they come
 layout(set = 0, binding = 1, std430) readonly buffer PR { v1prim prims[]; };
 #if defined(K_MAME)
 layout(set = 0, binding = 2, std430) readonly buffer SG { v1seg segs[]; };
 layout(set = 0, binding = 3, std430) readonly buffer SH { v1shade shade[]; };
+layout(set = 0, binding = 4, std430) readonly buffer P3 { v1p3d p3[]; };
+layout(set = 0, binding = 5, std430) readonly buffer CU { int cuts[]; };
 #endif
 #if defined(K_HWLINES)
 layout(set = 0, binding = 2, std430) readonly buffer LN { v1line lines[]; };
+layout(set = 0, binding = 3, std430) readonly buffer P3 { v1p3d p3[]; };
+layout(set = 0, binding = 4, std430) readonly buffer CU { int cuts[]; };
 #endif
 #if defined(K_HWEDGES)
 layout(set = 1, binding = 0, std430) buffer LNW { v1line lines_out[]; };
+#elif defined(K_CUTS)
+layout(set = 1, binding = 0, std430) buffer CUW { int cuts_out[]; };
 #else
 layout(set = 1, binding = 0, std430) buffer FB { uint fb[]; };
 #endif
@@ -82,10 +90,79 @@ uint pi = 0u;          // the primitive being drawn
 uint serial = 0u;      // its unit's serial number
 #define C prims[pi]
 
-#if !defined(K_HWEDGES)
+#if !defined(K_HWEDGES) && !defined(K_CUTS)
 // the framebuffer word for (x, y) by MAME's line table (a line past the height reads line y % n)
 uint get(uint cell) { return fb[cell] & 0xffffu; }
 void put(uint cell, uint v) { atomicMax(fb[cell], (serial << 16) | (v & 0xffffu)); }
+#endif
+
+// ======================================================================================================== 3D rows
+#if defined(K_MAME) || defined(K_HWLINES)
+// a 3D primitive's row y (fine): the columns inside its pushed-out edges, each pixel's texel and Gouraud colour from
+// its triangle's planes divided by 1/w there; p3d_pixel writes it as the path does
+bool p3d_pixel(int x, int y, int tu, int tv, uint g);
+
+void p3d_row(int y)
+{
+	const int ri = C.line0;
+	const float ox = p3[ri].ox, cy = float(y) + 0.5 - p3[ri].oy;
+	// the row's span: pixel centres (from the origin) inside every edge, within the columns it may draw
+	float lo = p3[ri].x0 + 0.5 - ox, hi = p3[ri].x1 + 0.5 - ox;
+	for (int i = 0; i < 4; i++)
+	{
+		const float kx = p3[ri].ex[i], k0 = p3[ri].ey[i] * cy + p3[ri].e0[i];
+		if (kx > 0.0) lo = max(lo, -k0 / kx);
+		else if (kx < 0.0) hi = min(hi, -k0 / kx);
+		else if (k0 < 0.0) return;
+	}
+	if (lo > hi) return;
+	const int xs = int(ceil(lo + ox - 0.5)), xe = int(floor(hi + ox - 0.5));
+	// the two triangles' planes along the row: value = a * px + b
+	float a[12], b[12];
+	for (int t = 0; t < 2; t++)
+		for (int k = 0; k < 6; k++)
+		{
+			const int o = t * 18 + k * 3;
+			a[t * 6 + k] = p3[ri].q[o];
+			b[t * 6 + k] = p3[ri].q[o + 1] * cy + p3[ri].q[o + 2];
+		}
+	const float dx = p3[ri].dx, d0 = p3[ri].dy * cy + p3[ri].d0;
+	const bool textured = C.kind == V1K_P3D && (C.flags & V1F_ISPOLY) == 0u
+#if defined(K_HWLINES)
+			&& (C.flags & V1F_TEXTURED) != 0u
+#endif
+			;
+#if defined(K_MAME)
+	const int tw = C.xsize, th = C.ysize;
+	const bool shaded = (C.pmod & 4u) != 0u;
+#else
+	const int tw = C.w, th = C.ht;
+	const bool shaded = (C.hmode & V1H_GOURAUD) != 0u;
+#endif
+	const bool cut = (C.flags & V1F_CUTS) != 0u, back = (C.dir & 1) != 0;
+	for (int x = xs; x <= xe; x++)
+	{
+		const float px = float(x) + 0.5 - ox;
+		const int t = dx * px + d0 >= 0.0 ? 0 : 6;
+		const float iw = max(a[t] * px + b[t], 1e-30), rw = 1.0 / iw;
+		int tu = 0, tv = 0;
+		if (textured)
+		{
+			tu = clamp(int(floor((a[t + 1] * px + b[t + 1]) * rw)), 0, tw - 1);
+			tv = clamp(int(floor((a[t + 2] * px + b[t + 2]) * rw)), 0, th - 1);
+			if (cut)
+			{
+				const int c = cuts[C.cut0 + tv];
+				if (back ? tu <= c : tu >= c) continue;
+			}
+		}
+		uint g = 0u;
+		if (shaded)
+			for (int k = 0; k < 3; k++)
+				g |= uint(clamp(int(floor((a[t + 3 + k] * px + b[t + 3 + k]) * rw + 0.5)), 0, 31)) << (k * 5);
+		p3d_pixel(x, y, tu, tv, g);
+	}
+}
 #endif
 
 // ======================================================================================================== MAME (K_MAME)
@@ -99,6 +176,10 @@ int sh_x0 = 0, sh_b = 0, sh_g = 0, sh_r = 0, sh_db = 0, sh_dg = 0, sh_dr = 0;
 
 bool quirk(uint q) { return (P.quirks & q) != 0u; }
 
+// a 3D primitive's pixel: end codes are its rows' cuts (K_CUTS), its Gouraud colour given
+bool p3_on = false;
+uint p3_g = 0u;
+
 uint mcell(int x, int y) { const int m = y < P.lines ? y : y % P.n; return uint(m) * uint(P.stride) + uint(x + P.xoff); }
 int nat(int x) { return (x + P.xoff) / P.n - P.cap; }   // the native x of fine x (also left of 0)
 
@@ -106,6 +187,12 @@ int shade1(int colour, int corr) { colour += ((corr >> 16) & 0x1f) - 16; return 
 
 uint gouraud(int x, uint pix)
 {
+	if (p3_on)
+	{
+		uint r = pix & 0x8000u;
+		for (int c = 0; c < 3; c++) r |= uint(clamp(int((pix >> (c * 5)) & 0x1fu) + int((p3_g >> (c * 5)) & 0x1fu) - 16, 0, 31)) << (c * 5);
+		return r;
+	}
 	if (!quirk(Q_GOURAUD_MAME_TABLE))
 	{
 		const int k = x - (sh_x0 >> 16);
@@ -177,7 +264,7 @@ void plot(int x, int y, int texel, uint pattern)
 		}
 		if ((pmod & 0x80u) == 0u && int(raw) == endcode)
 		{
-			if (quirk(Q_END_CODE_SKIPS_TEXEL)) return;
+			if (quirk(Q_END_CODE_SKIPS_TEXEL) || p3_on) return;
 			end_codes++;
 			if (end_codes >= 2 && !hss_span) line_ended = y;
 			return;
@@ -259,6 +346,19 @@ void span(int y, int x1, int x2, int u1, int u2, int v1, int v2, uint pattern, i
 	}
 }
 
+
+#if defined(K_MAME)
+bool p3d_pixel(int x, int y, int tu, int tv, uint g)
+{
+	p3_on = true;
+	p3_g = g;
+	line_ended = -1;
+	plot(x, y, tv * C.xsize + tu, C.pattern);
+	p3_on = false;
+	return true;
+}
+#endif
+
 // unit k of primitive pi: its row (MAME's walk can go back up a row and draw it again, as a later unit)
 int unit_row(int k, out int s, out int kk)
 {
@@ -302,6 +402,7 @@ void unit(uint u)
 	while (lo < hi) { const uint mid = (lo + hi + 1u) >> 1; if (prims[mid].unit0 <= at) lo = mid; else hi = mid - 1u; }
 	pi = lo;
 	serial = P.serial0 + u;
+	if (C.kind == V1K_P3D) { p3d_row(C.first_row + int(at - C.unit0)); return; }
 	int s, kk;
 	const int y = unit_row(int(at - C.unit0), s, kk);
 	if ((C.flags & V1F_SHADE_SET) != 0u && y >= C.shade_y0 && y < C.shade_y0 + C.shade_n) load_shade(shade[C.shade0 + (y - C.shade_y0)]);
@@ -319,6 +420,14 @@ void row(int y)
 		if ((C.pmod & 4u) != 0u && (C.flags & V1F_SHADE_SET) != 0u && y >= C.shade_y0 && y < C.shade_y0 + C.shade_n)
 			load_shade(shade[C.shade0 + (y - C.shade_y0)]);
 		if (C.units == 0u) continue;
+		if (C.kind == V1K_P3D)
+		{
+			const int k = y - C.first_row;
+			if (k < 0 || k >= int(C.units)) continue;
+			serial = P.serial0 + (C.unit0 + uint(k) - P.unit0);
+			p3d_row(y);
+			continue;
+		}
 		if (C.kind == V1K_SPRITE)
 		{
 			const int k = y - C.spr_y0;
@@ -360,7 +469,7 @@ void main()
 #endif
 
 // ======================================================================================================== hardware
-#if defined(K_HWEDGES) || defined(K_HWLINES)
+#if defined(K_HWEDGES) || defined(K_HWLINES) || defined(K_CUTS)
 
 struct hw_vertex { int x, y; uint g; int t; };
 
@@ -750,6 +859,30 @@ void hw_line(hw_vertex p0, hw_vertex p1, bool aa, bool textured, bool polygon_op
 	}
 }
 
+
+bool p3d_pixel(int x, int y, int tu, int tv, uint g)
+{
+	const uint hm = C.hmode;
+	if ((hm & V1H_USER_EN) != 0u && (hm & V1H_USER_OUTSIDE) != 0u && !out_user(x, y)) return false;
+	uint pix;
+	if ((C.flags & V1F_TEXTURED) != 0u)
+	{
+		tex_base = C.tex_base + tv * C.stride_w;
+		const int texel = fetch(tu);
+		if (!((hm & V1H_SPD) != 0u && (hm & V1H_ECD) != 0u) && (uint(texel) >> 31) != 0u) return false;
+		pix = uint(texel) & 0xffffu;
+	}
+	else
+	{
+		if ((C.flags & V1F_OPAQUE) == 0u) return false;
+		pix = C.colr;
+	}
+	gourauder gs;
+	gs.g = g;
+	hw_plot(x, y, pix, gs);
+	return true;
+}
+
 void unit(uint u)
 {
 	const uint at = P.unit0 + u;
@@ -758,6 +891,7 @@ void unit(uint u)
 	pi = lo;
 	serial = P.serial0 + u;
 	const int i = int(at - C.unit0);
+	if (C.kind == V1K_P3D) { p3d_row(C.first_row + i); return; }
 	const bool opaque = (C.flags & V1F_OPAQUE) != 0u;
 	if (C.kind == V1K_HWQUAD)
 	{
@@ -791,6 +925,54 @@ void main()
 		return;
 	}
 	if (t < P.units) unit(t);
+}
+#endif
+
+#if defined(K_CUTS)
+// is texel u of texture row v an end code, as its path reads it?
+bool end_code(int u, int v)
+{
+	const uint pmod = C.pmod;
+	if (P.hw != 0)
+	{
+		const int base = C.tex_base + v * C.stride_w, cm = C.cm;
+		if (cm <= 1) return ((vram_word(base + (u >> 2)) >> (((u & 3) ^ 3) << 2)) & 0xfu) == 0xfu;
+		if (cm <= 4) return ((vram_word(base + (u >> 1)) >> (((u & 1) ^ 1) << 3)) & 0xffu) == 0xffu;
+		return ((cm >= 6 ? vram_word(0) : vram_word(base + u)) & 0xc000u) == 0x4000u;
+	}
+	const int texel = v * C.xsize + u, pattern = int(C.pattern);
+	switch (pmod & 0x38u)
+	{
+	case 0x00u: case 0x08u:
+	{
+		const uint raw = vbyte_mame(pattern + texel / 2);
+		return ((texel & 1) != 0 ? (raw & 0x0fu) : (raw >> 4)) == 0xfu;
+	}
+	case 0x10u: case 0x18u: case 0x20u: return vbyte_mame(pattern + texel) == 0xffu;
+	case 0x28u: return (vbyte_mame(pattern + texel * 2 + 1) | vbyte_mame(pattern + texel * 2) << 8) == 0x7fffu;
+	default: return false;
+	}
+}
+
+// one thread a texture row: the texel (along the way VDP1 steps the row: from B's side when flipped) where its line stops,
+// at the second end code; past the row's end when it doesn't
+void main()
+{
+	const uint t = linear_id();
+	if (t >= P.units) return;
+	uint lo = P.prim0, hi = P.prim1 - 1u;
+	while (lo < hi) { const uint mid = (lo + hi + 1u) >> 1; if (uint(prims[mid].cut0) <= t) lo = mid; else hi = mid - 1u; }
+	pi = lo;
+	const int v = int(t) - C.cut0;
+	const int w = P.hw != 0 ? C.w : C.xsize;
+	const bool back = (C.dir & 1) != 0;
+	int found = 0, at = back ? -1 : w;
+	for (int k = 0; k < w; k++)
+	{
+		const int u = back ? w - 1 - k : k;
+		if (end_code(u, v) && ++found == 2) { at = u; break; }
+	}
+	cuts_out[t] = at;
 }
 #endif
 

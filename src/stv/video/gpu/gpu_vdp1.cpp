@@ -2,6 +2,7 @@
 // (its raster::run, normal_sprite, scaled_sprite, distorted, polyline, quad, shading and hw_command / hw_quad); where
 // vdp1_draw plots pixels this records what the shaders need to plot the same ones.
 #include "gpu_vdp1.h"
+#include <cmath>
 #include <algorithm>
 #include <cstdlib>
 #include <utility>
@@ -640,6 +641,7 @@ struct gpu_vdp1::builder
 			for (int i = 0; i < 4; i++) { p[i].x = s13(words[i * 2]) + lx; p[i].y = s13(words[i * 2 + 1]) + ly; }
 			const bool opaque = polygon_opaque(h.cm, hm & V1H_ECD, hm & V1H_SPD, 0, clut);
 			if (opaque) h.flags |= V1F_OPAQUE;
+			if (type == 4 && k3 && hw_3d(h, hm, false, 0, 0, 0, clut, lx, ly)) return;
 			if (type == 4)
 			{
 				quad_prim(h, p, false, 0, 0, 0);
@@ -704,6 +706,12 @@ struct gpu_vdp1::builder
 		else
 			for (int i = 0; i < 4; i++) { p[i].x = s13(words[i * 2]) + lx; p[i].y = s13(words[i * 2 + 1]) + ly; }
 		if (bpp8) hm &= ~V1H_HALF_FG;
+		if (k3)
+		{
+			v1prim h3 = h;
+			h3.flags |= V1F_OPAQUE;
+			if (hw_3d(h3, hm, true, w, ht, dir, clut, lx, ly)) return;
+		}
 		h.flags |= V1F_TEXTURED | V1F_OPAQUE | V1F_AA;
 		quad_prim(h, p, true, w, ht, dir);
 		store(V1K_HWQUAD);
@@ -728,17 +736,229 @@ struct gpu_vdp1::builder
 		L.hw_quads++;
 	}
 
+	// ---------------------------------------------------------------- 3D (vdp1_cmd3d)
+
+	const vdp1_cmd3d *k3 = nullptr;           // the command's 3D, when it is to be drawn from it
+	double p3_off = 0.5;                      // a corner at x is the pixel whose centre is x + p3_off: 0.5 when the game
+	                                          // rounds its corners to whole pixels, 0 when it truncates them
+
+	// the command from its 3D as one primitive (h: its pixel state, from either path). tw, th: its texture (0: none);
+	// gd: its Gouraud colours (null: none); [cx0, cx1] x [cy0, cy1]: the fine pixels it may write. False when it can't
+	// be (not convex, a sliver, bad numbers): then it is drawn as VDP1 does.
+	bool p3d(v1prim &h, int lx, int ly, int tw, int th, int dir, const uint16_t *gd, int cx0, int cx1, int cy0, int cy1)
+	{
+		const vdp1_cmd3d &k = *k3;
+		const double fn = n, d = 0.5 * fn;
+		double X[4], Y[4], IW[4];
+		for (int i = 0; i < 4; i++)
+		{
+			if (!(k.w[i] > 0) || !std::isfinite(k.w[i]) || !std::isfinite(k.x[i]) || !std::isfinite(k.y[i])) return false;
+			if (std::fabs(k.x[i]) > 8192 || std::fabs(k.y[i]) > 8192) return false;
+			X[i] = (double(k.x[i]) + lx + p3_off) * fn;
+			Y[i] = (double(k.y[i]) + ly + p3_off) * fn;
+			IW[i] = k.w[i];
+		}
+		double area = 0;
+		for (int i = 0; i < 4; i++) area += X[i] * Y[(i + 1) & 3] - X[(i + 1) & 3] * Y[i];
+		const double s = area >= 0 ? 1 : -1;
+		// convex (corners may meet: a triangle)
+		for (int i = 0; i < 4; i++)
+		{
+			const int a = (i + 3) & 3, b = (i + 1) & 3;
+			const double cr = (X[i] - X[a]) * (Y[b] - Y[i]) - (Y[i] - Y[a]) * (X[b] - X[i]);
+			if (cr * s < -1e-6 * fn * fn) return false;
+		}
+		// each triangle's thickness (twice its area over its longest side): under a quarter of a native pixel, its
+		// planes would be guesses; the other one draws the quad (both thin: as VDP1 draws it)
+		auto thin = [&](int a, int b, int c) {
+			const double cr = std::fabs((X[b] - X[a]) * (Y[c] - Y[a]) - (Y[b] - Y[a]) * (X[c] - X[a]));
+			const double l = std::max({ std::hypot(X[b] - X[a], Y[b] - Y[a]), std::hypot(X[c] - X[b], Y[c] - Y[b]), std::hypot(X[a] - X[c], Y[a] - Y[c]) });
+			return l <= 0 || cr / l < 0.25 * fn;
+		};
+		const bool thin0 = thin(0, 1, 2), thin1 = thin(0, 2, 3);
+		if (thin0 && thin1) return false;
+		// the rows and columns it may draw
+		double x0 = X[0], x1 = X[0], y0 = Y[0], y1 = Y[0];
+		for (int i = 1; i < 4; i++) { x0 = std::min(x0, X[i]); x1 = std::max(x1, X[i]); y0 = std::min(y0, Y[i]); y1 = std::max(y1, Y[i]); }
+		const int rs = std::max(cy0, int(std::ceil(y0 - d - 0.5))), re = std::min(cy1, int(std::floor(y1 + d - 0.5)));
+		const int cs = std::max(cx0, int(std::ceil(x0 - d - 0.5))), ce = std::min(cx1, int(std::floor(x1 + d - 0.5)));
+		h.kind = V1K_P3D;
+		h.units = 0;
+		if (rs > re || cs > ce) return true;   // (nothing of it in the clip)
+		const double ox = X[0], oy = Y[0];
+		for (int i = 0; i < 4; i++) { X[i] -= ox; Y[i] -= oy; }
+		v1p3d R{};
+		R.ox = float(ox); R.oy = float(oy); R.x0 = float(cs); R.x1 = float(ce);
+		for (int i = 0; i < 4; i++)
+		{
+			const int b = (i + 1) & 3;
+			const double ex = X[b] - X[i], ey = Y[b] - Y[i], len = std::hypot(ex, ey);
+			if (len < 1e-9) { R.ex[i] = 0; R.ey[i] = 0; R.e0[i] = 1; continue; }
+			R.ex[i] = float(-s * ey / len);
+			R.ey[i] = float(s * ex / len);
+			R.e0[i] = float(s * (ey * X[i] - ex * Y[i]) / len + d);
+		}
+		if (thin0) { R.dx = 0; R.dy = 0; R.d0 = -1; }
+		else if (thin1) { R.dx = 0; R.dy = 0; R.d0 = 1; }
+		else
+		{
+			const double sb = (X[2] * Y[1] - Y[2] * X[1]) >= 0 ? 1 : -1;   // B's side of A-C
+			R.dx = float(-Y[2] * sb); R.dy = float(X[2] * sb); R.d0 = 0;
+		}
+		// texel coordinates at the corners: a corner's pixel takes its texel's centre (A texel 0, B texel tw - 1)
+		double U[4] = {}, V[4] = {};
+		if (tw > 0 && th > 0)
+		{
+			const double ul = (dir & 1) ? tw - 0.5 : 0.5, ur = (dir & 1) ? 0.5 : tw - 0.5;
+			const double vt = (dir & 2) ? th - 0.5 : 0.5, vb = (dir & 2) ? 0.5 : th - 0.5;
+			U[0] = U[3] = ul; U[1] = U[2] = ur;
+			V[0] = V[1] = vt; V[2] = V[3] = vb;
+		}
+		double G[3][4] = {};
+		if (gd)
+			for (int i = 0; i < 4; i++)
+				for (int c = 0; c < 3; c++) G[c][i] = (gd[i] >> (5 * c)) & 0x1f;
+		static const int tri[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
+		for (int t = 0; t < 2; t++)
+		{
+			const int a = tri[t][0], b = tri[t][1], c = tri[t][2];
+			const double det = (X[b] - X[a]) * (Y[c] - Y[a]) - (X[c] - X[a]) * (Y[b] - Y[a]);
+			if (std::fabs(det) < 1e-12) continue;   // (thin: never chosen)
+			for (int q = 0; q < 6; q++)
+			{
+				auto val = [&](int i) {
+					switch (q)
+					{
+					case 0: return IW[i];
+					case 1: return U[i] * IW[i];
+					case 2: return V[i] * IW[i];
+					default: return G[q - 3][i] * IW[i];
+					}
+				};
+				const double fa = val(a), fb = val(b), fc = val(c);
+				const double gx = ((fb - fa) * (Y[c] - Y[a]) - (fc - fa) * (Y[b] - Y[a])) / det;
+				const double gy = ((fc - fa) * (X[b] - X[a]) - (fb - fa) * (X[c] - X[a])) / det;
+				float *o = &R.q[t * 18 + q * 3];
+				o[0] = float(gx); o[1] = float(gy); o[2] = float(fa - gx * X[a] - gy * Y[a]);
+			}
+		}
+		h.first_row = rs;
+		h.units = uint32_t(re - rs + 1);
+		h.line0 = int(L.p3d.size());
+		h.dir = dir;
+		L.p3d.push_back(R);
+		return true;
+	}
+
+	// MAME's path: a sprite or polygon from its 3D (false: as vdp1_draw draws it)
+	bool mame_3d(int type)
+	{
+		const bool textured = type <= 3;
+		int tw = 0, th = 0;
+		if (textured)
+		{
+			tw = ((c.size >> 8) & 0x3f) * 8;
+			th = c.size & 0xff;
+			if (!tw || !th) return false;
+		}
+		uint16_t gd[4];
+		if (c.pmod & 4) for (int i = 0; i < 4; i++) gd[i] = be16(vram, uint32_t(c.grda) * 8 + uint32_t(i) * 2);
+		begin(V1K_P3D);
+		cur.pattern = uint32_t(c.srca) * 8;
+		cur.xsize = tw; cur.ysize = th;
+		const int cx0 = std::max(clip.min_x, -int(L.p.xoff)), cx1 = std::min({ clip.max_x, stride - int(L.p.xoff) - 1, L.p.xlim - 1 });
+		const int cy0 = std::max(clip.min_y, 0), cy1 = std::min(clip.max_y, lines - 1);
+		if (!p3d(cur, local_x, local_y, tw, th, (c.ctrl >> 4) & 3, (c.pmod & 4) ? gd : nullptr, cx0, cx1, cy0, cy1)) return false;
+		if (textured && !(c.pmod & 0x80) && !q.end_code_skips_texel) cur.flags |= V1F_CUTS;
+		if (cur.units)
+		{
+			cur.unit0 = L.units;
+			L.units += cur.units;
+			L.prims.push_back(cur);
+		}
+		return true;
+	}
+
+	// the hardware's path: h as hw_command set it up (clips, mode, colours, texture)
+	bool hw_3d(v1prim &h, uint32_t hm, bool textured, int w, int ht, int dir, const uint16_t clut[16], int32_t lx, int32_t ly)
+	{
+		static const int wshift[8] = { 2, 2, 1, 1, 1, 0, 0, 0 };
+		if (textured && (!w || !ht)) return false;
+		int cx0 = std::max(h.clip_x0, -int(L.p.xoff)), cx1 = std::min(h.clip_x1, stride - int(L.p.xoff) - 1);
+		int cy0 = std::max(h.clip_y0, 0), cy1 = std::min(h.clip_y1, lines - 1);
+		if ((hm & V1H_USER_EN) && !(hm & V1H_USER_OUTSIDE))
+		{
+			cx0 = std::max(cx0, h.user_x0); cx1 = std::min(cx1, h.user_x1);
+			cy0 = std::max(cy0, h.user_y0); cy1 = std::min(cy1, h.user_y1);
+		}
+		uint16_t gd[4];
+		if (hm & V1H_GOURAUD) for (int i = 0; i < 4; i++) gd[i] = vram_word(int32_t(c.grda) * 4 + i);
+		if (!p3d(h, lx, ly, textured ? w : 0, textured ? ht : 0, dir, (hm & V1H_GOURAUD) ? gd : nullptr, cx0, cx1, cy0, cy1)) return false;
+		h.hmode = hm;
+		for (int i = 0; i < 8; i++) h.clut[i] = uint32_t(clut[i * 2]) | uint32_t(clut[i * 2 + 1]) << 16;
+		h.w = w; h.ht = ht;
+		h.stride_w = w >> wshift[h.cm];
+		if (textured) h.flags |= V1F_TEXTURED;
+		if (dir & 1) h.flags |= V1F_HINV;
+		if (textured && !(hm & V1H_ECD)) h.flags |= V1F_CUTS;
+		if (h.units)
+		{
+			h.unit0 = L.units;
+			L.units += h.units;
+			L.prims.push_back(h);
+		}
+		return true;
+	}
+
+	// where the game's corners sit in their pixels: rounded (0.5) or truncated (0), from the list's distorted sprites and
+	// polygons, whose words are the corners as the game wrote them
+	void p3d_offset(const vdp1_event &e)
+	{
+		double sum = 0;
+		int count = 0;
+		for (size_t i = 0; i < e.cmds.size(); i++)
+		{
+			const vdp1_cmd3d &k = e.cmds3d[i];
+			if (!k.valid) continue;
+			command_at(e.cmds[i].addr);
+			const int type = c.ctrl & 0xf;
+			if (type < 2 || type > 4) continue;
+			const uint16_t xs[4] = { c.xa, c.xb, c.xc, c.xd }, ys[4] = { c.ya, c.yb, c.yc, c.yd };
+			for (int j = 0; j < 4; j++)
+			{
+				const double dx = int16_t(xs[j]) - double(k.x[j]), dy = int16_t(ys[j]) - double(k.y[j]);
+				if (std::fabs(dx) < 2 && std::fabs(dy) < 2) { sum += dx + dy; count += 2; }
+			}
+		}
+		p3_off = count && sum / count < -0.25 ? 0.0 : 0.5;
+	}
+
+	// is the command's 3D what its own corners say (to a pixel or so)? (sprites: no corners to compare)
+	bool p3d_agrees(int type) const
+	{
+		if (type < 2) return true;
+		const uint16_t xs[4] = { c.xa, c.xb, c.xc, c.xd }, ys[4] = { c.ya, c.yb, c.yc, c.yd };
+		for (int j = 0; j < 4; j++)
+			if (std::fabs(int16_t(xs[j]) - double(k3->x[j])) > 2 || std::fabs(int16_t(ys[j]) - double(k3->y[j])) > 2) return false;
+		return true;
+	}
+
 	// ---------------------------------------------------------------- the list (vdp1_draw's raster::run)
 
 	void run(const vdp1_event &e)
 	{
 		vram = e.vram->data();
-		for (const vdp1_cmd &k : e.cmds)
+		const bool with_3d = o.m_3d && e.cmds3d.size() == e.cmds.size();
+		if (with_3d) p3d_offset(e);
+		for (size_t ci = 0; ci < e.cmds.size(); ci++)
 		{
+			const vdp1_cmd &k = e.cmds[ci];
 			command_at(k.addr);
 			local_x = k.local_x;
 			local_y = k.local_y;
 			const int type = c.ctrl & 0xf;
+			k3 = with_3d && e.cmds3d[ci].valid && type <= 4 ? &e.cmds3d[ci] : nullptr;
+			if (k3 && !p3d_agrees(type)) k3 = nullptr;
 			if (!q.quad_edge_walk)
 			{
 				if (type <= 7) hw_command(k);
@@ -760,6 +980,7 @@ struct gpu_vdp1::builder
 			ispoly = type >= 4;
 			plain_poly = ispoly && !(c.pmod & 0x100) && (c.pmod & 0x80) && !(c.pmod & 7) && !(c.pmod & 0x8000) && !user_outside &&
 					(q.vdp1_8bpp_as_16bpp || !bpp8);
+			if (k3 && mame_3d(type)) continue;
 			switch (type)
 			{
 			case 0x0: normal_sprite(); break;
@@ -788,6 +1009,7 @@ struct gpu_vdp1::builder
 	// does one of its units write a framebuffer word another of its units writes too?
 	bool self_overlaps(const v1prim &p) const
 	{
+		if (p.kind == V1K_P3D) return false;   // (its rows are its own, inside the framebuffer)
 		if (L.hw) return p.kind == V1K_HWQUAD || p.brush > 1;
 		// MAME rows: only through the line table's wrap below the framebuffer, or a span past the line's end
 		int last = 0;
@@ -862,7 +1084,15 @@ bool gpu_vdp1::build(const vdp1_event &e, const mame_quirks &q, list &out)
 	out.p.quirks = gpu_quirk_bits(q);
 	out.p.xoff = m_cap * n;
 	out.p.cap = m_cap;
+	out.p.hw = out.hw ? 1 : 0;
 	b.run(e);
+	// the 3D primitives' end-code cuts, a texture row each, numbered in primitive order (every primitive holds the count
+	// so far, so the cut pass finds a row's primitive by binary search)
+	for (v1prim &p : out.prims)
+	{
+		p.cut0 = int(out.cut_rows);
+		if (p.kind == V1K_P3D && (p.flags & V1F_CUTS)) out.cut_rows += uint32_t(out.hw ? p.ht : p.ysize);
+	}
 	b.groups();
 	return !out.prims.empty();
 }

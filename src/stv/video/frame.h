@@ -22,6 +22,20 @@ struct vdp1_cmd
 	int16_t local_x = 0, local_y = 0;                    // local coordinates (command 0xA)
 };
 
+// The 3D behind a draw command, when the game's own projection could be read (machine/vertex3d.h): its corners
+// before the game rounded them to whole pixels, and their depth. Renderers use it for perspective-correct texturing,
+// sub-pixel edges and blending between frames; without it they draw the command as VDP1 does.
+struct vdp1_cmd3d
+{
+	float x[4] = {}, y[4] = {};                          // corners A-D in VDP1's coordinates (as the command's own XA..YD,
+	                                                     // before local coordinates are added), not rounded
+	float w[4] = {};                                     // 1 / depth at each corner (any scale the same within a frame; > 0)
+	uint8_t valid = 0;                                   // 0: nothing known, draw as VDP1 does
+	uint8_t pad[3] = {};
+	uint32_t id = 0;                                     // which polygon of which model, the same from frame to frame where
+	                                                     // the game's tables allow (0: unknown), for blending between frames
+};
+
 struct vdp1_event
 {
 	enum kind_t : uint8_t { config = 0, erase = 1, swap = 2, draw = 3 } kind = config;
@@ -31,6 +45,7 @@ struct vdp1_event
 	uint8_t fb_mode = 0, double_interlace = 0;           // config: MAME's framebuffer mode (TVM) and DIE
 	std::shared_ptr<const std::vector<uint8_t>> vram;    // draw: VDP1 VRAM (0x80000 bytes, big-endian) when the list ran
 	std::vector<vdp1_cmd> cmds;                          // draw: the draw commands, in walk order
+	std::vector<vdp1_cmd3d> cmds3d;                      // draw: the 3D behind each of cmds, same order; empty when not read
 };
 
 struct frame_packet
