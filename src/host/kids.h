@@ -3,8 +3,9 @@
 // (kids.cpp): the same window, menu, controls and sound as VF2's, with what doesn't apply to it left out (online play
 // is VF2's only for now, as are the cheats, the 3D's settings and the screen filters).
 //
-// Its settings and saves are its own: settings.ini and nvram.sav in the data folder's kids/ (started from VF2's
-// settings.ini the first time). The player's files are stvbios.zip and vfkids.zip, in the ROM folder beside vf2.zip.
+// Its settings are VF2's settings.ini, shared as VF3's Team Battle shares VF3's (Kids' own rows and its Window size
+// under their own keys there); its saves are its own: nvram.sav (the arcade settings too) and arcade_coins in the data
+// folder's kids/. The player's files are stvbios.zip and vfkids.zip, in the ROM folder beside vf2.zip.
 // Not on Android (its build has no ST-V board).
 #pragma once
 #include <string>
