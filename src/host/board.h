@@ -30,6 +30,28 @@ struct board_options
 	bool backdrop_turns = true;  // the scenery turns with the camera (machine/parallax.h); off, as the arcade
 	bool fix_bugs = true;        // the game's own bugs fixed (machine/fixes.h: none for VF Kids yet)
 	bool attract_sound = true;   // sound effects in attract too (machine/attract_sound.h: VF Remix's; none for VF Kids)
+	// Cheats > Fight switches (machine/cheats.h), written into the fight's work RAM at each frame update, in a round
+	// being fought only; offline only
+	int infinite = 0;            // Infinite energy: bit 0 player 1, bit 1 player 2
+	bool one_hit = false;        // One-hit KO
+	bool no_time = false;        // No time limit
+	int ring = 0;                // Ring: 0 the game's, 1 Tiny, 2 Huge
+};
+
+// The arcade settings (machine/arcade_settings.h: the test menu's GAME ASSIGNMENTS and the BIOS's Advertise Sound and
+// free play, kept in the EEPROM), VF Kids' in the ST-V repo's order: value indexes as its test menu lists them
+enum kids_setting {
+	KS_COM_LIFE,     // 120, 160, 200, 240 (default 160)
+	KS_VS_LIFE,      // 120, 160, 200, 240 (200)
+	KS_ROUNDS_CPU,   // 1-5 (2)
+	KS_ROUNDS_VS,    // 1-5 (2)
+	KS_RING,         // STAGE WIDTH 8, 12, 18, 22 (18)
+	KS_DIFFICULTY,   // Easy, Normal, Hard (Normal)
+	KS_TIME,         // 10, 20, 30, 60 s (30)
+	KS_RANKING,      // Off, On (Off)
+	KS_DEMO_SOUND,   // Off, On (On)
+	KS_FREE_PLAY,    // Off, On (Off)
+	KS_COUNT
 };
 
 // What changes only the picture
@@ -68,6 +90,16 @@ public:
 	virtual std::vector<uint8_t> nvram() const = 0;
 	// The master CPU in the BIOS's code at the last frame: its boot screen, or its test menu (the host's pad then works it)
 	virtual bool in_bios() const = 0;
+	// The arcade settings (kids_setting order) as the board last read them from its EEPROM (after each power-on, then
+	// each second: the test menu can change them); empty before the BIOS has set the EEPROM up. Any thread.
+	virtual std::vector<int> arcade_values() const = 0;
+	// Written into the EEPROM at the next power_on or power_cycle, before the game reads them (-1 keeps one). Any thread.
+	virtual void set_arcade(const std::vector<int> &values) = 0;
+	// Free play (Play style PC, VF2's way): on, the BIOS's FREE PLAY written at each power-on, the coin setting it
+	// replaces kept (coins_kept: -1 none); off (Arcade), a kept coin setting written back over FREE PLAY (FREE PLAY the
+	// player chose in the test menu, none kept, stays). `kept`: settings.ini's, as the host last had it. Any thread.
+	virtual void set_free_play(bool on, int32_t kept) = 0;
+	virtual int32_t coins_kept() const = 0;
 	// The sound of each frame as it's made: n stereo pairs, interleaved
 	std::function<void(const float *lr, int n)> on_sound;
 
@@ -80,9 +112,10 @@ public:
 	// time kept locked to when they were run. True if there's a new picture. `note`: what it drew, for a test's log.
 	virtual bool smooth() const = 0;
 	virtual bool draw_smooth(double show_at, std::string *note = nullptr) = 0;
-	// The GPU's start-up check: want_gpu_check keeps the frames drawn from then on; gpu_check, once 5 are kept, puts them
-	// together again on a fresh GPU renderer and on the CPU's at 1x with the arcade's own drawing and compares them:
-	// 1 the same (or close), 0 wrong (report says how), -1 nothing to check (not on the GPU, not asked, not 5 yet).
+	// The GPU's check on the game's own pictures: want_gpu_check keeps the frames drawn from then on; gpu_check, once 5
+	// are kept, has the ST-V renderer's self-check (gpu_renderer::self_check: its test scene, then these frames, on a
+	// fresh GPU renderer and the CPU's at 1x, compared pixel for pixel): 1 the same, 0 wrong (report says why), -1
+	// nothing to check (not on the GPU, not asked, not 5 yet).
 	// use_cpu: the picture on the CPU from then on (the check wrong, Auto's choice).
 	virtual void want_gpu_check() = 0;
 	virtual int gpu_check(std::string &report) = 0;
@@ -103,6 +136,10 @@ public:
 // `folder`, drawing on the SDL_GPU device given (an SDL "gpu" renderer's). Null and why if the files or the GPU aren't
 // right.
 std::unique_ptr<board> make_vf_kids(const std::string &folder, void *sdl_gpu_device, const picture_options &pic, std::string &why);
+// The ST-V renderer's start-up self-check (VF2's Auto renderer's): its made-up test scene, no game data, drawn by a fresh
+// GPU renderer on the device and by the CPU's at the scale given, compared pixel for pixel. False and why on a
+// difference, an error or no GPU: the picture on the CPU for the run.
+bool self_check_vf_kids(void *sdl_gpu_device, const picture_options &pic, std::string &why);
 // Whether `folder` has Virtua Fighter Kids' files (empty) or what's wrong with them, in plain English
 std::string check_vf_kids(const std::string &folder);
 // The files' names, as the player is asked for them

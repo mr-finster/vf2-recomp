@@ -852,6 +852,18 @@ T(FAIL_PICTURE, "Couldn't make the picture: {why}")
 // Virtua Fighter Kids' menu (kids.cpp): its own helps where VF2's say more than it has
 T(KD_DISPLAY_HELP, "Picture, quality, screen filter and colours.")   // Display (Kids): VF2's without the free camera
 T(KD_WINDOW_SIZE_HELP, "Sizes the window to a whole multiple of the arcade's 448 lines (1x: 598 x 448 for the 4:3 picture, wider for a wider shape). Only the sizes your screen holds, for playing in a window. Resizing the window by hand sets it back to Free.")   // Display > Picture > Window size (Kids): its 448 lines
+T(KD_ARCADE_HELP, "Difficulty, ring size, rounds, energy, round time, ranking, demo sound and the service menu. Changing them restarts the game.")   // Arcade settings (Kids)
+T(KD_DIFFICULTY_HELP, "How hard the computer fights.")
+T(KD_RING_HELP, "The ring's size, as the arcade's own settings have it: Large on the arcade. A smaller ring makes ring outs easier.")   // the arcade's STAGE WIDTH: Small, Medium, Large (its default), Extra large
+T(KD_ROUNDS_VS_HELP, "Rounds needed to win a match between two players.")   // no online for Kids
+T(KD_LIFE_CPU, "Energy (vs CPU)")   // the arcade's COM LIFE
+T(KD_LIFE_VS, "Energy (vs player)")   // the arcade's VS LIFE
+T(KD_LIFE_HELP, "Each fighter's full energy in a round: 120 to 240. More energy, longer rounds.")
+T(KD_TIME, "Round time")   // the arcade's TIME: 10, 20, 30, 60 (seconds)
+T(KD_TIME_HELP, "The round's clock, in seconds: 10, 20, 30 or 60.")
+T(KD_RANKING, "Ranking")   // the arcade's RANKING MODE
+T(KD_RANKING_HELP, "The arcade's own RANKING MODE, on or off, as its test menu sets it.")
+T(KD_CHEATS_HELP, "Fight switches: infinite energy, one-hit KO, no time limit and the ring's size. They work at once.")   // Cheats (Kids): Fight switches only
 T(KD_SOUND_HELP, "The volume.")
 T(D_BACKDROP, "Backdrop")   // Display > Backdrop (Kids): how far the scenery behind the ring turns with the camera
 T(D_BACKDROP_HELP, "Turns with the camera: the scenery turns as far as the floor and the fighters do, as a distant backdrop would. Arcade: as the arcade drew it, about a third as far.")
@@ -864,7 +876,5 @@ T(KD_SMOOTH_HELP, "On: a picture for each refresh of your screen, the 3D placed 
 T(KD_AA_HELP, "Smooths jagged edges on the 3D. Low smooths them after drawing and costs little. Off: the edges as the ST-V drew them.")   // Display > Quality > Antialiasing (Kids): Off or Low only (the ST-V renderer draws no larger picture)
 T(KD_TEXELS, "Texels")   // Display > Quality > Texels (Kids): Smooth (D_SMOOTH) or Arcade (D_BACKDROP_ARCADE)
 T(KD_TEXELS_HELP, "Smooth: the floor's and the fighters' texture pixels stay sharp blocks, their edges smoothed at any render scale. Arcade: each edge as the ST-V drew it, jagged when enlarged.")
-T(KD_PLAY_STYLE_HELP, "PC: Start puts in a credit and starts, so there's nothing to pay. Arcade: coins and credits, like the real cabinet: Start needs a credit, and Coin adds one (5 and 6, or set it in Controls).")
-T(KD_SERVICE_HELP, "The ST-V's own test menu: the game's settings (difficulty, rounds and more), input and sound tests, bookkeeping. 9 moves, F2 selects. Choose EXIT to come back.")
 T(KD_FILES_GONE, "Virtua Fighter Kids' files, stvbios.zip and vfkids.zip, aren't in {folder}. Virtua Fighter 2 starts instead: Game > Add Virtua Fighter Kids adds them.")
 T(KD_FAIL, "Virtua Fighter Kids couldn't start: {why}")   // ({why}: in English)

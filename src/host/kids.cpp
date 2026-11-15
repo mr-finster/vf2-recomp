@@ -7,8 +7,9 @@
 // window's thread reads the controls, draws the frames run since its last pass (the newest composed, on the GPU, into
 // a texture of SDL's "gpu" renderer) and shows the menu. The menu stops the machine and its sound.
 //
-// Coins: Play style PC (the default) has Start put a credit in and then press start, so the game plays as free
-// play; Arcade has the cabinet's coins and credits (Coin, 5 and 6). The board's own coin lockout is kept.
+// Coins, VF2's way: Play style PC (the default) is free play, the BIOS's FREE PLAY written into the EEPROM at each
+// power-on and Start just starting; the arcade's coin setting it replaces is kept (kids/arcade_coins) and given back
+// for Play style Arcade, which has the cabinet's coins and credits (Coin, 5 and 6). The board's coin lockout is kept.
 //
 // Testing: VF2_HIDDEN, VF2_QUIT_AFTER=n (game frames), VF2_SCRIPT (main.cpp's input scripts: input_script.h, its
 // frames the ST-V's, its shots to build/kids_<name>.png), VF2_MENU_KEYS (keys pressed 6 passes apart from pass 30, as
@@ -32,6 +33,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <mutex>
+#include <optional>
 #include <thread>
 #ifdef __APPLE__
 #include <pthread.h>
@@ -119,6 +121,7 @@ struct cabinet
 	std::atomic<uint8_t> held[3] = {};          // [0]: the keys 5, 6, F2, 9 held; [1] and [2]: the players' bits
 	std::atomic<int> start_taps[2] = {}, coin_taps[2] = {}, test_taps{ 0 };
 	std::atomic<bool> pc_mode{ true };
+	std::atomic<bool> free_play{ false };   // (the BIOS's FREE PLAY in the EEPROM now: Play style PC's Start just starts)
 	int coin_frames[2] = {}, start_delay[2] = { -1, -1 }, start_frames[2] = {}, test_frames = 0;
 	// The ST-V's test menu with a pad, as VF2's with its own: while it's up, Down is the service button (moves) and
 	// Start the test button (selects). It counts as up once the test button was pressed in the last 10 s and the
@@ -140,10 +143,10 @@ struct cabinet
 		}
 		if (service_frames > 0) { in[0] |= IN_SERVICE; service_frames--; }
 		for (int p = 0; p < 2; p++) {
-			// PC: Start puts a credit in, then starts (a coin, then the start ten frames on); Arcade: Start is the
-			// cabinet's, needing a credit, and Coin puts one in
+			// PC: free play, Start just starts (FREE PLAY not in the EEPROM yet, a credit put in first: a coin, then
+			// the start ten frames on); Arcade: Start is the cabinet's, needing a credit, and Coin puts one in
 			if (start_taps[p].exchange(0)) {
-				if (pc_mode) { coin_frames[p] = 6; start_delay[p] = 10; }
+				if (pc_mode && !free_play) { coin_frames[p] = 6; start_delay[p] = 10; }
 				else start_delay[p] = 0;
 			}
 			if (coin_taps[p].exchange(0) && !pc_mode) coin_frames[p] = 6;
@@ -410,6 +413,24 @@ int run(const start &s)
 	pic.smooth = cfg.smooth;
 	pic.edge_aa = cfg.edge_aa;
 	pic.sharp = cfg.sharp_texels;
+	// The ST-V renderer's start-up self-check, VF2's Auto renderer's (its made-up test scene, no game data, on a fresh
+	// GPU renderer and the CPU's, compared): a difference, an error or no GPU, the picture on the CPU for the run (Auto
+	// or GPU: as VF2's, the setting kept, the row saying so). The crash marker is down already, so a driver that closes
+	// the game here is caught too. (VF2_KIDS_CHECK_WRONG=1: tests, taken as wrong)
+	bool gpu_failed = false;
+	if (gpu_dev && want_gpu) {
+		std::string sc_why;
+		const double t_sc = now_s();
+		bool ok = self_check_vf_kids(gpu_dev, pic, sc_why);
+		if (ok && getenv("VF2_KIDS_CHECK_WRONG")) { ok = false; sc_why = "VF2_KIDS_CHECK_WRONG: taken as wrong"; }
+		fprintf(stderr, "Kids: the GPU's start-up self-check at %dx: %s (%.0f ms)%s\n", pic.scale, ok ? "the same as the CPU's" : sc_why.c_str(),
+		        (now_s() - t_sc) * 1e3, ok ? "" : ": the picture on the CPU for this run");
+		if (!ok) {
+			gpu_failed = true;
+			on_cpu_because(tr::CPU_WHY_WRONG, UPDATE);
+			gpu_dev = nullptr;
+		}
+	}
 	std::unique_ptr<board> b = make_vf_kids(folder, gpu_dev, pic, why);
 	if (!b) {
 		fail(why);
@@ -417,7 +438,7 @@ int run(const start &s)
 		vf2_next();
 		return PLAY_VF2;
 	}
-	if (want_gpu && gpu_dev) {
+	if (want_gpu && gpu_dev && !gpu_failed) {
 		int cw = 0, ch = 0;
 		if (b->cpu_picture(cw, ch)) on_cpu_because(tr::CPU_WHY_NO_RENDERER, UPDATE);   // (the board's GPU renderer wouldn't start)
 	}
@@ -425,6 +446,7 @@ int run(const start &s)
 	opt.aspect = pic.aspect;
 	opt.backdrop_turns = cfg.backdrop_turns;
 	opt.fix_bugs = true;
+	opt.infinite = cfg.infinite_energy; opt.one_hit = cfg.one_hit_ko; opt.no_time = cfg.no_time_limit; opt.ring = cfg.ring_cheat;
 	b->set_options(opt);
 	std::mutex opt_mu;
 	std::atomic<bool> opt_changed{ false };
@@ -484,6 +506,19 @@ int run(const start &s)
 		std::vector<uint8_t> d(0x8000 + 128 + 1);
 		if (FILE *f = fopen(nv_path.c_str(), "rb")) { d.resize(fread(d.data(), 1, d.size(), f)); fclose(f); nv_in = d; }
 	}
+	// (the arcade's coin setting while free play has its place: the BIOS's 4 coin bytes, -1 none; a file of its own, as
+	// VF2's earlier builds kept theirs: settings.ini's arcade_coins is VF2's Model 2 one)
+	const std::string coins_path = kdir + "/arcade_coins";
+	int32_t coins_kept = -1;
+	if (FILE *f = fopen(coins_path.c_str(), "r")) { long v = -1; if (fscanf(f, "%ld", &v) == 1 && v >= -1 && v <= 0x7fffffff) coins_kept = int32_t(v); fclose(f); }
+	auto save_coins = [&] {
+		const int32_t now = b->coins_kept();
+		if (now == coins_kept || quit_after >= 0) return;
+		const std::string t = std::to_string(now) + "\n";
+		fs::create_directories(kdir, ec);
+		if (save_blob(coins_path, t.data(), t.size())) coins_kept = now;
+	};
+	b->set_free_play(!cfg.arcade, coins_kept);
 	std::thread machine([&] {
 #ifdef __APPLE__
 		pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);   // (not the efficiency cores)
@@ -524,6 +559,7 @@ int run(const start &s)
 			}
 			b->run_frame(in);
 			frames_done = b->frames();
+			if (b->frames() % 60 == 30) { const std::vector<int> v = b->arcade_values(); cab.free_play = v.size() == size_t(KS_COUNT) && v[KS_FREE_PLAY] == 1; }
 			if (b->frames() % 600 == 0) {   // (the backup saved within ten seconds of changing: a crash keeps it)
 				std::vector<uint8_t> nv = b->nvram();
 				if (nv != last_saved) { std::lock_guard<std::mutex> l(nv_mu); nv_out = nv; nv_new = true; last_saved = std::move(nv); }
@@ -535,6 +571,7 @@ int run(const start &s)
 				fprintf(stderr, "Kids: off and on again at frame %llu\n", (unsigned long long)b->frames());
 				b->power_cycle(); f0 = 0; t0 = now_s(); if (audio) SDL_ClearAudioStream(audio);
 				booting = boot_unseen && !cfg.arcade;
+				game_run = 0;   // (the boot's count of the game's frames from the start again: else it ended at once)
 				restart_clock();
 			}
 			if (opt_changed.exchange(false)) { std::lock_guard<std::mutex> l(opt_mu); b->set_options(opt); }
@@ -965,6 +1002,10 @@ int run(const start &s)
 		return out;
 	};
 	auto power_cycle = [&] { menu.close(); paused = false; cycle = true; };
+	// (Arcade settings as their page opened, and as changed there: written as the game restarts when the menu closes)
+	std::optional<std::vector<int>> arcade_before;
+	std::vector<int> arcade_edit;
+	bool arcade_style_was = cfg.arcade;   // (Play style as the game started: a change restarts it)
 	std::function<void()> menus_relabelled;
 	auto language_choice = [&] { tr::choice c; tr::choice_from(cfg.language, c); return c; };
 	auto set_language = [&](tr::choice c) {
@@ -1027,7 +1068,7 @@ int run(const start &s)
 				if (gpu_crashed) return std::string(tr::D_R3D_CRASHED);
 				if (gpu_retry || cfg.renderer3d != r3d) return tr::fill(tr::D_R3D_NEXT_START, { { "what", names[std::clamp(cfg.renderer3d, 0, 2)] } });
 				if (r3d == R3D_AUTO) return tr::fill(tr::AUTO_IS, { { "what", gpu_picture() ? tr::R3D_GPU : tr::R3D_CPU } });
-				if (r3d == R3D_GPU && !gpu_picture()) return std::string(tr::D_R3D_NO_GPU);
+				if (r3d == R3D_GPU && !gpu_picture()) return std::string(gpu_failed ? tr::D_R3D_FAILED : tr::D_R3D_NO_GPU);
 				return std::string(names[r3d]);
 			},
 			[&](int d) {
@@ -1142,9 +1183,73 @@ int run(const start &s)
 		return p;
 	};
 	// Arcade settings, as VF2's page: the ST-V's own test menu (on a pad, Down moves and Start selects while it's up)
+	// Arcade settings, as VF2's page: the game's own (the test menu's GAME ASSIGNMENTS) and the BIOS's demo sound, read
+	// from the board as the page opens and written into the EEPROM as the game restarts when the menu closes (the game
+	// reads them at its start); then the ST-V's own test menu (on a pad, Down moves and Start selects while it's up)
 	auto arcade_page = [&] {
-		menu_page p{ tr::M_ARCADE, "", {} };
+		if (!arcade_before) { arcade_before = b->arcade_values(); arcade_edit = *arcade_before; }
+		menu_page p{ tr::P_ARCADE, "", {} };
+		auto choice = [&](tr::text label, tr::text help, int k, int n, std::function<std::string(int)> name) {
+			p.items.push_back({ label, help,
+				[&, k, name] { return arcade_edit.size() == size_t(KS_COUNT) ? name(arcade_edit[k]) : std::string("-"); },
+				[&, k, n](int d) { if (arcade_edit.size() == size_t(KS_COUNT)) arcade_edit[k] = std::clamp(arcade_edit[k] + d, 0, n - 1); } });
+		};
+		static const tr::text DIFFICULTY[] = { tr::A_EASY, tr::A_NORMAL, tr::A_HARD };
+		static const tr::text RING[] = { tr::A_RING_SMALL, tr::A_RING_MEDIUM, tr::A_RING_LARGE, tr::A_RING_XL };
+		static const char *const LIFE[] = { "120", "160", "200", "240" };
+		static const char *const TIME[] = { "10", "20", "30", "60" };
+		choice(tr::A_DIFFICULTY, tr::KD_DIFFICULTY_HELP, KS_DIFFICULTY, 3, [](int v) { return std::string(DIFFICULTY[v]); });
+		choice(tr::A_RING, tr::KD_RING_HELP, KS_RING, 4, [](int v) { return std::string(RING[v]); });
+		choice(tr::A_ROUNDS_CPU, tr::A_ROUNDS_CPU_HELP, KS_ROUNDS_CPU, 5, [](int v) { return std::to_string(v + 1); });
+		choice(tr::A_ROUNDS_VS, tr::KD_ROUNDS_VS_HELP, KS_ROUNDS_VS, 5, [](int v) { return std::to_string(v + 1); });
+		choice(tr::KD_LIFE_CPU, tr::KD_LIFE_HELP, KS_COM_LIFE, 4, [](int v) { return std::string(LIFE[v]); });
+		choice(tr::KD_LIFE_VS, tr::KD_LIFE_HELP, KS_VS_LIFE, 4, [](int v) { return std::string(LIFE[v]); });
+		choice(tr::KD_TIME, tr::KD_TIME_HELP, KS_TIME, 4, [](int v) { return std::string(TIME[v]); });
+		choice(tr::KD_RANKING, tr::KD_RANKING_HELP, KS_RANKING, 2, [&](int v) { return on_off(v); });
+		choice(tr::A_DEMO_SOUND, tr::A_DEMO_SOUND_HELP, KS_DEMO_SOUND, 2, [&](int v) { return on_off(v); });
 		p.items.push_back({ tr::A_SERVICE, tr::A_SERVICE_HELP, {}, {}, [&] { menu.close(); cab.test_taps++; } });
+		p.items.push_back(back_item());
+		return p;
+	};
+	// Cheats, as VF2's: Fight switches, a page of its own (Infinite energy, One-hit KO, No time limit, Ring), each written
+	// into the fight's work RAM at each frame (machine/cheats.h), none restarting the game. (No secret characters: none
+	// was found on the arcade game, docs/cheats.md in the ST-V repo.)
+	auto fight_options = [&] {
+		board_options o;
+		{ std::lock_guard<std::mutex> l(opt_mu); o = opt; }
+		o.infinite = cfg.infinite_energy;
+		o.one_hit = cfg.one_hit_ko;
+		o.no_time = cfg.no_time_limit;
+		o.ring = cfg.ring_cheat;
+		set_options(o);
+	};
+	auto fight_page = [&] {
+		menu_page p{ tr::C_FIGHT_SWITCHES, "", {} };
+		static const tr::text WHO[] = { tr::OFF, tr::P_PLAYER_1, tr::P_PLAYER_2, tr::C_BOTH };
+		p.items.push_back({ tr::C_INFINITE, tr::C_INFINITE_HELP,
+			[&] { return std::string(WHO[cfg.infinite_energy & 3]); },
+			[&](int d) { cfg.infinite_energy = wrap(cfg.infinite_energy + d, 4); cfg_dirty = true; fight_options(); } });
+		p.items.push_back({ tr::C_ONE_HIT, tr::C_ONE_HIT_HELP,
+			[&] { return on_off(cfg.one_hit_ko); },
+			[&](int) { cfg.one_hit_ko = !cfg.one_hit_ko; cfg_dirty = true; fight_options(); } });
+		p.items.push_back({ tr::C_NO_TIME, tr::C_NO_TIME_HELP,
+			[&] { return on_off(cfg.no_time_limit); },
+			[&](int) { cfg.no_time_limit = !cfg.no_time_limit; cfg_dirty = true; fight_options(); } });
+		static const tr::text RING[] = { tr::C_RING_NORMAL, tr::C_RING_TINY, tr::C_RING_HUGE };
+		p.items.push_back({ tr::C_RING, tr::C_RING_HELP,
+			[&] { return std::string(RING[std::clamp(cfg.ring_cheat, 0, 2)]); },
+			[&](int d) { cfg.ring_cheat = wrap(cfg.ring_cheat + d, 3); cfg_dirty = true; fight_options(); } });
+		p.items.push_back(back_item());
+		return p;
+	};
+	auto cheats_page = [&] {
+		menu_page p{ tr::P_CHEATS, "", {} };
+		menu_item h{ tr::C_FIGHT_HEAD, "", {}, {}, {}, true };
+		h.heading = true;
+		p.items.push_back(h);
+		p.items.push_back({ tr::C_FIGHT_SWITCHES, listed({ tr::C_INFINITE, tr::C_ONE_HIT, tr::C_NO_TIME, tr::C_RING }),
+			[&] { return on_off(cfg.infinite_energy || cfg.one_hit_ko || cfg.no_time_limit || cfg.ring_cheat); },
+			{}, [&] { menu.push(fight_page()); } });
 		p.items.push_back(back_item());
 		return p;
 	};
@@ -1156,9 +1261,9 @@ int run(const start &s)
 				return c.automatic() ? tr::fill(tr::LANG_AUTO_IS, { { "lang", tr::info(tr::system()).name } }) : tr::choice_name(c);
 			},
 			[&](int d) { set_language(tr::step(language_choice(), d)); } });
-		p.items.push_back({ tr::G_PLAY_STYLE, tr::KD_PLAY_STYLE_HELP,
+		p.items.push_back({ tr::G_PLAY_STYLE, tr::G_PLAY_STYLE_HELP,
 			[&] { return std::string(cfg.arcade ? tr::G_ARCADE : tr::G_PC); },
-			[&](int) { cfg.arcade = !cfg.arcade; cab.pc_mode = !cfg.arcade; cfg_dirty = true; } });
+			[&](int) { cfg.arcade = !cfg.arcade; cfg_dirty = true; } });   // (as the menu closes: the game restarts in it)
 		p.items.push_back({ tr::G_RESET, tr::G_RESET_HELP, {}, {}, power_cycle });
 		// (log.txt is the program's, read before either game starts: VF2's settings.ini holds it)
 		auto toggle_log = [&] {
@@ -1345,8 +1450,9 @@ int run(const start &s)
 		p.items.push_back({ tr::P_DISPLAY, tr::KD_DISPLAY_HELP, {}, {}, [&] { menu.push(display_page()); } });
 		p.items.push_back({ tr::P_SOUND, tr::KD_SOUND_HELP, {}, {}, [&] { menu.push(sound_page()); } });
 		p.items.push_back({ tr::P_GAME, tr::M_GAME_HELP, {}, {}, [&] { menu.push(game_page()); } });
-		p.items.push_back({ tr::M_ARCADE, tr::KD_SERVICE_HELP, {}, {}, [&] { menu.push(arcade_page()); } });
+		p.items.push_back({ tr::M_ARCADE, tr::KD_ARCADE_HELP, {}, {}, [&] { menu.push(arcade_page()); } });
 		p.items.push_back({ tr::P_CONTROLS, tr::M_CONTROLS_HELP, {}, {}, [&] { menu.push(controls_page()); } });
+		p.items.push_back({ tr::P_CHEATS, tr::KD_CHEATS_HELP, {}, {}, [&] { menu.push(cheats_page()); } });
 		p.items.push_back({ tr::M_QUIT, tr::M_QUIT_HELP, {}, {}, [&] { running = false; } });
 		return p;
 	};
@@ -1489,6 +1595,20 @@ int run(const start &s)
 		if (menu.is_open() != menu_was_open && !menu.is_open()) {
 			clear_controls();
 			if (cfg_dirty && quit_after < 0 && cfg.save(settings_path)) cfg_dirty = false;   // (settings saved as the menu closes)
+			// (the arcade settings are read as the game starts, and so is free play: a change restarts it, as VF2's)
+			bool restart = false;
+			if (arcade_before) {
+				if (arcade_edit != *arcade_before) { b->set_arcade(arcade_edit); restart = true; }
+				arcade_before.reset();
+			}
+			if (cfg.arcade != arcade_style_was) {
+				arcade_style_was = cfg.arcade;
+				cab.pc_mode = !cfg.arcade;
+				b->set_free_play(!cfg.arcade, b->coins_kept());
+				restart = true;
+			}
+			if (restart) { fprintf(stderr, "Kids: the arcade settings or Play style changed: the game restarts\n"); power_cycle(); }
+			save_coins();
 		}
 		if (!menu.is_open()) {
 			switch (read_controls()) {
@@ -1532,18 +1652,18 @@ int run(const start &s)
 		}
 		if (shown && !unseen && !marker_until) marker_until = SDL_GetTicks() + 15000;   // (the GPU's marker: 15 s of play from here)
 		marker_done(false);
-		// The GPU's start-up check, on the game's own pictures (from frame 900: the title's, 704 x 448, VDP1's drawing and
-		// VDP2's; just past the boot a blank 352 x 224, and at 700 a 2D screen of VDP2's alone): wrong, Auto puts the picture on the CPU for the run and says why; GPU keeps it,
-		// said in the log. (VF2_KIDS_CHECK_WRONG=1: tests, taken as wrong)
+		// The GPU's check on the game's own pictures, the self-check again with them (from frame 900: the title's, 704 x 448,
+		// VDP1's drawing and VDP2's; just past the boot a blank 352 x 224, and at 700 a 2D screen of VDP2's alone): wrong,
+		// the picture on the CPU for the run, said why. (VF2_KIDS_CHECK_WRONG=1: tests, taken as wrong at the start)
 		if (!check_asked && !booting && frames_done >= 900 && !b->in_bios() && gpu_picture()) { b->want_gpu_check(); check_asked = true; }
 		if (check_asked && !check_done) {
 			std::string rep;
 			int r = b->gpu_check(rep);
 			if (r >= 0) {
 				check_done = true;
-				if (getenv("VF2_KIDS_CHECK_WRONG")) { r = 0; rep += " (VF2_KIDS_CHECK_WRONG: taken as wrong)"; }
-				fprintf(stderr, "Kids: the GPU's start-up check against the CPU: %s: %s\n", rep.c_str(), r ? "kept on the GPU" : r3d == R3D_AUTO ? "the picture on the CPU for this run" : "kept on the GPU (3D renderer GPU)");
-				if (!r && r3d == R3D_AUTO) {
+				fprintf(stderr, "Kids: the GPU's check on the game's pictures: %s: %s\n", rep.c_str(), r ? "kept on the GPU" : "the picture on the CPU for this run");
+				if (!r) {
+					gpu_failed = true;
 					b->use_cpu();
 					on_cpu_because(tr::CPU_WHY_WRONG, UPDATE);
 				}
@@ -1638,6 +1758,7 @@ int run(const start &s)
 	const bool save = quit_after < 0 || getenv("VF2_TEST_SAVES");   // (test runs leave the saves and settings alone, as VF2's)
 	if (save) {
 		save_nvram(true);
+		save_coins();
 		if (cfg_dirty || !fs::is_regular_file(settings_path, ec)) { cfg.aspect = aspect_i; fs::create_directories(kdir, ec); cfg.save(settings_path); }
 	}
 	drop_textures();
