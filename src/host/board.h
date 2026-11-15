@@ -105,6 +105,9 @@ public:
 	// player chose in the test menu, none kept, stays). `kept`: settings.ini's, as the host last had it. Any thread.
 	virtual void set_free_play(bool on, int32_t kept) = 0;
 	virtual int32_t coins_kept() const = 0;
+	// Sound > Music and Effects, as VF2's model2a::set_volumes: 0..1 each, 1 and 1 the arcade's mix (the board's own
+	// sound, sample for sample). Taken at the next frame; kept through power_cycle. Any thread.
+	virtual void set_volumes(float music, float effects) = 0;
 	// The sound of each frame as it's made: n stereo pairs, interleaved
 	std::function<void(const float *lr, int n)> on_sound;
 

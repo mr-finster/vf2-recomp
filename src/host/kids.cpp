@@ -226,6 +226,8 @@ int run(const start &s)
 	if (s.arg_full >= 0) cfg.fullscreen = s.arg_full;
 	if (s.arg_arcade) cfg.arcade = true;   // (--arcade, as VF2's: kept)
 	if (s.arg_volume >= 0) cfg.volume = s.arg_volume;
+	if (s.arg_music >= 0) cfg.music = s.arg_music;
+	if (s.arg_effects >= 0) cfg.effects = s.arg_effects;
 	const bool scale_chosen = cfg.scale > 0;   // (VF2's 0: none chosen yet, the one that fits the window: below)
 	cfg.scale = std::clamp(cfg.scale, 1, MAX_SCALE);
 	cfg.aspect = std::clamp(cfg.aspect, 0, N_ASPECTS - 1);
@@ -455,6 +457,7 @@ int run(const start &s)
 	opt.infinite = cfg.infinite_energy; opt.one_hit = cfg.one_hit_ko; opt.no_time = cfg.no_time_limit; opt.ring = cfg.ring_cheat;
 	opt.hide_free_play = !cfg.arcade;   // (Play style PC: free play, its notices blanked, VF2's way)
 	b->set_options(opt);
+	b->set_volumes(cfg.music / 100.0f, cfg.effects / 100.0f);   // (Sound > Music and Effects, VF2's: the board's own mix)
 	std::mutex opt_mu;
 	std::atomic<bool> opt_changed{ false };
 	auto set_options = [&](const board_options &o) { std::lock_guard<std::mutex> l(opt_mu); opt = o; opt_changed = true; };
@@ -1233,6 +1236,20 @@ int run(const start &s)
 				cfg.volume = std::clamp(cfg.volume + 10 * d, 0, 100); cfg_dirty = true;
 				level = KIDS_LEVEL * cfg.volume / 100.0f;
 			} });
+		// Music and Effects, VF2's rows: each voice tagged as the sound program starts it and scaled by its group in the
+		// board's SCSP, VF2's effects leveller with them (stv::board::set_volumes); the overall level and limiter after
+		p.items.push_back({ tr::S_MUSIC, tr::S_MUSIC_HELP,
+			[&] { return tr::fill(tr::N_PERCENT, { { "n", std::to_string(cfg.music) } }); },
+			[&](int d) {
+				cfg.music = std::clamp(cfg.music + 10 * d, 0, 100); cfg_dirty = true;
+				b->set_volumes(cfg.music / 100.0f, cfg.effects / 100.0f);
+			} });
+		p.items.push_back({ tr::S_EFFECTS, tr::S_EFFECTS_HELP,
+			[&] { return tr::fill(tr::N_PERCENT, { { "n", std::to_string(cfg.effects) } }); },
+			[&](int d) {
+				cfg.effects = std::clamp(cfg.effects + 10 * d, 0, 100); cfg_dirty = true;
+				b->set_volumes(cfg.music / 100.0f, cfg.effects / 100.0f);
+			} });
 		p.items.push_back(back_item());
 		return p;
 	};
@@ -1502,7 +1519,7 @@ int run(const start &s)
 		menu_page p{ "", "", {} };
 		p.items.push_back({ tr::M_RESUME, tr::M_RESUME_HELP, {}, {}, [&] { menu.close(); } });
 		p.items.push_back({ tr::P_DISPLAY, tr::KD_DISPLAY_HELP, {}, {}, [&] { menu.push(display_page()); } });
-		p.items.push_back({ tr::P_SOUND, tr::KD_SOUND_HELP, {}, {}, [&] { menu.push(sound_page()); } });
+		p.items.push_back({ tr::P_SOUND, tr::M_SOUND_HELP, {}, {}, [&] { menu.push(sound_page()); } });
 		p.items.push_back({ tr::P_GAME, tr::M_GAME_HELP, {}, {}, [&] { menu.push(game_page()); } });
 		p.items.push_back({ tr::M_ARCADE, tr::KD_ARCADE_HELP, {}, {}, [&] { menu.push(arcade_page()); } });
 		p.items.push_back({ tr::P_CONTROLS, tr::M_CONTROLS_HELP, {}, {}, [&] { menu.push(controls_page()); } });

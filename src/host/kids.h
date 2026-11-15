@@ -23,6 +23,7 @@ struct start
 	bool show_boot = false;  // --show-boot: the BIOS's boot shown in Play style PC too
 	bool arg_arcade = false; // --arcade: Play style Arcade, kept (main.cpp's, as VF2's)
 	int arg_volume = -1;     // --volume N (0-100)
+	int arg_music = -1, arg_effects = -1;   // --music N, --effects N (0-100), as VF2's
 	bool sound = true;       // --no-sound: none for the run
 };
 
