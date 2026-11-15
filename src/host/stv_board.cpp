@@ -289,6 +289,8 @@ private:
 			// the full-screen panels (select, title, logos) are the renderer's default, as in the ST-V repo's player
 			m_gpu->set_hud_layers(-1);
 			m_gpu->set_3d(m_pic.use_3d);
+			m_gpu->set_sharp(m_pic.sharp);
+			m_gpu->set_edge_aa(m_pic.edge_aa);
 			if (m_gpu->smooth() != m_pic.smooth) {
 				m_gpu->set_smooth(m_pic.smooth);
 				m_recent.clear();

@@ -47,6 +47,7 @@ struct gpu_renderer::impl
 	char name[96] = "sdl_gpu";
 	SDL_GPUComputePipeline *p_erase = nullptr, *p_mame = nullptr, *p_hwedges = nullptr, *p_hwlines = nullptr, *p_compose = nullptr, *p_mix = nullptr, *p_plane = nullptr;
 	SDL_GPUComputePipeline *p_cuts = nullptr;   // 3D primitives' end codes
+	SDL_GPUComputePipeline *p_post = nullptr;   // the blends the 3D asks for, after the composition
 	SDL_GPUComputePipeline *p_wing[5] = {};   // the widescreen wings: plan, dots, shape, borrow, fill
 
 	gpu_vdp1 v1;
@@ -56,6 +57,40 @@ struct gpu_renderer::impl
 
 	struct buf { SDL_GPUBuffer *b = nullptr; uint32_t size = 0; };
 	buf fb[2];
+	// the blends VDP1's 3D asks VDP2's post pass for (gpu_shared.h: anti-aliased nearest, edge anti-aliasing): an aux
+	// word beside each framebuffer word (2: the in-between pictures' framebuffer), as many as the framebuffer mode in
+	// use has (made when first needed, cleared when made); a small stand-in to bind when there are none
+	bool sharp = false, edge_aa = false, aux_clear = false;
+	buf aux[3], rw_dummy;
+	uint32_t aux_cells = 0;                   // the aux words each of aux[] has
+	buf pic_b;                                // the composed picture again, for the post pass
+	struct fbset { SDL_GPUBuffer *w, *a; };
+	bool post() const { return (sharp || edge_aa) && aux_cells > 0; }
+	fbset fbs(int which)
+	{
+		SDL_GPUBuffer *w = which == 2 ? sfb.b : fb[which].b;
+		if (!post()) return fbset{ w, rw_dummy.b };
+		return fbset{ w, aux[which].b };
+	}
+	// the aux words for `cells` framebuffer words (cleared when made)
+	bool aux_buffers(uint32_t cells)
+	{
+		if (!(sharp || edge_aa) || cells <= aux_cells) return true;
+		for (buf &b : aux)
+		{
+			if (b.b) { SDL_ReleaseGPUBuffer(dev, b.b); b = buf{}; }
+			if (!grow(b, cells * 4, true)) { aux_cells = 0; return false; }
+		}
+		aux_cells = cells;
+		aux_clear = true;
+		return true;
+	}
+	void clear_aux(SDL_GPUCommandBuffer *cb)
+	{
+		if (!aux_clear) return;
+		for (buf &b : aux) whole_fb_pass(cb, fbset{ b.b, rw_dummy.b }, 2, aux_cells);
+		aux_clear = false;
+	}
 	uint32_t fb_cells = 0;
 	uint32_t serial[2] = { 1, 1 };
 	bool fb_clear = false;
@@ -106,12 +141,14 @@ struct gpu_renderer::impl
 		if (!dev) return;
 		SDL_WaitForGPUIdle(dev);
 		for (SDL_GPUFence *&f : fence) if (f) SDL_ReleaseGPUFence(dev, f);
-		for (SDL_GPUComputePipeline *p : { p_erase, p_mame, p_hwedges, p_hwlines, p_compose, p_mix, p_plane, p_cuts }) if (p) SDL_ReleaseGPUComputePipeline(dev, p);
+		for (SDL_GPUComputePipeline *p : { p_erase, p_mame, p_hwedges, p_hwlines, p_compose, p_mix, p_plane, p_cuts, p_post }) if (p) SDL_ReleaseGPUComputePipeline(dev, p);
 		for (SDL_GPUComputePipeline *p : p_wing) if (p) SDL_ReleaseGPUComputePipeline(dev, p);
 		for (SDL_GPUTexture *t : tex) SDL_ReleaseGPUTexture(dev, t);
 		for (SDL_GPUTexture *t : retired) SDL_ReleaseGPUTexture(dev, t);
 		auto rel = [&](buf &b) { if (b.b) SDL_ReleaseGPUBuffer(dev, b.b); b = buf{}; };
 		rel(fb[0]); rel(fb[1]);
+		for (buf &b : aux) rel(b);
+		rel(rw_dummy); rel(pic_b);
 		for (auto &l : lb) { rel(l.vram); rel(l.prims); rel(l.segs); rel(l.shade); rel(l.lines); rel(l.p3d); rel(l.cuts); }
 		rel(v2frame_b); rel(v2data); rel(v2pens); rel(v2lines); rel(plane); rel(dummy); rel(shade_table);
 		rel(wtex); rel(wplan); rel(wedge); rel(wdots);
@@ -149,12 +186,13 @@ struct gpu_renderer::impl
 		p_compose = make(SHADER(v2_compose, 32, 4));
 		p_mix = make(SHADER(v2_mix, 32, 4));
 		p_plane = make(SHADER(v2_plane, 32, 4));
+		p_post = make(SHADER(v2_post, 32, 4));
 		p_wing[0] = make(SHADER(v2_wplan, 32, 4));
 		p_wing[1] = make(SHADER(v2_wdots, 32, 4));
 		p_wing[2] = make(SHADER(v2_wshape, 32, 4));
 		p_wing[3] = make(SHADER(v2_wborrow, 32, 4));
 		p_wing[4] = make(SHADER(v2_wfill, 32, 4));
-		if (!p_erase || !p_mame || !p_hwedges || !p_hwlines || !p_cuts || !p_compose || !p_mix || !p_plane) return false;
+		if (!p_erase || !p_mame || !p_hwedges || !p_hwlines || !p_cuts || !p_compose || !p_mix || !p_plane || !p_post) return false;
 		for (SDL_GPUComputePipeline *p : p_wing) if (!p) return false;
 		if (!SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTURETYPE_2D,
 				SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE))
@@ -165,7 +203,7 @@ struct gpu_renderer::impl
 		const char *dn = SDL_GetStringProperty(SDL_GetGPUDeviceProperties(dev), SDL_PROP_GPU_DEVICE_NAME_STRING, "?");
 		std::snprintf(name, sizeof name, "%s, %s (%s)", dn, SDL_GetGPUDeviceDriver(dev), spirv ? "SPIR-V" : dxil ? "DXIL" : "MSL");
 		std::fprintf(stderr, "gpu renderer: %s, pipelines ready in %.0f ms\n", name, ms_since(t0));
-		return grow(dummy, 64, false);
+		return grow(dummy, 64, false) && grow(rw_dummy, 64, true);
 	}
 
 	bool grow(buf &b, uint32_t n, bool rw)
@@ -251,23 +289,32 @@ struct gpu_renderer::impl
 		SDL_DispatchGPUCompute(c, gx, gy, 1);
 	}
 
-	void erase_pass(SDL_GPUCommandBuffer *cb, SDL_GPUBuffer *fbb, const v1erase &e)
+	void erase_pass(SDL_GPUCommandBuffer *cb, fbset f, const v1erase &e)
 	{
-		SDL_GPUStorageBufferReadWriteBinding bw = {};
-		bw.buffer = fbb;
-		SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, nullptr, 0, &bw, 1);
+		SDL_GPUStorageBufferReadWriteBinding bw[2] = {};
+		bw[0].buffer = f.w; bw[1].buffer = f.a;
+		SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, nullptr, 0, bw, 2);
 		SDL_BindGPUComputePipeline(c, p_erase);
 		SDL_PushGPUComputeUniformData(cb, 0, &e, sizeof e);
 		if (e.mode != 0) dispatch_linear(c, e.cells);
 		else if (e.ex > e.sx && e.ey > e.sy) SDL_DispatchGPUCompute(c, uint32_t(e.ex - e.sx + 63) / 64, uint32_t(e.ey - e.sy), 1);
 		SDL_EndGPUComputePass(c);
 	}
-	void whole_fb_pass(SDL_GPUCommandBuffer *cb, SDL_GPUBuffer *fbb, uint32_t mode)
+	void whole_fb_pass(SDL_GPUCommandBuffer *cb, fbset f, uint32_t mode, uint32_t cells = 0)
 	{
 		v1erase e{};
 		e.mode = mode;
-		e.cells = fb_cells;
-		erase_pass(cb, fbb, e);
+		e.cells = cells ? cells : fb_cells;
+		e.split = int(aux_cells);
+		erase_pass(cb, f, e);
+	}
+	// the serial numbers started again (with aux words: those that match kept, at 1)
+	uint32_t renumber(SDL_GPUCommandBuffer *cb, fbset f)
+	{
+		const bool with_aux = f.a != rw_dummy.b;
+		whole_fb_pass(cb, f, with_aux ? 3 : 1);
+		last.vdp1_dispatches++;
+		return with_aux ? 2 : 1;
 	}
 
 	// ---------------------------------------------------------------- uploads, VDP1 lists, VDP2's composition
@@ -332,7 +379,7 @@ struct gpu_renderer::impl
 		return cb;
 	}
 	// one command list into framebuffer fbb, its units numbered on from serial
-	void draw_list(SDL_GPUCommandBuffer *cb, const gpu_vdp1::list &L, list_bufs &B, SDL_GPUBuffer *fbb, uint32_t &serial)
+	void draw_list(SDL_GPUCommandBuffer *cb, const gpu_vdp1::list &L, list_bufs &B, fbset fbf, uint32_t &serial)
 	{
 		if (L.hw && L.hw_quads)
 		{
@@ -369,15 +416,15 @@ struct gpu_renderer::impl
 		SDL_GPUBuffer *p3b = L.p3d.empty() ? dummy.b : B.p3d.b, *cutb = B.cuts.b;
 		for (const gpu_vdp1::group &g : L.groups)
 		{
-			if (serial + g.units > 0xffff) { whole_fb_pass(cb, fbb, 1); serial = 1; last.vdp1_dispatches++; }
+			if (serial + g.units > 0xffff) serial = renumber(cb, fbf);
 			v1params pa = L.p;
 			pa.prim0 = g.prim0; pa.prim1 = g.prim1; pa.unit0 = g.unit0; pa.units = g.units;
 			pa.serial0 = serial;
 			pa.serial_mode = L.rows ? 2 : g.serial ? 1 : 0;
 			SDL_GPUStorageBufferReadWriteBinding bw[2] = {};
-			bw[0].buffer = fbb;
-			bw[1].buffer = shade_table.b;
-			SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, nullptr, 0, bw, L.hw ? 1 : 2);
+			bw[0].buffer = fbf.w;
+			bw[1].buffer = L.hw ? fbf.a : shade_table.b;
+			SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, nullptr, 0, bw, 2);
 			if (L.hw)
 			{
 				SDL_BindGPUComputePipeline(c, p_hwlines);
@@ -398,8 +445,9 @@ struct gpu_renderer::impl
 		}
 	}
 	// VDP2's picture (fd) over the sprites of framebuffer fbb, into the next output texture; submitted
-	void compose_pass(SDL_GPUCommandBuffer *cb, SDL_GPUBuffer *fbb, clk::time_point t0)
+	void compose_pass(SDL_GPUCommandBuffer *cb, fbset fbf, clk::time_point t0)
 	{
+		SDL_GPUBuffer *fbb = fbf.w;
 		// the plane buffer: grown keeping what is in it (MAME's cached planes)
 		if (fd.plane_words * 4 > plane.size || !plane.b)
 		{
@@ -437,12 +485,25 @@ struct gpu_renderer::impl
 		}
 		SDL_GPUStorageTextureReadWriteBinding tw = {};
 		tw.texture = tex[size_t(t)];
-		SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, &tw, 1, nullptr, 0);
+		const bool posting = (fd.f.sharp & 2) != 0;
+		SDL_GPUStorageBufferReadWriteBinding pw = {};
+		pw.buffer = posting ? pic_b.b : rw_dummy.b;
+		SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, &tw, 1, fd.f.hw_mix ? &pw : nullptr, fd.f.hw_mix ? 1 : 0);
 		SDL_BindGPUComputePipeline(c, fd.f.hw_mix ? p_mix : p_compose);
-		SDL_GPUBuffer *ro[6] = { v2frame_b.b, v2data.b, v2pens.b, v2lines.b, plane.b, fbb };
-		SDL_BindGPUComputeStorageBuffers(c, 0, ro, 6);
+		SDL_GPUBuffer *ro[7] = { v2frame_b.b, v2data.b, v2pens.b, v2lines.b, plane.b, fbb, fbf.a };
+		SDL_BindGPUComputeStorageBuffers(c, 0, ro, fd.f.hw_mix ? 7 : 6);
 		SDL_DispatchGPUCompute(c, uint32_t(fd.w + 31) / 32, uint32_t(fd.h + 3) / 4, 1);
 		SDL_EndGPUComputePass(c);
+		// the blends the 3D asked for, before the wings
+		if (posting)
+		{
+			SDL_GPUComputePass *pc = SDL_BeginGPUComputePass(cb, &tw, 1, nullptr, 0);
+			SDL_BindGPUComputePipeline(pc, p_post);
+			SDL_GPUBuffer *pro[7] = { v2frame_b.b, v2data.b, v2pens.b, v2lines.b, pic_b.b, fbb, fbf.a };
+			SDL_BindGPUComputeStorageBuffers(pc, 0, pro, 7);
+			SDL_DispatchGPUCompute(pc, uint32_t(fd.w + 31) / 32, uint32_t(fd.h + 3) / 4, 1);
+			SDL_EndGPUComputePass(pc);
+		}
 		// the widescreen wings over the picture, in five passes (vdp2.comp: "widescreen wings")
 		if (fd.f.nhud)
 		{
@@ -482,6 +543,9 @@ struct gpu_renderer::impl
 	{
 		if (!v2.setup(p, v1.scale(), quirks, fd)) return false;
 		fd.f.fb_word0 = 0;
+		fd.f.aux_cells = int(aux_cells);
+		const bool posting = fd.f.hw_mix && post() && grow(pic_b, uint32_t(fd.w) * uint32_t(fd.h) * 4, true);
+		fd.f.sharp = (sharp ? 1 : 0) | (posting ? 2 : 0);
 		if (const char *d = std::getenv("STV_GPU_DEBUG")) fd.f.debug = std::atoi(d);
 		return fd.w > 0 && fd.h > 0 && textures(fd.w, fd.h);
 	}
@@ -634,6 +698,10 @@ void gpu_renderer::set_aspect(double aspect)
 double gpu_renderer::aspect() const { return m->v2.aspect; }
 void gpu_renderer::set_hud_layers(int mask) { m->v2.hud_layers = mask; }
 void gpu_renderer::set_3d(bool on) { m->v1.set_3d(on); }
+void gpu_renderer::set_sharp(bool on) { m->sharp = on; m->v1.set_sharp(on); }
+void gpu_renderer::set_edge_aa(bool on) { m->edge_aa = on; m->v1.set_edge_aa(on); }
+bool gpu_renderer::edge_aa() const { return m->edge_aa; }
+bool gpu_renderer::sharp() const { return m->sharp; }
 bool gpu_renderer::use_3d() const { return m->v1.use_3d(); }
 void gpu_renderer::set_wings(int variant) { m->v2.wing_variant = std::clamp(variant, -1, 3); }
 int gpu_renderer::width() const { return m->w; }
@@ -703,6 +771,12 @@ void gpu_renderer::apply(const frame_packet &p, bool compose)
 		I.track(p, es);
 	}
 	if (I.lb.size() < nl) I.lb.resize(nl);
+	{
+		// (the aux words: as many as this framebuffer mode's lines have words)
+		uint32_t cells = 0;
+		for (size_t i = 0; i < nl; i++) cells = std::max(cells, uint32_t(I.lists[i].p.stride) * uint32_t(I.lists[i].p.lines));
+		if (!I.aux_buffers(cells)) { std::fprintf(stderr, "gpu renderer: out of buffers\n"); return; }
+	}
 	bool composing = compose && I.compose_setup(p);
 
 	// the uploads: each list's VRAM, primitives, segments, Gouraud rows and 3D; VDP2's frame, data, palette and tables
@@ -715,24 +789,26 @@ void gpu_renderer::apply(const frame_packet &p, bool compose)
 	if (!cb) return;
 	if (I.fb_clear)
 	{
-		I.whole_fb_pass(cb, I.fb[0].b, 2);
-		I.whole_fb_pass(cb, I.fb[1].b, 2);
+		I.whole_fb_pass(cb, I.fbs(0), 2);
+		I.whole_fb_pass(cb, I.fbs(1), 2);
+		I.aux_clear = I.post();
 		{
 			// (the Gouraud table too: words, cleared by the same pass)
 			v1erase e{};
 			e.mode = 2;
 			e.cells = I.shade_table.size / 4;
-			I.erase_pass(cb, I.shade_table.b, e);
+			I.erase_pass(cb, impl::fbset{ I.shade_table.b, I.rw_dummy.b }, e);
 		}
 		I.fb_clear = false;
 	}
+	I.clear_aux(cb);
 
 	// VDP1, in order
 	for (const op &o : ops)
 	{
-		if (o.erase) { I.erase_pass(cb, I.fb[o.fb].b, o.e); I.last.vdp1_dispatches++; continue; }
+		if (o.erase) { I.erase_pass(cb, I.fbs(o.fb), o.e); I.last.vdp1_dispatches++; continue; }
 		const gpu_vdp1::list &L = I.lists[o.list];
-		I.draw_list(cb, L, I.lb[o.list], I.fb[L.fb].b, I.serial[L.fb]);
+		I.draw_list(cb, L, I.lb[o.list], I.fbs(L.fb), I.serial[L.fb]);
 	}
 
 	// (timing: VDP1's work waited for on its own)
@@ -748,7 +824,7 @@ void gpu_renderer::apply(const frame_packet &p, bool compose)
 	}
 
 	// VDP2
-	if (composing) { I.compose_pass(cb, I.fb[I.fd.f.spr.fb_which & 1].b, t0); return; }
+	if (composing) { I.compose_pass(cb, I.fbs(I.fd.f.spr.fb_which & 1), t0); return; }
 	I.last.cpu_ms = ms_since(t0);
 	const auto ts = clk::now();
 	if (I.wait)
@@ -769,7 +845,7 @@ void gpu_renderer::compose(const frame_packet &p)
 	std::vector<impl::upload> ups;
 	if (!I.compose_uploads(ups)) { std::fprintf(stderr, "gpu renderer: out of buffers\n"); return; }
 	SDL_GPUCommandBuffer *cb = I.upload_all(ups);
-	if (cb) I.compose_pass(cb, I.fb[I.fd.f.spr.fb_which & 1].b, t0);
+	if (cb) I.compose_pass(cb, I.fbs(I.fd.f.spr.fb_which & 1), t0);
 }
 
 void gpu_renderer::set_smooth(bool on)
@@ -830,11 +906,12 @@ bool gpu_renderer::compose_smooth(double g, const std::vector<const frame_packet
 	if (!ok) { std::fprintf(stderr, "gpu renderer: out of buffers\n"); return false; }
 	SDL_GPUCommandBuffer *cb = I.upload_all(ups);
 	if (!cb) return false;
-	if (I.sfb_clear) { I.whole_fb_pass(cb, I.sfb.b, 2); I.sserial = 1; I.sfb_clear = false; }
-	I.erase_pass(cb, I.sfb.b, cur.c.erase);
-	for (size_t i : drawn) I.draw_list(cb, I.slists[i], I.slb[i], I.sfb.b, I.sserial);
+	I.clear_aux(cb);
+	if (I.sfb_clear) { I.whole_fb_pass(cb, I.fbs(2), 2); I.sserial = 1; I.sfb_clear = false; }
+	I.erase_pass(cb, I.fbs(2), cur.c.erase);
+	for (size_t i : drawn) I.draw_list(cb, I.slists[i], I.slb[i], I.fbs(2), I.sserial);
 	if (I.wait) I.last.cpu_ms = ms_since(t0);
-	I.compose_pass(cb, I.sfb.b, t0);
+	I.compose_pass(cb, I.fbs(2), t0);
 	return true;
 }
 

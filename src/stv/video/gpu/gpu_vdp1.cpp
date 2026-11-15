@@ -901,6 +901,11 @@ struct gpu_vdp1::builder
 		if (textured) h.flags |= V1F_TEXTURED;
 		if (dir & 1) h.flags |= V1F_HINV;
 		if (textured && !(hm & V1H_ECD)) h.flags |= V1F_CUTS;
+		// the blends VDP2's post pass does: across texel edges (anti-aliased nearest; above 1x, where texels are
+		// bigger than dots) and across the outer edges (not shadows, not meshes: those keep their hard edges)
+		const bool plain = !(hm & (V1H_MSB_ON | V1H_MESH));
+		if (o.m_sharp && textured && n > 1 && plain) h.flags |= V1F_SHARP;
+		if (o.m_edge && plain) h.flags |= V1F_EDGE;
 		if (h.units)
 		{
 			h.unit0 = L.units;

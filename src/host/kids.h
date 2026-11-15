@@ -20,6 +20,7 @@ struct start
 	int argc = 0;
 	char **argv = nullptr;   // (for the restart into Virtua Fighter 2)
 	int arg_scale = 0, arg_aspect = -1, arg_full = -1;   // the command line's, over the settings (main.cpp's)
+	bool show_boot = false;  // --show-boot: the BIOS's boot shown in Play style PC too
 };
 
 // What run() ended with

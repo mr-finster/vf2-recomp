@@ -26,10 +26,22 @@ uint linear_id() { return gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * (g
 // ---------------------------------------------------------------------------------------------------------------- erase
 #if defined(K_ERASE)
 layout(set = 1, binding = 0, std430) buffer FB { uint fb[]; };
+layout(set = 1, binding = 1, std430) buffer XA { uint aux[]; };   // (mode 3: the framebuffer's aux words)
 layout(set = 2, binding = 0, std140) uniform PE { v1erase E; };
 
 void main()
 {
+	if (E.mode == 3u)
+	{
+		const uint i = linear_id();
+		if (i >= E.cells) return;
+		const uint w = fb[i];
+		fb[i] = (w & 0xffffu) | 0x10000u;
+		if (i >= E.split) return;   // (split: the aux words there are)
+		const uint a = aux[i];
+		aux[i] = ((w >> 16) != 0u && (a >> 16) == (w >> 16) && (a & 0xffffu) != 0u) ? (a & 0xffffu) | 0x10000u : 0u;
+		return;
+	}
 	if (E.mode != 0u)
 	{
 		const uint i = linear_id();
@@ -60,6 +72,9 @@ layout(set = 0, binding = 5, std430) readonly buffer CU { int cuts[]; };
 layout(set = 0, binding = 2, std430) readonly buffer LN { v1line lines[]; };
 layout(set = 0, binding = 3, std430) readonly buffer P3 { v1p3d p3[]; };
 layout(set = 0, binding = 4, std430) readonly buffer CU { int cuts[]; };
+#endif
+#if defined(K_HWLINES)
+layout(set = 1, binding = 1, std430) buffer XA { uint aux[]; };   // the aux words beside fb (gpu_shared.h)
 #endif
 #if defined(K_HWEDGES)
 layout(set = 1, binding = 0, std430) buffer LNW { v1line lines_out[]; };
@@ -100,7 +115,9 @@ void put(uint cell, uint v) { atomicMax(fb[cell], (serial << 16) | (v & 0xffffu)
 #if defined(K_MAME) || defined(K_HWLINES)
 // a 3D primitive's row y (fine): the columns inside its pushed-out edges, each pixel's texel and Gouraud colour from
 // its triangle's planes divided by 1/w there; p3d_pixel writes it as the path does
-bool p3d_pixel(int x, int y, int tu, int tv, uint g);
+// uv: the texel coordinates; duv: their steps one dot right and one line down (u, then v); edge: the nearest outer
+// edge's inward normal and distance (fine pixels; z > 1e8: none asked for)
+bool p3d_pixel(int x, int y, int tu, int tv, uint g, vec2 uv, vec4 duv, vec3 edge);
 
 void p3d_row(int y)
 {
@@ -118,14 +135,18 @@ void p3d_row(int y)
 	if (lo > hi) return;
 	const int xs = int(ceil(lo + ox - 0.5)), xe = int(floor(hi + ox - 0.5));
 	// the two triangles' planes along the row: value = a * px + b
-	float a[12], b[12];
+	float a[12], b[12], dy[12];
 	for (int t = 0; t < 2; t++)
 		for (int k = 0; k < 6; k++)
 		{
 			const int o = t * 18 + k * 3;
 			a[t * 6 + k] = p3[ri].q[o];
+			dy[t * 6 + k] = p3[ri].q[o + 1];
 			b[t * 6 + k] = p3[ri].q[o + 1] * cy + p3[ri].q[o + 2];
 		}
+	const bool sharp = (C.flags & V1F_SHARP) != 0u, edges = (C.flags & V1F_EDGE) != 0u;
+	float ek[4];
+	for (int i = 0; i < 4; i++) ek[i] = p3[ri].ey[i] * cy + p3[ri].e0[i];
 	const float dx = p3[ri].dx, d0 = p3[ri].dy * cy + p3[ri].d0;
 	const bool textured = C.kind == V1K_P3D && (C.flags & V1F_ISPOLY) == 0u
 #if defined(K_HWLINES)
@@ -146,21 +167,42 @@ void p3d_row(int y)
 		const int t = dx * px + d0 >= 0.0 ? 0 : 6;
 		const float iw = max(a[t] * px + b[t], 1e-30), rw = 1.0 / iw;
 		int tu = 0, tv = 0;
+		vec2 uv = vec2(0.0);
+		vec4 duv = vec4(0.0);
+		vec3 edge = vec3(0.0, 0.0, 1e9);
 		if (textured)
 		{
-			tu = clamp(int(floor((a[t + 1] * px + b[t + 1]) * rw)), 0, tw - 1);
-			tv = clamp(int(floor((a[t + 2] * px + b[t + 2]) * rw)), 0, th - 1);
+			const float uf = (a[t + 1] * px + b[t + 1]) * rw, vf = (a[t + 2] * px + b[t + 2]) * rw;
+			tu = clamp(int(floor(uf)), 0, tw - 1);
+			tv = clamp(int(floor(vf)), 0, th - 1);
 			if (cut)
 			{
 				const int c = cuts[C.cut0 + tv];
 				if (back ? tu <= c : tu >= c) continue;
 			}
+			if (sharp)
+			{
+				// the texel coordinates one dot right and one line down
+				const float rr = 1.0 / max(a[t] * (px + 1.0) + b[t], 1e-30), rd = 1.0 / max(a[t] * px + b[t] + dy[t], 1e-30);
+				const float ur = (a[t + 1] * (px + 1.0) + b[t + 1]) * rr, vr = (a[t + 2] * (px + 1.0) + b[t + 2]) * rr;
+				const float ud = (a[t + 1] * px + b[t + 1] + dy[t + 1]) * rd, vd = (a[t + 2] * px + b[t + 2] + dy[t + 2]) * rd;
+				uv = vec2(uf, vf);
+				duv = vec4(ur - uf, ud - uf, vr - vf, vd - vf);
+			}
 		}
+		if (edges)
+			for (int i = 0; i < 4; i++)
+			{
+				const float ex = p3[ri].ex[i], ey = p3[ri].ey[i];
+				if (ex == 0.0 && ey == 0.0) continue;
+				const float d = ex * px + ek[i];
+				if (d < edge.z) edge = vec3(ex, ey, d);
+			}
 		uint g = 0u;
 		if (shaded)
 			for (int k = 0; k < 3; k++)
 				g |= uint(clamp(int(floor((a[t + 3 + k] * px + b[t + 3 + k]) * rw + 0.5)), 0, 31)) << (k * 5);
-		p3d_pixel(x, y, tu, tv, g);
+		p3d_pixel(x, y, tu, tv, g, uv, duv, edge);
 	}
 }
 #endif
@@ -348,7 +390,7 @@ void span(int y, int x1, int x2, int u1, int u2, int v1, int v2, uint pattern, i
 
 
 #if defined(K_MAME)
-bool p3d_pixel(int x, int y, int tu, int tv, uint g)
+bool p3d_pixel(int x, int y, int tu, int tv, uint g, vec2 uv, vec4 duv, vec3 edge)
 {
 	p3_on = true;
 	p3_g = g;
@@ -685,17 +727,24 @@ int fetch(int x)
 	return int(rtd | ((!spd && rtd < 0x4000u) ? 0x80000000u : 0u));
 }
 
-void hw_plot(int x, int y, uint pix, gourauder g)
+// the framebuffer word of fine (x, y), wrapping as the hardware does
+uint hw_cell(int x, int y)
 {
-	const int n = P.n, lines = P.lines, stride = P.stride;
-	const uint hm = C.hmode;
-	const int nx = (x + P.xoff) / n - P.cap;
-	if ((hm & V1H_MESH) != 0u && ((nx ^ (y / n)) & 1) != 0) return;
+	const int lines = P.lines, stride = P.stride;
 	int row = y;
 	if (uint(y) >= uint(lines)) { row = tmod(y, lines); if (row < 0) row += lines; }
 	int col = x + P.xoff;
 	if (uint(col) >= uint(stride)) { col = tmod(col, stride); if (col < 0) col += stride; }
-	const uint cell = uint(row) * uint(stride) + uint(col);
+	return uint(row) * uint(stride) + uint(col);
+}
+
+void hw_plot(int x, int y, uint pix, gourauder g)
+{
+	const int n = P.n;
+	const uint hm = C.hmode;
+	const int nx = (x + P.xoff) / n - P.cap;
+	if ((hm & V1H_MESH) != 0u && ((nx ^ (y / n)) & 1) != 0) return;
+	const uint cell = hw_cell(x, y);
 	const bool gouraud = (hm & V1H_GOURAUD) != 0u, half_fg = (hm & V1H_HALF_FG) != 0u;
 	if (P.bpp8 != 0)
 	{
@@ -860,16 +909,46 @@ void hw_line(hw_vertex p0, hw_vertex p1, bool aa, bool textured, bool polygon_op
 }
 
 
-bool p3d_pixel(int x, int y, int tu, int tv, uint g)
+// the aux word's weights (V1A_*, fifteenths): a blend of w toward the dots outside along direction n (screen x, y),
+// shared between the dot across in x and the one across in y as n leans; the larger kept where two ask for one dot
+void aux_add(inout uint q, vec2 n, float w)
+{
+	if (w <= 0.0) return;
+	const float t = abs(n.x) + abs(n.y);
+	if (t <= 0.0) return;
+	for (int axis = 0; axis < 2; axis++)
+	{
+		const float c = axis == 0 ? n.x : n.y;
+		const uint v = min(uint(w * abs(c) / t * 15.0 + 0.5), 15u);
+		if (v == 0u) continue;
+		const uint sh = axis == 0 ? (c < 0.0 ? 12u : 8u) : (c < 0.0 ? 4u : 0u);
+		q = max((q >> sh) & 0xfu, v) << sh | (q & ~(0xfu << sh));
+	}
+}
+// anti-aliased nearest along one texel axis: coordinate u (texel tu, of size texels), its steps du (one dot right,
+// one line down): the neighbouring texel across the nearer edge, the screen direction toward it, and its weight
+// while this dot is within half a dot of the edge (at most a half: the dot on the other side takes the other half)
+float sharp_axis(float u, int tu, vec2 du, int size, out int nb, out vec2 dir)
+{
+	const float d = u - floor(u + 0.5);
+	nb = d >= 0.0 ? tu - 1 : tu + 1;
+	const float g = length(du);
+	dir = (nb > tu ? 1.0 : -1.0) * du;
+	if (nb < 0 || nb >= size || g < 1e-6) return 0.0;
+	return 0.5 - abs(d) / g;
+}
+
+bool p3d_pixel(int x, int y, int tu, int tv, uint g, vec2 uv, vec4 duv, vec3 edge)
 {
 	const uint hm = C.hmode;
 	if ((hm & V1H_USER_EN) != 0u && (hm & V1H_USER_OUTSIDE) != 0u && !out_user(x, y)) return false;
 	uint pix;
+	const bool see_through = !((hm & V1H_SPD) != 0u && (hm & V1H_ECD) != 0u);
 	if ((C.flags & V1F_TEXTURED) != 0u)
 	{
 		tex_base = C.tex_base + tv * C.stride_w;
 		const int texel = fetch(tu);
-		if (!((hm & V1H_SPD) != 0u && (hm & V1H_ECD) != 0u) && (uint(texel) >> 31) != 0u) return false;
+		if (see_through && (uint(texel) >> 31) != 0u) return false;
 		pix = uint(texel) & 0xffffu;
 	}
 	else
@@ -880,6 +959,36 @@ bool p3d_pixel(int x, int y, int tu, int tv, uint g)
 	gourauder gs;
 	gs.g = g;
 	hw_plot(x, y, pix, gs);
+	// the blends asked of VDP2's post pass
+	uint q = 0u;
+	if ((C.flags & V1F_SHARP) != 0u)
+	{
+		// across the texel edges, toward neighbours that show (transparent ones, end codes and cuts keep the edge)
+		const bool cut = (C.flags & V1F_CUTS) != 0u, back = (C.dir & 1) != 0;
+		int nb;
+		vec2 dir;
+		float w = sharp_axis(uv.x, tu, duv.xy, C.w, nb, dir);
+		if (w > 0.0)
+		{
+			const bool past = cut && (back ? nb <= cuts[C.cut0 + tv] : nb >= cuts[C.cut0 + tv]);
+			if (!past && !(see_through && (uint(fetch(nb)) >> 31) != 0u)) aux_add(q, dir, w);
+		}
+		w = sharp_axis(uv.y, tv, duv.zw, C.ht, nb, dir);
+		if (w > 0.0)
+		{
+			const bool past = cut && (back ? tu <= cuts[C.cut0 + nb] : tu >= cuts[C.cut0 + nb]);
+			tex_base = C.tex_base + nb * C.stride_w;
+			if (!past && !(see_through && (uint(fetch(tu)) >> 31) != 0u)) aux_add(q, dir, w);
+		}
+	}
+	if (edge.z < 1e8)
+	{
+		// across the nearest outer edge, by how little of the dot the polygon covers: its edge taken half a dot in from
+		// the drawn one (its edge pixels drawn whole, as VDP1 does, put it there), the dot's width across it |nx| + |ny|
+		const float t = abs(edge.x) + abs(edge.y);
+		aux_add(q, -edge.xy, clamp(1.0 - edge.z / max(t, 1e-6), 0.0, 1.0));
+	}
+	if (q != 0u) atomicMax(aux[hw_cell(x, y)], (serial << 16) | q);
 	return true;
 }
 
