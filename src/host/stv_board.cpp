@@ -449,6 +449,7 @@ private:
 			m_gpu->set_3d(m_pic.use_3d);
 			m_gpu->set_sharp(m_pic.sharp);
 			m_gpu->set_edge_aa(m_pic.edge_aa);
+			m_gpu->set_backdrop_filter(m_pic.backdrop_filter);
 			if (m_gpu->smooth() != m_pic.smooth) {
 				m_gpu->set_smooth(m_pic.smooth);
 				m_recent.clear();

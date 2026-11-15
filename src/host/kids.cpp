@@ -418,6 +418,7 @@ int run(const start &s)
 	pic.smooth = cfg.smooth;
 	pic.edge_aa = cfg.edge_aa;
 	pic.sharp = cfg.sharp_texels;
+	pic.backdrop_filter = cfg.smooth_bg;   // (Display > Quality > Background filter, VF2's setting)
 	// The ST-V renderer's start-up self-check, VF2's Auto renderer's (its made-up test scene, no game data, on a fresh
 	// GPU renderer and the CPU's, compared): a difference, an error or no GPU, the picture on the CPU for the run (Auto
 	// or GPU: as VF2's, the setting kept, the row saying so). The crash marker is down already, so a driver that closes
@@ -1012,15 +1013,16 @@ int run(const start &s)
 		if (const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win))) hz = dm->refresh_rate;
 		const bool on_gpu = b->cpu_picture(cw, ch) == nullptr;
 		fprintf(stderr, "render state (%s): %dx%s, %s %.2f:1, the picture on the %s, 3D models %s, antialiasing %s, texels %s, smooth motion %s, backdrop %s, "
-		        "frame limit %d, screen filter %d, vsync %d, screen %.2f Hz, window %d x %d\n", why, cfg.scale, on_gpu ? "" : " (the CPU's: 2x at most)",
+		        "background filter %s, frame limit %d, screen filter %d, vsync %d, screen %.2f Hz, window %d x %d\n", why, cfg.scale, on_gpu ? "" : " (the CPU's: 2x at most)",
 		        aspect_i ? ASPECT_NAMES[aspect_i] : "fit", pic.aspect, on_gpu ? "GPU" : "CPU", pic.use_3d ? "crisp" : "arcade", pic.edge_aa ? "low" : "off",
-		        pic.sharp ? "smooth" : "arcade", on_gpu && pic.smooth ? "on" : "off", cfg.backdrop_turns ? "turns" : "arcade", cfg.frame_limit, cfg.filter, vsync, hz, pw, ph);
+		        pic.sharp ? "smooth" : "arcade", on_gpu && pic.smooth ? "on" : "off", cfg.backdrop_turns ? "turns" : "arcade", pic.backdrop_filter ? "smooth" : "off", cfg.frame_limit, cfg.filter, vsync, hz, pw, ph);
 	};
 	auto set_scale = [&](int v) { cfg.scale = std::clamp(v, 1, MAX_SCALE); cfg_dirty = true; pic.scale = cfg.scale; b->set_picture(pic); retitle(); log_state("the render scale"); };
 	retitle();
 	auto set_crisp = [&](bool on) { cfg.crisp_3d = pic.use_3d = on; cfg_dirty = true; b->set_picture(pic); log_state("3D models"); };
 	auto set_edge_aa = [&](bool on) { cfg.edge_aa = pic.edge_aa = on; cfg_dirty = true; b->set_picture(pic); log_state("antialiasing"); };
 	auto set_sharp = [&](bool on) { cfg.sharp_texels = pic.sharp = on; cfg_dirty = true; b->set_picture(pic); log_state("texels"); };
+	auto set_bg_filter = [&](bool on) { cfg.smooth_bg = pic.backdrop_filter = on; cfg_dirty = true; b->set_picture(pic); log_state("background filter"); };
 	auto set_smooth = [&](bool on) { cfg.smooth = pic.smooth = on; cfg_dirty = true; b->set_picture(pic); log_state("smooth motion"); };
 	auto set_shape = [&](int v) {
 		aspect_i = cfg.aspect = (v % N_ASPECTS + N_ASPECTS) % N_ASPECTS; cfg_dirty = true;
@@ -1137,6 +1139,9 @@ int run(const start &s)
 		p.items.push_back({ tr::KD_TEXELS, tr::KD_TEXELS_HELP,
 			[&] { return gpu_picture() ? std::string(cfg.sharp_texels ? tr::D_SMOOTH : tr::D_BACKDROP_ARCADE) : std::string(tr::D_NOT_WITH_RENDERER); },
 			[&](int) { set_sharp(!cfg.sharp_texels); } });
+		p.items.push_back({ tr::D_BG_FILTER, tr::D_BG_FILTER_HELP,   // (VF2's row, its place: before Smooth motion)
+			[&] { return gpu_picture() ? std::string(cfg.smooth_bg ? tr::D_SMOOTH : tr::OFF) : std::string(tr::D_NOT_WITH_RENDERER); },
+			[&](int) { set_bg_filter(!cfg.smooth_bg); } });
 		p.items.push_back({ tr::D_SMOOTH_MOTION, tr::KD_SMOOTH_HELP,
 			[&] { return gpu_picture() ? on_off(cfg.smooth) : std::string(tr::D_NOT_WITH_RENDERER); },
 			[&](int) { set_smooth(!cfg.smooth); } });
@@ -1204,7 +1209,7 @@ int run(const start &s)
 				                : cfg.window_scale > 0 ? tr::fill(tr::D_SUM_WINDOW_N, { { "n", std::to_string(cfg.window_scale) } }) : std::string(tr::D_SUM_WINDOW) });
 			},
 			{}, [&] { menu.push(picture_page()); } });
-		p.items.push_back({ tr::D_QUALITY, listed({ tr::D_SCALE, tr::KD_3D, tr::D_AA, tr::D_RENDERER, tr::KD_TEXELS, tr::D_SMOOTH_MOTION, tr::D_BACKDROP, tr::D_VSYNC, tr::D_FRAME_LIMIT }),
+		p.items.push_back({ tr::D_QUALITY, listed({ tr::D_SCALE, tr::KD_3D, tr::D_AA, tr::D_RENDERER, tr::KD_TEXELS, tr::D_BG_FILTER, tr::D_SMOOTH_MOTION, tr::D_BACKDROP, tr::D_VSYNC, tr::D_FRAME_LIMIT }),
 			[&] {
 				return listed({ tr::fill(tr::N_X, { { "n", std::to_string(cfg.scale) } }), gpu_picture() && cfg.crisp_3d ? std::string(tr::KD_3D_CRISP) : std::string(),
 				                gpu_picture() && cfg.edge_aa ? tr::fill(tr::D_SUM_AA, { { "n", std::string(tr::D_AA_LOW) } }) : std::string(),
