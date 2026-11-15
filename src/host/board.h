@@ -29,6 +29,7 @@ struct board_options
 	double aspect = 4.0 / 3.0;   // the picture's shape (wider than 4:3: the game patched to keep what lands at the sides)
 	bool backdrop_turns = true;  // the scenery turns with the camera (machine/parallax.h); off, as the arcade
 	bool fix_bugs = true;        // the game's own bugs fixed (machine/fixes.h: none for VF Kids yet)
+	bool attract_sound = true;   // sound effects in attract too (machine/attract_sound.h: VF Remix's; none for VF Kids)
 };
 
 // What changes only the picture

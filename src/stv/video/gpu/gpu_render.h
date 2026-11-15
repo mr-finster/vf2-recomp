@@ -41,6 +41,10 @@ public:
 	double aspect() const;
 	void set_hud_layers(int mask);
 	void set_wings(int variant);
+	// draw commands whose 3D the packets carry (vdp1_cmd3d) from it: unrounded corners, sub-pixel edges,
+	// perspective-correct textures and Gouraud (off, the default: every command as VDP1 draws it)
+	void set_3d(bool on);
+	bool use_3d() const;
 
 	// stv::renderer::apply: replay p's VDP1 operations, then compose the picture VDP2 shows (compose = false: a
 	// player behind skips the composition). The GPU's work is submitted, not waited for (but see set_wait).

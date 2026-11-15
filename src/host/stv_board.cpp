@@ -12,6 +12,7 @@
 #include "../stv/machine/widescreen.h"
 #include "../stv/machine/parallax.h"
 #include "../stv/machine/fixes.h"
+#include "../stv/machine/attract_sound.h"
 #include "../stv/video/gpu/gpu_render.h"
 #include "../stv/video/render.h"
 #include <SDL3/SDL.h>
@@ -92,6 +93,7 @@ public:
 		m_wide = wide ? stv::widescreen_patches(g, o.aspect) : stv::patch_set{};
 		m_backdrop = o.backdrop_turns ? stv::parallax_patches(g) : stv::patch_set{};
 		m_fixes = o.fix_bugs ? stv::game_fixes(g) : stv::patch_set{};
+		m_attract = o.attract_sound ? stv::attract_effects(g) : stv::patch_set{};
 		m_opt = o;
 	}
 
@@ -162,6 +164,7 @@ private:
 			m_wide.apply(bd);
 			m_backdrop.apply(bd);
 			m_fixes.apply(bd);
+			m_attract.apply(bd);
 			uint8_t w[7] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 			w[0] = m_in[0]; w[1] = m_in[1]; w[2] = m_in[2];
 			bd.set_inputs(w);
@@ -198,7 +201,7 @@ private:
 	std::unique_ptr<stv::board> m_board;
 	std::unique_ptr<stv::gpu_renderer> m_gpu;
 	stv::renderer m_cpu;               // (idle while the GPU draws)
-	stv::patch_set m_wide, m_backdrop, m_fixes;
+	stv::patch_set m_wide, m_backdrop, m_fixes, m_attract;
 	board_options m_opt;
 	picture_options m_pic;
 	bool m_pic_dirty = true;

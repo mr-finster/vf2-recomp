@@ -44,6 +44,7 @@ struct gpu_renderer::impl
 	bool own = false;
 	char name[96] = "sdl_gpu";
 	SDL_GPUComputePipeline *p_erase = nullptr, *p_mame = nullptr, *p_hwedges = nullptr, *p_hwlines = nullptr, *p_compose = nullptr, *p_mix = nullptr, *p_plane = nullptr;
+	SDL_GPUComputePipeline *p_cuts = nullptr;   // 3D primitives' end codes
 	SDL_GPUComputePipeline *p_wing[5] = {};   // the widescreen wings: plan, dots, shape, borrow, fill
 
 	gpu_vdp1 v1;
@@ -56,7 +57,7 @@ struct gpu_renderer::impl
 	uint32_t fb_cells = 0;
 	uint32_t serial[2] = { 1, 1 };
 	bool fb_clear = false;
-	struct list_bufs { buf vram, prims, segs, shade, lines; };
+	struct list_bufs { buf vram, prims, segs, shade, lines, p3d, cuts; };
 	std::vector<list_bufs> lb;
 	buf v2frame_b, v2data, v2pens, v2lines, plane, dummy;
 	buf shade_table;                          // MAME's Gouraud table (v1shade a fine row)
@@ -86,13 +87,13 @@ struct gpu_renderer::impl
 		if (!dev) return;
 		SDL_WaitForGPUIdle(dev);
 		for (SDL_GPUFence *&f : fence) if (f) SDL_ReleaseGPUFence(dev, f);
-		for (SDL_GPUComputePipeline *p : { p_erase, p_mame, p_hwedges, p_hwlines, p_compose, p_mix, p_plane }) if (p) SDL_ReleaseGPUComputePipeline(dev, p);
+		for (SDL_GPUComputePipeline *p : { p_erase, p_mame, p_hwedges, p_hwlines, p_compose, p_mix, p_plane, p_cuts }) if (p) SDL_ReleaseGPUComputePipeline(dev, p);
 		for (SDL_GPUComputePipeline *p : p_wing) if (p) SDL_ReleaseGPUComputePipeline(dev, p);
 		for (SDL_GPUTexture *t : tex) SDL_ReleaseGPUTexture(dev, t);
 		for (SDL_GPUTexture *t : retired) SDL_ReleaseGPUTexture(dev, t);
 		auto rel = [&](buf &b) { if (b.b) SDL_ReleaseGPUBuffer(dev, b.b); b = buf{}; };
 		rel(fb[0]); rel(fb[1]);
-		for (auto &l : lb) { rel(l.vram); rel(l.prims); rel(l.segs); rel(l.shade); rel(l.lines); }
+		for (auto &l : lb) { rel(l.vram); rel(l.prims); rel(l.segs); rel(l.shade); rel(l.lines); rel(l.p3d); rel(l.cuts); }
 		rel(v2frame_b); rel(v2data); rel(v2pens); rel(v2lines); rel(plane); rel(dummy); rel(shade_table);
 		rel(wtex); rel(wplan); rel(wedge); rel(wdots);
 		if (up) SDL_ReleaseGPUTransferBuffer(dev, up);
@@ -125,6 +126,7 @@ struct gpu_renderer::impl
 		p_mame = make(SHADER(v1_mame, 64, 1));
 		p_hwedges = make(SHADER(v1_hwedges, 64, 1));
 		p_hwlines = make(SHADER(v1_hwlines, 64, 1));
+		p_cuts = make(SHADER(v1_cuts, 64, 1));
 		p_compose = make(SHADER(v2_compose, 32, 4));
 		p_mix = make(SHADER(v2_mix, 32, 4));
 		p_plane = make(SHADER(v2_plane, 32, 4));
@@ -133,7 +135,7 @@ struct gpu_renderer::impl
 		p_wing[2] = make(SHADER(v2_wshape, 32, 4));
 		p_wing[3] = make(SHADER(v2_wborrow, 32, 4));
 		p_wing[4] = make(SHADER(v2_wfill, 32, 4));
-		if (!p_erase || !p_mame || !p_hwedges || !p_hwlines || !p_compose || !p_mix || !p_plane) return false;
+		if (!p_erase || !p_mame || !p_hwedges || !p_hwlines || !p_cuts || !p_compose || !p_mix || !p_plane) return false;
 		for (SDL_GPUComputePipeline *p : p_wing) if (!p) return false;
 		if (!SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTURETYPE_2D,
 				SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE))
@@ -294,6 +296,8 @@ void gpu_renderer::set_aspect(double aspect)
 }
 double gpu_renderer::aspect() const { return m->v2.aspect; }
 void gpu_renderer::set_hud_layers(int mask) { m->v2.hud_layers = mask; }
+void gpu_renderer::set_3d(bool on) { m->v1.set_3d(on); }
+bool gpu_renderer::use_3d() const { return m->v1.use_3d(); }
 void gpu_renderer::set_wings(int variant) { m->v2.wing_variant = std::clamp(variant, -1, 3); }
 int gpu_renderer::width() const { return m->w; }
 int gpu_renderer::height() const { return m->h; }
@@ -379,7 +383,9 @@ void gpu_renderer::apply(const frame_packet &p, bool compose)
 		const vdp1_event *ev = I.list_event[i];
 		ok = ev && need(B.vram, ev->vram->data(), 0x80000) && need(B.prims, L.prims.data(), L.prims.size() * sizeof(v1prim)) &&
 				need(B.segs, L.segs.data(), L.segs.size() * sizeof(v1seg)) && need(B.shade, L.shade.data(), L.shade.size() * sizeof(v1shade)) &&
-				I.grow(B.lines, uint32_t(std::max<size_t>(L.lines, 1) * sizeof(v1line)), true);
+				need(B.p3d, L.p3d.data(), L.p3d.size() * sizeof(v1p3d)) &&
+				I.grow(B.lines, uint32_t(std::max<size_t>(L.lines, 1) * sizeof(v1line)), true) &&
+				I.grow(B.cuts, uint32_t(std::max<uint32_t>(L.cut_rows, 1) * 4), true);
 		I.last.vdp1_units += L.units;
 	}
 	if (composing && I.fd.f.nhud)
@@ -466,6 +472,23 @@ void gpu_renderer::apply(const frame_packet &p, bool compose)
 			SDL_EndGPUComputePass(c);
 			I.last.vdp1_dispatches++;
 		}
+		if (L.cut_rows)
+		{
+			// the 3D primitives' texture rows: where each stops at its second end code
+			v1params pa = L.p;
+			pa.prim0 = 0; pa.prim1 = uint32_t(L.prims.size()); pa.units = L.cut_rows;
+			SDL_GPUStorageBufferReadWriteBinding bw = {};
+			bw.buffer = B.cuts.b;
+			SDL_GPUComputePass *c = SDL_BeginGPUComputePass(cb, nullptr, 0, &bw, 1);
+			SDL_BindGPUComputePipeline(c, I.p_cuts);
+			SDL_GPUBuffer *ro[2] = { B.vram.b, B.prims.b };
+			SDL_BindGPUComputeStorageBuffers(c, 0, ro, 2);
+			SDL_PushGPUComputeUniformData(cb, 0, &pa, sizeof pa);
+			impl::dispatch_linear(c, pa.units);
+			SDL_EndGPUComputePass(c);
+			I.last.vdp1_dispatches++;
+		}
+		SDL_GPUBuffer *p3b = L.p3d.empty() ? I.dummy.b : B.p3d.b, *cutb = B.cuts.b;
 		for (const gpu_vdp1::group &g : L.groups)
 		{
 			if (I.serial[fbi] + g.units > 0xffff) { I.whole_fb_pass(cb, fbi, 1); I.serial[fbi] = 1; I.last.vdp1_dispatches++; }
@@ -480,14 +503,14 @@ void gpu_renderer::apply(const frame_packet &p, bool compose)
 			if (L.hw)
 			{
 				SDL_BindGPUComputePipeline(c, I.p_hwlines);
-				SDL_GPUBuffer *ro[3] = { B.vram.b, B.prims.b, B.lines.b };
-				SDL_BindGPUComputeStorageBuffers(c, 0, ro, 3);
+				SDL_GPUBuffer *ro[5] = { B.vram.b, B.prims.b, B.lines.b, p3b, cutb };
+				SDL_BindGPUComputeStorageBuffers(c, 0, ro, 5);
 			}
 			else
 			{
 				SDL_BindGPUComputePipeline(c, I.p_mame);
-				SDL_GPUBuffer *ro[4] = { B.vram.b, B.prims.b, L.segs.empty() ? I.dummy.b : B.segs.b, L.shade.empty() ? I.dummy.b : B.shade.b };
-				SDL_BindGPUComputeStorageBuffers(c, 0, ro, 4);
+				SDL_GPUBuffer *ro[6] = { B.vram.b, B.prims.b, L.segs.empty() ? I.dummy.b : B.segs.b, L.shade.empty() ? I.dummy.b : B.shade.b, p3b, cutb };
+				SDL_BindGPUComputeStorageBuffers(c, 0, ro, 6);
 			}
 			SDL_PushGPUComputeUniformData(cb, 0, &pa, sizeof pa);
 			impl::dispatch_linear(c, L.rows ? uint32_t(pa.ylim) : g.serial ? 1u : g.units);

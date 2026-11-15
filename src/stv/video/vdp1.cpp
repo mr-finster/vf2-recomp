@@ -210,6 +210,7 @@ void vdp1::process_list()
 		}
 	}
 end:
+	if (job && on_list_recorded) on_list_recorded(*job);
 	m_copr = uint16_t((position * 0x20) >> 3);
 	m_draw_end->adjust(m_cycles_to_time(uint64_t(count) * 16));
 }

@@ -131,7 +131,7 @@ STV_SCUDSP = $(STV_TP)/scudsp/scudsp.cpp
 STV_SRC = $(STV)/emu/sched.cpp $(STV)/emu/screen.cpp $(STV)/sh2/sh2.cpp $(STV)/sh2/sh7604.cpp $(STV)/machine/romset.cpp \
 	$(STV)/machine/smpc.cpp $(STV)/machine/scu.cpp $(STV)/machine/eeprom93c46.cpp $(STV)/machine/stv.cpp $(STV)/machine/audiocpu.cpp \
 	$(STV)/machine/scudsp_port.cpp $(STV)/video/vdp1.cpp $(STV)/video/frame.cpp $(STV)/machine/patches.cpp $(STV)/machine/widescreen.cpp \
-	$(STV)/machine/parallax.cpp $(STV)/machine/fixes.cpp $(STV)/sound/scsp_port.cpp \
+	$(STV)/machine/parallax.cpp $(STV)/machine/fixes.cpp $(STV)/machine/attract_sound.cpp $(STV)/sound/scsp_port.cpp \
 	$(STV)/video/render.cpp $(STV)/video/vdp1_draw.cpp $(STV)/video/vdp2_draw.cpp \
 	$(STV)/video/gpu/gpu_render.cpp $(STV)/video/gpu/gpu_vdp1.cpp $(STV)/video/gpu/gpu_vdp2.cpp \
 	$(STV_SCSP) $(STV_SCUDSP)

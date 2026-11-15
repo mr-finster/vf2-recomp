@@ -13,6 +13,12 @@
 // (vdp1_draw keeps it from command to command and list to list, stepped by each pixel drawn).
 //
 // Widescreen as vdp1_draw: lines with a margin left of x 0, clips and erases at the 4:3 edges widened.
+//
+// With 3D on (set_3d), a sprite or polygon whose 3D the packet carries (vdp1_cmd3d) is one primitive of its own kind
+// on either path: a fine row a unit, each pixel inside its unrounded corners (edges pushed out half a native pixel, as
+// VDP1 draws edge pixels whole) taking its texel and Gouraud colour perspective-correctly from one of its two
+// triangles; the pixel itself as its path writes it (colour modes, transparency, mesh, shadow, half-transparency,
+// clips). End codes cut a texture row where VDP1 would stop the line, found by a pass of their own.
 #pragma once
 #include "../frame.h"
 #include "../mame_quirks.h"
@@ -48,7 +54,9 @@ public:
 		std::vector<gpu::v1prim> prims;
 		std::vector<gpu::v1seg> segs;
 		std::vector<gpu::v1shade> shade;
+		std::vector<gpu::v1p3d> p3d;          // the 3D primitives' records
 		uint32_t units = 0, lines = 0;        // all units; hardware quads' line records
+		uint32_t cut_rows = 0;                // 3D: texture rows whose end codes the cut pass finds
 		uint32_t hw_quads = 0;                // primitives needing the edge pass
 		std::vector<group> groups;
 		int64_t bbox_x0 = 0, bbox_x1 = 0;     // (for statistics)
@@ -61,6 +69,10 @@ public:
 	void set_margin(int cap) { m_cap = std::max(cap, 0); }
 	void set_widen(int left, int right, int edge_x) { m_wide_l = std::min(left, m_cap); m_wide_r = right; m_edge_x = edge_x; }
 	int margin() const { return m_cap; }
+	// commands whose 3D is known (vdp1_event::cmds3d, valid) drawn from it: unrounded corners, perspective-correct
+	// texture and Gouraud. Off: every command as VDP1 draws it, from its own words.
+	void set_3d(bool on) { m_3d = on; }
+	bool use_3d() const { return m_3d; }
 	// one draw event of a packet as primitives; false: nothing to draw
 	bool build(const vdp1_event &e, const mame_quirks &q, list &out);
 	// an erase event as the erase pass's parameters (vdp1_clear_framebuffer's rectangle)
@@ -77,6 +89,7 @@ private:
 	struct builder;
 	int m_scale = 1;
 	int m_cap = 0, m_wide_l = 0, m_wide_r = 0, m_edge_x = 0;
+	bool m_3d = false;
 	std::vector<shade_line> m_shade;          // MAME's per-line Gouraud table, as each command's shading sets it (the
 	                                          // drawing's steps along it are the GPU's: its own copy of the table)
 };
