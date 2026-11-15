@@ -104,7 +104,7 @@ namespace {
 
 // the picture shapes are VF2's (host_common.h's ASPECTS: F6, View + RB): 0 follows the window's; the rest are fixed
 constexpr double MAX_ASPECT = 64.0 / 27.0;
-constexpr float KIDS_LEVEL = 16.0f;   // the sound raised 24 dB (on_sound, below)   // (Fit: the window's shape within 4:3 to 21:9, the ST-V renderer's widest)
+constexpr float KIDS_LEVEL = 16.0f;   // the sound raised 24 dB at volume 100, before VF2's limiter (on_sound, below)   // (Fit: the window's shape within 4:3 to 21:9, the ST-V renderer's widest)
 
 // the host's bits for each control (main.cpp's read_inputs)
 const uint8_t BITS[C_COUNT] = {
@@ -188,6 +188,7 @@ double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock:
 int run(const start &s)
 {
 	std::error_code ec;
+	const double t_launch = now_s();   // (the boot's and the first picture's times, from here)
 	const bool hidden = getenv("VF2_HIDDEN") != nullptr;
 	const std::string kdir = (fs::path(s.data) / "kids").string();   // Kids' own settings and saves
 	const std::string settings_path = kdir + "/settings.ini", vf2_settings = s.data + "/settings.ini";
@@ -291,12 +292,12 @@ int run(const start &s)
 	}
 	SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
 		(cfg.fullscreen && !fs_borderless() ? SDL_WINDOW_FULLSCREEN : 0) | (win_placed && cfg.window_max ? SDL_WINDOW_MAXIMIZED : 0) |
-		(hidden ? SDL_WINDOW_HIDDEN : 0));
+		SDL_WINDOW_HIDDEN);   // (shown with the first picture, as VF2's: the boot unseen, not a black window)
 	SDL_Window *win = SDL_CreateWindowWithProperties(wp);
 	SDL_DestroyProperties(wp);
 	if (!win) { fail(std::string("couldn't open the window: ") + SDL_GetError()); SDL_Quit(); return FAILED; }
 	SDL_HideCursor();
-	if (!hidden) SDL_RaiseWindow(win);
+	bool window_shown = hidden;   // (tests: never)
 	// SDL's "gpu" renderer, whose SDL_GPU device the board's GPU renderer draws on, straight into textures the window
 	// shows (Metal, Vulkan or Direct3D 12); SDL's usual renderer and the picture on the CPU if it won't start
 	SDL_Renderer *ren = nullptr;
@@ -364,7 +365,7 @@ int run(const start &s)
 	// ---- the sound ----
 	SDL_AudioSpec spec{ SDL_AUDIO_F32, 2, b->sound_rate() };
 	SDL_AudioStream *audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
-	if (audio) { SDL_SetAudioStreamGain(audio, hidden ? 0.0f : cfg.volume / 100.0f); SDL_ResumeAudioStreamDevice(audio); }
+	if (audio) { SDL_SetAudioStreamGain(audio, hidden ? 0.0f : 1.0f); SDL_ResumeAudioStreamDevice(audio); }   // (the volume's in the level, before the limiter)
 	else fprintf(stderr, "no audio: %s\n", SDL_GetError());
 	FILE *wav = getenv("VF2_TEST_WAV") ? fopen(getenv("VF2_TEST_WAV"), "wb") : nullptr;
 	uint32_t wav_bytes = 0;
@@ -375,15 +376,24 @@ int run(const start &s)
 	// --show-boot and VF2_SCRIPT show it
 	const bool boot_unseen = !cfg.arcade && !s.show_boot && !getenv("VF2_SCRIPT");
 	std::atomic<bool> booting{ boot_unseen };
-	// VF Kids' own output is quiet: about -48 dBFS at its select and in a fight, as MAME 0.289's (34 dB under VF Remix's
-	// on the same board), so the host raises it by KIDS_LEVEL, as VF2's host raises its own board's (main.cpp's LEVEL),
-	// with a limiter over 0.8 that keeps a loud moment from clipping. VF2_TEST_WAV: the sound as heard.
+	// VF Kids' own output is quiet: about -48 dBFS at its select and in a fight, as MAME 0.289's (the game's own
+	// programming: DISDL 3 and TL 0x30-0x48 on its slots, against VF Remix's 6 and about 0x10), so the host raises it by
+	// KIDS_LEVEL times the volume, then VF2's peak limiter (model2a::take_audio's: a ceiling of -1 dBFS, down at once,
+	// back over about 0.1 s). VF2_TEST_WAV: the sound as heard.
 	std::vector<float> heard;
+	std::atomic<float> level{ KIDS_LEVEL * cfg.volume / 100.0f };
+	float limit = 1.0f;
 	b->on_sound = [&](const float *lr, int n) {
+		constexpr float CEILING = 0.891f;
+		const float release = 1.0f / (0.1f * float(b->sound_rate())), g = level;
 		heard.resize(size_t(n) * 2);
-		for (int i = 0; i < 2 * n; i++) {
-			const float x = lr[i] * KIDS_LEVEL, m = std::fabs(x);
-			heard[i] = m <= 0.8f ? x : std::copysign(0.8f + 0.2f * std::tanh((m - 0.8f) / 0.2f), x);
+		for (int i = 0; i < n; i++) {
+			const float l = lr[2 * i] * g, r = lr[2 * i + 1] * g;
+			const float peak = std::max(std::fabs(l), std::fabs(r));
+			const float want = peak > CEILING ? CEILING / peak : 1.0f;
+			limit = want < limit ? want : limit + (want - limit) * release;
+			heard[2 * i] = l * limit;
+			heard[2 * i + 1] = r * limit;
 		}
 		if (wav) { fwrite(heard.data(), sizeof(float), size_t(n) * 2, wav); wav_bytes += uint32_t(n * 8); }
 		if (audio && !ff && !booting) SDL_PutAudioStreamData(audio, heard.data(), n * 8);
@@ -413,29 +423,24 @@ int run(const start &s)
 		std::string w;
 		b->power_on(nv_in, w);
 		std::vector<uint8_t> last_saved = b->nvram();
-		const int ahead = int(b->sound_rate() / b->frame_hz()) * 3 * 8;   // about 3 frames of stereo sound queued
-		double t0 = now_s(), wall0 = now_s();
-		uint64_t f0 = 0, clock_f0 = 0;
+		// Pacing, VF2's (main.cpp's frame clock): the game's frames by a clock, evenly, so each is shown. The sound card's
+		// clock is the one that counts: the frame clock is nudged (1% at most) to keep about QUEUED frames of sound queued
+		// on average, and a queue running low gets its frames at once. Up to 8 frames late are caught up; later, the clock
+		// starts again from now. After a long wait, at most two frames at once unless the sound needs more; over 300 ms
+		// queued, the game waits for the sound; a gap over 2 s (asleep, dragged) starts the pacing again. (Running a frame
+		// whenever the queue dropped under 3 frames followed the device's pulls: VF2 found frames came in pairs and a
+		// quarter of them were never shown.) Without sound, or hidden (tests), the clock alone.
+		constexpr double QUEUED = 3.5;
+		double t0 = now_s();
+		uint64_t f0 = 0;
 		int game_run = 0;
-		while (!quit) {
-			if (cycle.exchange(false)) { fprintf(stderr, "Kids: off and on again at frame %llu\n", (unsigned long long)b->frames()); b->power_cycle(); f0 = clock_f0 = 0; t0 = wall0 = now_s(); if (audio) SDL_ClearAudioStream(audio); booting = boot_unseen && !cfg.arcade; }
-			if (opt_changed.exchange(false)) { std::lock_guard<std::mutex> l(opt_mu); b->set_options(opt); }
-			if (stopped) { std::this_thread::sleep_for(std::chrono::milliseconds(2)); wall0 = now_s(); clock_f0 = b->frames(); continue; }
-			game_run = b->in_bios() ? 0 : game_run + 1;   // (the game's code for half a second: a moment outside the BIOS's isn't it)
-			if (booting && (game_run >= 30 || b->frames() >= 1200)) {
-				booting = false;
-				fprintf(stderr, "Kids: the boot run unseen, %llu frames\n", (unsigned long long)b->frames());
-				if (audio) SDL_ClearAudioStream(audio);
-				wall0 = now_s(); clock_f0 = b->frames();
-			}
-			const bool fast = ff || booting;
-			if (!fast && audio && !hidden && SDL_GetAudioStreamQueued(audio) > ahead) { std::this_thread::sleep_for(std::chrono::microseconds(500)); continue; }
-			if (b->frames_waiting() > 6) { std::this_thread::sleep_for(std::chrono::microseconds(500)); continue; }   // (the picture's behind)
-			// without a sound device (or hidden, for tests): the game's rate by the clock
-			if (!fast && (!audio || hidden)) {
-				const double due = wall0 + double(b->frames() - clock_f0) / b->frame_hz();
-				if (due > now_s()) { std::this_thread::sleep_for(std::chrono::duration<double>(std::min(due - now_s(), 0.01))); continue; }
-			} else { wall0 = now_s(); clock_f0 = b->frames(); }
+		double frame_clock = 0, clock_t = now_s(), queue_avg = 0;
+		int q_lo = INT32_MAX, q_hi = 0;               // (the pace line's: the sound queued, its range over 10 s)
+		double pace_t = now_s();
+		uint64_t pace_f = 0;
+		auto restart_clock = [&] { clock_t = now_s(); frame_clock = double(b->frames()); };
+		restart_clock();
+		auto run_one = [&] {
 			uint8_t in[3];
 			cab.frame(in, b->in_bios());
 			if (!script.events.empty() || !script.shots.empty()) {   // (tests: VF2_SCRIPT's inputs for this frame, active low)
@@ -451,13 +456,81 @@ int run(const start &s)
 			}
 			b->run_frame(in);
 			frames_done = b->frames();
-			const double t = now_s();
-			if (t - t0 >= 1.0) { emu_fps = double(b->frames() - f0) / (t - t0); t0 = t; f0 = b->frames(); }
 			if (b->frames() % 600 == 0) {   // (the backup saved within ten seconds of changing: a crash keeps it)
 				std::vector<uint8_t> nv = b->nvram();
 				if (nv != last_saved) { std::lock_guard<std::mutex> l(nv_mu); nv_out = nv; nv_new = true; last_saved = std::move(nv); }
 			}
 			if (quit_after >= 0 && int64_t(b->frames()) >= quit_after) { SDL_Event q{}; q.type = SDL_EVENT_QUIT; SDL_PushEvent(&q); stopped = true; }
+		};
+		while (!quit) {
+			if (cycle.exchange(false)) {
+				fprintf(stderr, "Kids: off and on again at frame %llu\n", (unsigned long long)b->frames());
+				b->power_cycle(); f0 = 0; t0 = now_s(); if (audio) SDL_ClearAudioStream(audio);
+				booting = boot_unseen && !cfg.arcade;
+				restart_clock();
+			}
+			if (opt_changed.exchange(false)) { std::lock_guard<std::mutex> l(opt_mu); b->set_options(opt); }
+			if (stopped) { std::this_thread::sleep_for(std::chrono::milliseconds(2)); restart_clock(); continue; }
+			if (booting && (game_run >= 30 || b->frames() >= 1200)) {
+				booting = false;
+				fprintf(stderr, "Kids: boot: %llu frames in %.1f s, unseen\n", (unsigned long long)b->frames(), now_s() - t_launch);
+				if (audio) SDL_ClearAudioStream(audio);
+				restart_clock();
+			}
+			const bool fast = ff || booting;
+			if (b->frames_waiting() > 6) { std::this_thread::sleep_for(std::chrono::microseconds(500)); continue; }   // (the picture's behind)
+			const double hz = b->frame_hz();
+			const int frame_bytes = int(b->sound_rate() / hz) * 8;   // (a frame's sound: stereo float)
+			const double now = now_s(), dt = now - clock_t;
+			clock_t = now;
+			if (dt > 2.0) {   // (asleep, dragged, stopped in a debugger: the pacing from now, the sound's backlog dropped)
+				fprintf(stderr, "Kids: %.1f s without a frame: the pacing starts again\n", dt);
+				if (audio) SDL_ClearAudioStream(audio);
+				restart_clock();
+				continue;
+			}
+			double rate = hz;
+			int low = 0;   // frames the sound queue needs at once
+			bool sound_full = false;
+			if (audio && !hidden && !fast) {
+				const int q = SDL_GetAudioStreamQueued(audio);
+				q_lo = std::min(q_lo, q); q_hi = std::max(q_hi, q);
+				if (q > frame_bytes * int(hz * 0.3)) {
+					static int told = 0;
+					if (told++ == 0) fprintf(stderr, "sound: %d ms queued (the device is slow or stalled): the game waits for it\n", int(q * 1000.0 / (frame_bytes * hz)));
+					sound_full = true;
+				}
+				if (queue_avg <= 0) queue_avg = QUEUED * frame_bytes;
+				queue_avg += (q - queue_avg) * std::min(1.0, dt / 0.5);
+				rate *= 1 - std::clamp((queue_avg / frame_bytes - QUEUED) * 0.005, -0.01, 0.01);
+				if (q < frame_bytes * 3 / 2) low = int(std::ceil(QUEUED - double(q) / frame_bytes));
+			}
+			frame_clock += dt * rate;
+			const int64_t ran = int64_t(b->frames());
+			int due = int(int64_t(std::floor(frame_clock)) - ran);
+			if (due > 8) due = 1, frame_clock = double(ran + 1);   // fell behind: don't race
+			due = std::max(due, low);
+			if (due > 0) frame_clock = std::max(frame_clock, double(ran + due));
+			due = std::max(due, 0);
+			if (!fast && due > 2 && due > low) { const int keep = std::max(2, low); frame_clock -= due - keep; due = keep; }
+			if (fast) { due = 1; frame_clock = double(ran + 1); }
+			else if (sound_full) { due = 0; frame_clock = std::min(frame_clock, double(ran) + 1); }
+			if (due == 0) {   // (until the next frame is due, 2 ms at most at a time)
+				const double wait = (std::floor(frame_clock) + 1 - frame_clock) / rate;
+				std::this_thread::sleep_for(std::chrono::duration<double>(std::clamp(wait, 0.0002, 0.002)));
+				continue;
+			}
+			for (int k = 0; k < due && !quit && !stopped; k++) {
+				run_one();
+				game_run = b->in_bios() ? 0 : game_run + 1;   // (the game's code for half a second: a moment outside the BIOS's isn't it)
+			}
+			const double t = now_s();
+			if (t - t0 >= 1.0) { emu_fps = double(b->frames() - f0) / (t - t0); t0 = t; f0 = b->frames(); }
+			if (t - pace_t >= 10.0) {   // (VF2's pace line, every 10 s)
+				fprintf(stderr, "Kids pace: %.1f frames/s, sound queued %d-%d ms\n", double(b->frames() - pace_f) / (t - pace_t),
+				        q_lo == INT32_MAX ? 0 : int(q_lo * 1000.0 / (frame_bytes * hz)), int(q_hi * 1000.0 / (frame_bytes * hz)));
+				pace_t = t; pace_f = b->frames(); q_lo = INT32_MAX; q_hi = 0;
+			}
 		}
 		std::lock_guard<std::mutex> l(nv_mu);
 		nv_out = b->nvram();
@@ -839,7 +912,7 @@ int run(const start &s)
 			[&] { return tr::fill(tr::N_PERCENT, { { "n", std::to_string(cfg.volume) } }); },
 			[&](int d) {
 				cfg.volume = std::clamp(cfg.volume + 10 * d, 0, 100); cfg_dirty = true;
-				if (audio && !hidden) SDL_SetAudioStreamGain(audio, cfg.volume / 100.0f);
+				level = KIDS_LEVEL * cfg.volume / 100.0f;
 			} });
 		p.items.push_back(back_item());
 		return p;
@@ -1185,6 +1258,12 @@ int run(const start &s)
 		std::string note;
 		if (b->smooth() && !unseen) fresh = b->draw_smooth(show_at, trace ? &note : nullptr) || fresh;
 		if (fresh) { pictures++; take_picture(); }
+		if (!window_shown && shown && !unseen) {   // (the first picture: the window shown, as VF2's)
+			SDL_ShowWindow(win);
+			SDL_RaiseWindow(win);
+			window_shown = true;
+			fprintf(stderr, "Kids: first picture %.1f s after launch\n", now_s() - t_launch);
+		}
 		else if (!shown && !unseen) take_picture();
 		if (static uint64_t reset_at = getenv("VF2_TEST_RESET_AT") ? strtoull(getenv("VF2_TEST_RESET_AT"), nullptr, 10) : 0; reset_at && frames_done >= reset_at) {
 			fprintf(stderr, "test: frame %llu: reset (F3)\n", (unsigned long long)frames_done.load());
