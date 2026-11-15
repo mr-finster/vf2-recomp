@@ -146,10 +146,18 @@ public:
 		m_in[0] = player_port(pressed[1]);
 		m_in[1] = player_port(pressed[2]);
 		m_in[2] = uint8_t(~pressed[0]);
+		if (m_volumes_new.exchange(false)) m_board->set_volumes(m_music, m_effects);
 		const uint64_t f = m_updates;
 		while (m_updates == f) m_board->run_slice();
 	}
 	uint64_t frames() const override { return m_updates; }
+
+	void set_volumes(float music, float effects) override
+	{
+		m_music = std::clamp(music, 0.0f, 1.0f);
+		m_effects = std::clamp(effects, 0.0f, 1.0f);
+		m_volumes_new = true;
+	}
 
 	void set_options(const board_options &o) override
 	{
@@ -398,6 +406,7 @@ private:
 		// the board's timing, as the ST-V repo's player has it (stv.h: SH-2 reads of sound RAM wait as on the board), so
 		// VF Kids' requests to its sound board aren't dropped (its fights' music)
 		b.sound_ram_read_wait = stv::board::SOUND_RAM_READ_WAIT;
+		b.set_volumes(m_music, m_effects);   // (Sound > Music and Effects, kept through a power cycle)
 		b.scsp.samples = [this](int n, const float *l, const float *r) {
 			if (!on_sound || m_quiet) return;
 			m_mix.resize(size_t(n) * 2);
@@ -504,6 +513,8 @@ private:
 	int32_t m_kept = -1;
 	stv::cheat_options m_cheats;
 	std::atomic<bool> m_quiet{ false };   // (power_on's frames for a fresh EEPROM: unseen, unheard)
+	std::atomic<float> m_music{ 1 }, m_effects{ 1 };   // (Sound > Music and Effects: set_volumes)
+	std::atomic<bool> m_volumes_new{ false };
 	// smooth motion (the window's thread)
 	game_clock m_clock;
 	std::deque<stv::frame_packet> m_recent;   // the last frames drawn (compose_smooth's VDP2)

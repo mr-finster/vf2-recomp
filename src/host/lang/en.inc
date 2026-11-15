@@ -864,7 +864,6 @@ T(KD_TIME_HELP, "The round's clock, in seconds: 10, 20, 30 or 60.")
 T(KD_RANKING, "Ranking")   // the arcade's RANKING MODE
 T(KD_RANKING_HELP, "The arcade's own RANKING MODE, on or off, as its test menu sets it.")
 T(KD_CHEATS_HELP, "Fight switches: infinite energy, one-hit KO, no time limit and the ring's size. They work at once.")   // Cheats (Kids): Fight switches only
-T(KD_SOUND_HELP, "The volume.")
 T(D_BACKDROP, "Backdrop")   // Display > Backdrop (Kids): how far the scenery behind the ring turns with the camera
 T(D_BACKDROP_HELP, "Turns with the camera: the scenery turns as far as the floor and the fighters do, as a distant backdrop would. Arcade: as the arcade drew it, about a third as far.")
 T(D_BACKDROP_CAMERA, "Turns with the camera")
