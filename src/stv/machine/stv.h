@@ -105,6 +105,11 @@ struct board
 	uint32_t rand_seed = 0x9d14abd7;
 	uint32_t machine_rand() { rand_seed = 1664525 * rand_seed + 1013904223; return (rand_seed >> 16) | (rand_seed << 16); }
 	uint64_t frame = 0;                       // VBLANK-in count (the reference's stvlog frame)
+	// Board timing (docs/fixes.md): extra SH-2 cycles for each SH-2 read of sound RAM, which on the board goes through
+	// the SCU's B-bus to the SCSP. 0 is MAME's model (no wait: the reference and the lockstep); the players use
+	// SOUND_RAM_READ_WAIT. It changes the games' timing, so both sides of an online match must agree on it.
+	static constexpr int SOUND_RAM_READ_WAIT = 50;
+	int sound_ram_read_wait = 0;
 	// what survives power-off (MAME's nvram files): the 93C46's 64 words, then backup RAM. Load after start() and
 	// before reset(), where MAME reads its nvram; a wrong-sized file is refused and the defaults stay.
 	std::vector<uint8_t> save_nvram() const;
@@ -112,6 +117,16 @@ struct board
 	// what a renderer needs for this frame (video/frame.h): call at the screen's frame update; needs v1.record on
 	void capture(frame_packet &p, uint64_t frame_updates);
 	std::function<void()> on_frame_end;
+	// The host's Music and Effects volumes (0..1), as VF1, VF2 and VF3 Recomp have them; 1 and 1 (the default) is
+	// the arcade's mix, MAME's sample for sample. Each voice the 68000 starts is tagged music or effects as it is
+	// set up (voice_group, stv.cpp: how each game's sound program tells them apart), and the SCSP scales each
+	// voice by its group's gain (docs/sound-split.md).
+	void set_volumes(float music, float effects);
+	int voice_group() const;   // the voice the 68000 is setting up: 0 music, 1 effects, -1 not a voice's start
+	float volume[2] = { 1, 1 };
+	// for tools: voices started per group, and those whose slot the tagger didn't see set up since its last voice
+	uint64_t voices[2] = {}, voices_untagged = 0;
+	uint32_t tagged = 0;       // slots tagged since their last voice started (bit per slot)
 	// tools: each write to the SCSP's registers (cpu 0/1 = an SH-2, 2 = the 68000; word offset, data, mask)
 	std::function<void(int, uint32_t, uint16_t, uint16_t)> scsp_watch;       // at VBLANK-in, before the SCU hears of it (the reference's stvlog::end_frame)
 

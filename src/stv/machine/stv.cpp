@@ -72,6 +72,11 @@ board::board(std::vector<uint8_t> b, std::vector<uint8_t> c, std::vector<uint8_t
 			m68k.set_input_line(int(scsp_last_line), data);
 	};
 	scsp.main_irq = [this](int st) { scu_dev->sound_req_w(st); };
+	scsp.key_on = [this](int slot) {
+		const uint32_t m = 1u << slot;
+		if (tagged & m) voices[scsp.slot_group(slot) & 1]++; else voices_untagged++;
+		tagged &= ~m;
+	};
 }
 
 void board::note(const char *dev, uint32_t a, bool w, int c)
@@ -312,9 +317,15 @@ void board::write(int c, uint32_t a, uint32_t data, int size)
 	if ((m & ~0x01f00000) >= 0x06000000 && (m & ~0x01f00000) < 0x06100000 && hi_ok) { mem(wram_h, m & 0xfffff); return; }
 }
 
-uint8_t cpu_bus::read8(uint32_t a) { return uint8_t(b->read(which, a, 1)); }
-uint16_t cpu_bus::read16(uint32_t a) { return uint16_t(b->read(which, a, 2)); }
-uint32_t cpu_bus::read32(uint32_t a) { return b->read(which, a, 4); }
+// (board timing: an SH-2's read of sound RAM, 0x05A00000-0x05AFFFFF and its cache-through mirror, costs
+// sound_ram_read_wait more cycles; DMA's reads don't come through here)
+static inline void sound_ram_wait(board *b, int which, uint32_t a)
+{
+	if (b->sound_ram_read_wait && (a & 0x1ff00000) == 0x05a00000) static_cast<sh2::cpu &>(*b->cpu[which]).adjust_icount(-b->sound_ram_read_wait);
+}
+uint8_t cpu_bus::read8(uint32_t a) { sound_ram_wait(b, which, a); return uint8_t(b->read(which, a, 1)); }
+uint16_t cpu_bus::read16(uint32_t a) { sound_ram_wait(b, which, a); return uint16_t(b->read(which, a, 2)); }
+uint32_t cpu_bus::read32(uint32_t a) { sound_ram_wait(b, which, a); return b->read(which, a, 4); }
 void cpu_bus::write8(uint32_t a, uint8_t d) { b->write(which, a, d, 1); }
 void cpu_bus::write16(uint32_t a, uint16_t d) { b->write(which, a, d, 2); }
 void cpu_bus::write32(uint32_t a, uint32_t d) { b->write(which, a, d, 4); }
@@ -334,7 +345,74 @@ void sound_bus::write(uint32_t a, uint16_t data, uint16_t mem_mask)
 		return;
 	}
 	if (b->scsp_watch) b->scsp_watch(2, (a & 0xfff) >> 1, data, mem_mask);
-	b->scsp.write((a & 0xfff) >> 1, data, mem_mask);
+	// a voice's first register, written as the sound program sets the voice up: its group, for the host's
+	// volumes (VF2 Recomp's set_next_group, model2a.cpp), before the write that may key it on
+	const uint32_t r = a & 0xfff;
+	if (r < 0x400 && (r & 0x1f) == 0)
+	{
+		const int g = b->voice_group();
+		if (g >= 0) { b->scsp.set_next_group(int(r >> 5), g); b->tagged |= 1u << (r >> 5); }
+	}
+	b->scsp.write(r >> 1, data, mem_mask);
+}
+
+// Music or effects, for the host's two volumes (docs/sound-split.md has the measurements).
+//
+// VF Remix's sound program is Sega's standard sound driver (sequences, a PCM stream, host commands in 16-byte
+// entries at 0x700 and in a ring at 0x800-0xFFF, read pointer 0x7854) with its base at 0x6000. It sets every
+// sequenced voice up in one routine (0x2CC8, called from the note-on code at 0x2BE0 and 0x2C20), whose first write
+// to the slot is its start address at 0x2CF8 (`move.l D5,(A5,D4.w)`); the global key-on at 0x2C8E starts it. The
+// PCM stream (host command 0x85, which the master SH-2 fills: the match's music, at 0x6C000-0x6DFFF) is set up
+// at 0x1968 (one slot) or 0x186C and 0x189C (a stereo pair). The voice record names the voice's sequence area
+// (0x7800 = area * 0x200) but not whether it is music: the game plays its effects as short sequences in areas 1-7
+// and the attract's intro music as a sequence in area 1. What does tell them apart is the sound map (host
+// command 8, the word at 0x41C): the intro selects map 0, whose one sequence bank (at 0x6CDAC) holds one song,
+// the intro's music, so no effect can play under it (the song lookup at 0x1C3C refuses a song number past the
+// bank's count); elsewhere in the reference runs the game uses map 2, whose bank holds the effects and voices
+// (songs 0x00-0x47).
+// So: the stream is music, a sequence under map 0 is music, any other sequence is an effect.
+//
+// VF Kids' sound program is AM2's, VF2's (on Model 2) in another build, and tells them apart the same way: every
+// voice starts in one routine, at 0x9BE (`move.b #$10,(A5,D4.w)`: the slot's KYONEX with its key bit clear,
+// before it sets it up and keys it on at 0xD28), with A0 at the channel it plays for (a 32-byte entry of the
+// channel table at 0x3C40; byte 1 is the MIDI channel whose notes it plays). The entry's first byte has bit 0
+// clear for the tracks of the sound program's sequencer (entries 0-11 on MIDI channels 0-11, and 12 on channel
+// 15: the music) and set for the channels the main board's sounds play on (entries 17-19, MIDI channels 12-14).
+// The routine itself counts them apart on that bit (0xA14: 0xEE1 and 0xEE3, or 0xEE0 and 0xEE2). One exception
+// goes with the music, as VF2 has one (its night stage's weather): entry 17 (MIDI channel 12) is played only by
+// songs, the main board's requests 0xAE 0x10 nn, whose table entry starts with 0 and which the handler at 0x179E
+// gives to the music player at 0x3300 (the other groups' entries start with 0x8n and go to the effect players at
+// 0x3310-0x3370). Its notes are the streamed jingles (sampled music the master SH-2 copies to 0x6E000 through
+// 0x0604743E): a 4.6 s one as the first fight is set up (frame 1325 of the reference runs) and later ones (frames
+// 6390 of versus 0 31, 6478 and 6673 of play 3 14). The hits, the fighters' voices and the announcer (also
+// streamed through 0x6E000) play on entries 18 and 19.
+int board::voice_group() const
+{
+	const uint32_t pc = m68k.pc();
+	auto word = [this](uint32_t a) { return uint32_t(sound_ram[a] << 8 | sound_ram[a + 1]); };
+	switch (which_game)
+	{
+	case game::vfremix:
+		if (pc == 0x1968 || pc == 0x186c || pc == 0x189c) return 0;   // the PCM stream
+		if (pc == 0x2cf8) return word(0x41c) == 0 ? 0 : 1;            // a sequence's voice: map 0 is the intro's music
+		return -1;
+	case game::vfkids:
+	{
+		if (pc != 0x9be) return -1;
+		const uint32_t a0 = m68k.reg(8);
+		if (a0 < 0x3c40 || a0 >= 0x3c40 + 32 * 0x20) return 0;
+		if (a0 == 0x3c40 + 17 * 0x20) return 0;                       // channel 17: the songs' streamed jingles
+		return sound_ram[a0] & 1;                                     // bit 0 set: the main board's channel
+	}
+	}
+	return -1;
+}
+
+void board::set_volumes(float music, float effects)
+{
+	volume[0] = music;
+	volume[1] = effects;
+	for (int g = 0; g < 2; g++) scsp.set_group_gain(g, volume[g]);
 }
 // standard_irq_callback: the line's vector, HOLD_LINE cleared on acknowledge
 int cpu_bus::irq_vector(int line) { return b->cpu[which]->acknowledge_irq(line); }

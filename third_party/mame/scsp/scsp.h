@@ -14,6 +14,9 @@
 #include "dirom.h"
 #include "diserial.h"
 
+#include <cmath>
+#include <functional>
+
 
 #define SCSP_FM_DELAY    0    // delay in number of slots processed before samples are written to the FM ring buffer
 				// driver code indicates should be 4, but sounds distorted then
@@ -39,6 +42,17 @@ public:
 
 	// MIDI I/O access (used for comms on Model 2/3)
 	void midi_in(int state) { rx_w(state); }
+
+	// Not MAME's: separate volumes for groups of voices (a host's mixer, not the chip's), as VF2 Recomp's copy
+	// has them. The board says which group a slot's next voice belongs to (set_next_group, before the 68000
+	// keys it on); each slot's output is scaled by its group's gain before it goes out and into the DSP. Left
+	// at 1 (the default), nothing is touched: the output is MAME's, sample for sample.
+	enum { GROUPS = 2 };   // 0 the music, 1 the effects and voices
+	void set_group_gain(int group, float gain);
+	void set_next_group(int slot, int group) { m_next_group[slot & 31] = u8(group); }
+	int slot_group(int slot) const { return m_slot_group[slot & 31]; }
+	int next_group(int slot) const { return m_next_group[slot & 31]; }
+	std::function<void(int)> on_key_on;   // each voice started (its slot), for tools
 
 protected:
 	// device-level overrides
@@ -115,6 +129,17 @@ private:
 	} m_udata;
 
 	SCSP_SLOT m_Slots[32];
+	// the groups' gains (not MAME's: see set_group_gain)
+	float m_group_gain[GROUPS] = { 1, 1 };
+	bool m_group_gains = false;   // any gain not 1
+	// The effects' leveller, VF2 Recomp's, on while the groups have their own volumes (with the music turned
+	// down nothing masks the effects' own range): above FX_THRESHOLD (their power, as the board mixes them,
+	// before their volume) it takes the effects down at FX_RATIO, quickly (5 ms) and back over a quarter of a
+	// second
+	static constexpr float FX_THRESHOLD = 0.0015849f, FX_RATIO = 3;   // -28 dBFS
+	static inline const float FX_ATTACK = std::exp(-1.0f / (0.005f * 44100)), FX_RELEASE = std::exp(-1.0f / (0.25f * 44100));
+	float m_fx_env = 0, m_fx_level = 1;
+	u8 m_slot_group[32] = {}, m_next_group[32] = {};
 	s16 m_RINGBUF[128];
 	u8 m_BUFPTR;
 #if SCSP_FM_DELAY
