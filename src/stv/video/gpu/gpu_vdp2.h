@@ -42,6 +42,7 @@ public:
 	int fb_cap = 0, hud_layers = -1;
 	int wing_variant = 2;                     // the wings beside full-screen kept panels (vdp2_draw.cpp): -1 off
 	bool sharp = false;                       // anti-aliased nearest (its footprints worked out for the rotation planes)
+	bool backdrop_smooth = false;             // the background filter: Smooth (gpu_renderer::set_backdrop_filter)
 
 	std::vector<std::string> unported;
 	void note(const std::string &what);
