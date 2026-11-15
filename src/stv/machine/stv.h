@@ -111,7 +111,9 @@ struct board
 	bool load_nvram(const std::vector<uint8_t> &d);
 	// what a renderer needs for this frame (video/frame.h): call at the screen's frame update; needs v1.record on
 	void capture(frame_packet &p, uint64_t frame_updates);
-	std::function<void()> on_frame_end;       // at VBLANK-in, before the SCU hears of it (the reference's stvlog::end_frame)
+	std::function<void()> on_frame_end;
+	// tools: each write to the SCSP's registers (cpu 0/1 = an SH-2, 2 = the 68000; word offset, data, mask)
+	std::function<void(int, uint32_t, uint16_t, uint16_t)> scsp_watch;       // at VBLANK-in, before the SCU hears of it (the reference's stvlog::end_frame)
 
 	// stand-ins: what touched them first
 	struct first_use { std::string device; uint32_t addr; bool write; int cpu; uint32_t pc; };

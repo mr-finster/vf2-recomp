@@ -4,8 +4,8 @@
 // (kids.cpp) holds nothing of the board's own. VF1 Recomp's host takes the same interface for Virtua Fighter Remix.
 //
 // Threads: the machine side (power_on, run_frame, reset, save_nvram, set_options) on one thread, the machine's; the
-// picture side (draw, picture, set_picture) on the window's thread, which owns the GPU. run_frame hands its frame to
-// the picture side; draw takes what has come.
+// picture side (draw, draw_smooth, picture, set_picture) on the window's thread, which owns the GPU. run_frame hands
+// its frame to the picture side; draw takes what has come.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -38,6 +38,11 @@ struct picture_options
 	int scale = 2;               // the render scale: N times the arcade's pixels each way
 	double aspect = 4.0 / 3.0;   // as board_options' (both are set together)
 	bool hardware = true;        // as the hardware draws (false: as MAME 0.289, its graphics bugs included)
+	// (on the GPU only; the CPU draws as the hardware does, a picture each frame)
+	bool use_3d = true;          // the 3D models from their own 3D where the game's projection gives it: unrounded corners,
+	                             // perspective-correct textures, sub-pixel edges (off: each polygon as the board's VDP1 drew it)
+	bool smooth = true;          // smooth motion: a picture each refresh of the screen, the 3D blended between the game's
+	                             // updates, one update behind (off: each frame's own picture)
 };
 
 class board
@@ -59,20 +64,29 @@ public:
 	virtual uint64_t frames() const = 0;         // frames run since it was switched on
 	virtual void set_options(const board_options &o) = 0;
 	virtual std::vector<uint8_t> nvram() const = 0;
+	// The master CPU in the BIOS's code at the last frame: its boot screen, or its test menu (the host's pad then works it)
+	virtual bool in_bios() const = 0;
 	// The sound of each frame as it's made: n stereo pairs, interleaved
 	std::function<void(const float *lr, int n)> on_sound;
 
 	// ---- the window's thread ----
 	// The frames run since the last call drawn, the newest composed (compose false: none, a player behind); true if
-	// there's a new picture
+	// there's a new picture. With smooth motion's in-between pictures on show, none composed: draw_smooth does that.
 	virtual bool draw(bool compose = true) = 0;
+	// Smooth motion: whether it's on (picture_options::smooth, on the GPU), and the picture for the moment `show_at`
+	// (seconds on std::chrono::steady_clock: when the next refresh shows it) composed from the frames drawn, the game's
+	// time kept locked to when they were run. True if there's a new picture. `note`: what it drew, for a test's log.
+	virtual bool smooth() const = 0;
+	virtual bool draw_smooth(double show_at, std::string *note = nullptr) = 0;
 	virtual void set_picture(const picture_options &o) = 0;
 	// The newest picture: an SDL_GPUTexture * on the window renderer's device (RGBA8), its size, and a number that
 	// changes when the textures are made again (wrapped textures then go)
 	virtual void *picture(int &w, int &h, uint64_t &generation) const = 0;
 	// Drawn on the CPU instead (no GPU for it): the newest picture's pixels, 0x00RRGGBB (null when on the GPU)
 	virtual const std::vector<uint32_t> *cpu_picture(int &w, int &h) const = 0;
-	virtual std::vector<uint32_t> read_picture(int &w, int &h) = 0;   // (0x00RRGGBB, for screenshots and tests)
+	// The last picture composed, as shown (smooth motion's in-between one when on), read back: 0x00RRGGBB, for screenshots
+	// and tests
+	virtual std::vector<uint32_t> read_picture(int &w, int &h) = 0;
 	virtual size_t frames_waiting() const = 0;   // run but not drawn yet
 };
 

@@ -271,10 +271,11 @@ void board::write(int c, uint32_t a, uint32_t data, int size)
 	}
 	if (!hi && a >= 0x01000000 && a < 0x01800000) { minit_w(); return; }
 	if (!hi && a >= 0x01800000 && a < 0x02000000) { sinit_w(); return; }
-	if (!hi && a >= 0x05a00000 && a < 0x05b00000) { mem(sound_ram, a & 0xfffff); return; }
+	if (!hi && a >= 0x05a00000 && a < 0x05b00000) { if (scsp_watch) scsp_watch(c | 0x10, a & 0xfffff, uint16_t(data), uint16_t(size)); mem(sound_ram, a & 0xfffff); return; }
 	if (!hi && a >= 0x05b00000 && a < 0x05b01000)
 	{
 		uint32_t off = (a & 0xfff) >> 1;
+		if (scsp_watch) scsp_watch(c, off, uint16_t(size == 4 ? data >> 16 : data), 0xffff);
 		if (size == 4) { scsp.write(off, uint16_t(data >> 16), 0xffff); scsp.write(off + 1, uint16_t(data), 0xffff); }
 		else if (size == 2) scsp.write(off, uint16_t(data), 0xffff);
 		else scsp.write(off, (a & 1) ? uint16_t(data & 0xff) : uint16_t(data << 8), (a & 1) ? 0x00ff : 0xff00);
@@ -332,6 +333,7 @@ void sound_bus::write(uint32_t a, uint16_t data, uint16_t mem_mask)
 		if (mem_mask & 0x00ff) b->sound_ram[o + 1] = uint8_t(data);
 		return;
 	}
+	if (b->scsp_watch) b->scsp_watch(2, (a & 0xfff) >> 1, data, mem_mask);
 	b->scsp.write((a & 0xfff) >> 1, data, mem_mask);
 }
 // standard_irq_callback: the line's vector, HOLD_LINE cleared on acknowledge

@@ -106,7 +106,7 @@ public:
 class cpu : public sh_common_execution
 {
 public:
-	explicit cpu(bus &b) : m_bus(b) {}
+	explicit cpu(bus &b) : m_bus(b) { unwatch_all(); }
 
 	void reset();                          // MAME's sh2_device::device_reset
 	void run(int cycles);                  // stage 1's single-stepping: icount = cycles, then execute_run
@@ -119,6 +119,20 @@ public:
 	// before each instruction: the PC it is about to run and the opcode (the reference's stvlog::exec point)
 	void (*trace)(void *ctx, cpu &c, uint32_t pc, uint16_t op) = nullptr;
 	void *trace_ctx = nullptr;
+	// the same call, but only before instructions at a few chosen PCs, for a fraction of trace's cost (a table lookup
+	// an instruction instead of a call): set `watch`, then watch_pc() each PC; false if that PC's slot is taken. Both
+	// hooks are looked at once a slice: set them between slices.
+	void (*watch)(void *ctx, cpu &c, uint32_t pc, uint16_t op) = nullptr;
+	void *watch_ctx = nullptr;
+	bool watch_pc(uint32_t pc)
+	{
+		uint32_t &s = m_watch[(pc >> 1) & 63];
+		if (s != 1 && s != pc) return false;
+		s = pc;
+		m_watching = true;
+		return true;
+	}
+	void unwatch_all() { for (uint32_t &s : m_watch) s = 1; m_watching = false; }
 
 	uint8_t read_byte(offs_t offset) override;
 	uint16_t read_word(offs_t offset) override;
@@ -138,6 +152,8 @@ public:
 	int32_t m_internal_irq_vector = 0;
 	int8_t m_nmi_line_state = 0;
 	uint32_t m_cpu_off = 0;
+	uint32_t m_watch[64];                  // watched PCs by (pc >> 1) & 63; 1 (odd, never a PC) when free
+	bool m_watching = false;
 	int8_t m_irq_line_state[17] = {};
 
 protected:
