@@ -15,7 +15,7 @@ defs() { for o in "$@"; do nm -g --defined-only "$o" 2>/dev/null | awk 'NF >= 2 
 defs $(find "$O/src/stv" "$O/third_party/mame/scsp" "$O/third_party/mame/scudsp" -name '*.o' 2>/dev/null) > "$T/stv"
 defs $(find "$O" -name '*.o' | grep -v "^$O/src/stv/\|^$O/third_party/mame/scsp/\|^$O/third_party/mame/scudsp/\|^$O/tools/\|^$O/build/\|^$O/src/host/stv_board\.o\|^$O/src/host/kids\.o") > "$T/vf2"
 # (the C++ library's own templates and the compiler's helpers are the same code wherever they're made)
-comm -12 "$T/stv" "$T/vf2" | c++filt | grep -v '^std::\|std::__1::\|std::__cxx11::\|^void std::\|^bool std::\|^operator new\|^operator delete\|^___clang\|^__clang\|^__gnu_cxx::\|^typeinfo for std::\|^typeinfo name for std::\|^vtable for std::\|^guard variable for std::\|^DW\.ref\.__gxx_personality' > "$T/both"
+comm -12 "$T/stv" "$T/vf2" | c++filt | grep -v '^std::\|std::__1::\|std::__cxx11::\|^void std::\|^bool std::\|^operator new\|^operator delete\|^___clang\|^__clang\|^__gnu_cxx::\|^typeinfo for std::\|^typeinfo name for std::\|^vtable for std::\|^guard variable for std::\|^DW\.ref\.__gxx_personality\|^\.refptr\._*ZN*St' > "$T/both"
 # the one class each, by design: the 68000's framework stand-in (cpu_device, util::disasm_interface) and its bus
 grep -v -E '(^| )cpu_device(::|$)|util::disasm_interface|m68000_bus' "$T/both" > "$T/left"
 echo "$(wc -l < "$T/both" | tr -d ' ') names on both sides, $(grep -c . "$T/left") not the shared 68000's"

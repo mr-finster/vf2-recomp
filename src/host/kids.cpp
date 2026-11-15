@@ -1,0 +1,1118 @@
+// Virtua Fighter Kids' host (kids.h): a window, its menu, the controls, the sound and the saves, around the ST-V board
+// behind board.h. It's VF1 Recomp's host for Virtua Fighter Remix (remix.cpp there), on VF2's pieces (host_common.h:
+// settings.ini, the saves, pads SDL doesn't know); what VF2's host does for the Model 2 board alone isn't here.
+//
+// Threads, as the ST-V repo's test player: the machine runs on a thread of its own, paced by the sound (about 3 frames
+// queued ahead of the speakers, or the clock without a sound device), each frame's inputs taken as it starts. The
+// window's thread reads the controls, draws the frames run since its last pass (the newest composed, on the GPU, into
+// a texture of SDL's "gpu" renderer) and shows the menu. The menu stops the machine and its sound.
+//
+// Coins: Play style PC (the default) has Start put a credit in and then press start, so the game plays as free
+// play; Arcade has the cabinet's coins and credits (Coin, 5 and 6). The board's own coin lockout is kept.
+//
+// Testing: VF2_HIDDEN, VF2_QUIT_AFTER=n (game frames), VF2_SCRIPT (main.cpp's input scripts: input_script.h, its
+// frames the ST-V's, its shots to build/kids_<name>.png), VF2_MENU_KEYS (keys pressed 6 passes apart from pass 30, as
+// VF2's), VF2_KIDS_SHOT_AT=f:file.png,... (the picture at frame f), VF2_TEST_WAV=file (the sound, as heard, to a
+// .wav), VF2_TEST_PAD="a@f,start@f,..." (a virtual pad's button by SDL's name, a b x y start dpright..., held 8
+// frames from frame f), VF2_KIDS_FPS=1 (the frame rate to the log every second), VF2_TEST_INPUTS=1 (the inputs to the
+// log as they change), VF2_TEST_FAST=1 (flat out, the sound only to VF2_TEST_WAV), VF2_TEST_RESET_AT=f (F3 at frame
+// f), VF2_TEST_KEYS="x@f,..." (keys held 8 frames from frame f: the players' controls, not the hotkeys), VF2_WINDOW=WxH
+// (the window's size), VF2_TEST_SAVES=1 (a test run saves its settings and NVRAM), VF2_TEST_ADD_KIDS (main.cpp's:
+// Add Virtua Fighter Kids' picker).
+#include "kids.h"
+#include "board.h"
+#include "host_common.h"
+#include "input_script.h"
+#include "menu.h"
+#include "png.h"
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#ifdef __APPLE__
+#include <pthread.h>
+#endif
+
+namespace kids {
+namespace fs = std::filesystem;
+using namespace host;
+
+std::vector<std::string> rom_folders(const start &s)
+{
+	std::vector<std::string> v;
+	auto add = [&](const std::string &f) { if (!f.empty() && std::find(v.begin(), v.end(), f) == v.end()) v.push_back(f); };
+	const std::string own = (fs::path(s.data) / "roms").string();
+	add(s.roms.empty() ? own : s.roms);
+	add(own);                                                    // (as VF2's: the ROM folder's, else the data folder's)
+	return v;
+}
+
+std::string find_files(const start &s, std::string *why)
+{
+	std::error_code ec;
+	for (const std::string &f : rom_folders(s))
+		if (fs::is_regular_file(fs::path(f) / KIDS_ZIPS[0], ec) && fs::is_regular_file(fs::path(f) / KIDS_ZIPS[1], ec)) return f;
+	if (why) *why = "no stvbios.zip and vfkids.zip in " + rom_folders(s)[0];
+	return {};
+}
+
+std::string copy_to(const start &s) { return s.roms.empty() ? (fs::path(s.data) / "roms").string() : s.roms; }
+
+std::string add_files(const start &s, const std::vector<std::string> &picked)
+{
+	// which is which: the BIOS by its name, MAME's stvbios.zip; the game the other, whatever it's called
+	std::string bios, game;
+	std::error_code ec;
+	for (const std::string &f : picked) {
+		std::string n = fs::path(f).filename().string();
+		for (char &c : n) c = char(tolower(uint8_t(c)));
+		if (n == KIDS_ZIPS[0]) bios = f;
+		else if (game.empty()) game = f;
+	}
+	if (game.empty() && !bios.empty() && fs::is_regular_file(fs::path(bios).parent_path() / KIDS_ZIPS[1], ec)) game = (fs::path(bios).parent_path() / KIDS_ZIPS[1]).string();
+	if (bios.empty() && !game.empty() && fs::is_regular_file(fs::path(game).parent_path() / KIDS_ZIPS[0], ec)) bios = (fs::path(game).parent_path() / KIDS_ZIPS[0]).string();
+	const fs::path dest = copy_to(s);
+	if (game.empty() && !fs::exists(dest / KIDS_ZIPS[1], ec)) return tr::fill(tr::G_ADD_NOT_KIDS, { { "why", "vfkids.zip wasn't chosen" } });
+	if (bios.empty() && !fs::exists(dest / KIDS_ZIPS[0], ec)) return tr::fill(tr::G_ADD_NOT_KIDS, { { "why", "stvbios.zip wasn't chosen, nor is it beside the game's zip" } });
+	fs::create_directories(dest, ec);
+	// copied in where there's none of that name: a file of the player's own there is never copied over
+	std::vector<fs::path> made;
+	const std::pair<std::string, const char *> both[] = { { bios, KIDS_ZIPS[0] }, { game, KIDS_ZIPS[1] } };
+	for (const auto &[from, name] : both) {
+		if (from.empty()) continue;
+		const fs::path to = dest / name;
+		if (fs::exists(to, ec)) continue;
+		std::string why;
+		if (!copy_whole(from, to, why)) {
+			for (const fs::path &m : made) fs::remove(m, ec);
+			return tr::fill(tr::G_ADD_NO_COPY, { { "why", why } });
+		}
+		made.push_back(to);
+	}
+	const std::string why = check_vf_kids(dest.string());
+	if (!why.empty()) {
+		for (const fs::path &m : made) fs::remove(m, ec);   // (only the copies just made)
+		return tr::fill(tr::G_ADD_NOT_KIDS, { { "why", why } });
+	}
+	return {};
+}
+
+namespace {
+
+// the picture shapes are VF2's (host_common.h's ASPECTS: F6, View + RB): 0 follows the window's; the rest are fixed
+constexpr double MAX_ASPECT = 64.0 / 27.0;
+constexpr float KIDS_LEVEL = 16.0f;   // the sound raised 24 dB (on_sound, below)   // (Fit: the window's shape within 4:3 to 21:9, the ST-V renderer's widest)
+
+// the host's bits for each control (main.cpp's read_inputs)
+const uint8_t BITS[C_COUNT] = {
+	IN_UP, IN_DOWN, IN_LEFT, IN_RIGHT, IN_GUARD, IN_PUNCH, IN_KICK,
+	IN_GUARD | IN_PUNCH, IN_PUNCH | IN_KICK, IN_GUARD | IN_KICK, IN_GUARD | IN_PUNCH | IN_KICK, 0, 0, 0 };
+
+// The cabinet's buttons as short presses, counted in the game's frames on the machine's thread: what the window's
+// thread saw (taps) becomes a coin and a start a few frames long
+struct cabinet
+{
+	std::atomic<uint8_t> held[3] = {};          // [0]: the keys 5, 6, F2, 9 held; [1] and [2]: the players' bits
+	std::atomic<int> start_taps[2] = {}, coin_taps[2] = {}, test_taps{ 0 };
+	std::atomic<bool> pc_mode{ true };
+	int coin_frames[2] = {}, start_delay[2] = { -1, -1 }, start_frames[2] = {}, test_frames = 0;
+	void frame(uint8_t in[3])
+	{
+		for (int i = 0; i < 3; i++) in[i] = held[i].load();
+		for (int p = 0; p < 2; p++) {
+			// PC: Start puts a credit in, then starts (a coin, then the start ten frames on); Arcade: Start is the
+			// cabinet's, needing a credit, and Coin puts one in
+			if (start_taps[p].exchange(0)) {
+				if (pc_mode) { coin_frames[p] = 6; start_delay[p] = 10; }
+				else start_delay[p] = 0;
+			}
+			if (coin_taps[p].exchange(0) && !pc_mode) coin_frames[p] = 6;
+			if (coin_frames[p] > 0) { in[0] |= p ? IN_COIN2 : IN_COIN1; coin_frames[p]--; }
+			if (start_delay[p] >= 0 && start_delay[p]-- == 0) start_frames[p] = 6;
+			if (start_frames[p] > 0) { in[0] |= p ? IN_START2 : IN_START1; start_frames[p]--; }
+		}
+		if (test_taps.exchange(0)) test_frames = 10;   // (Game > Service menu)
+		if (test_frames > 0) { in[0] |= IN_TEST; test_frames--; }
+	}
+};
+
+struct pad_state
+{
+	bool back_was = false, back_combo = false, start_was = false, menu_was = false, touch_was = false, sticks_was = false, coin_was = false;
+	bool key_start_was = false, key_coin_was = false, key_menu_was = false;
+};
+enum class hotkey { none, menu, scale, aspect };
+
+void use_language(const std::string &key)
+{
+	tr::choice c;
+	tr::choice_from(key, c);
+	tr::set(tr::resolve(c));
+}
+
+void write_wav_header(FILE *f, uint32_t data_bytes)
+{
+	const uint32_t rate = 44100, br = rate * 8, sz = 36 + data_bytes, sixteen = 16;
+	const uint16_t fmt = 3, ch = 2, align = 8, bits = 32;   // (float)
+	fseek(f, 0, SEEK_SET);
+	fwrite("RIFF", 1, 4, f); fwrite(&sz, 4, 1, f); fwrite("WAVEfmt ", 1, 8, f); fwrite(&sixteen, 4, 1, f);
+	fwrite(&fmt, 2, 1, f); fwrite(&ch, 2, 1, f); fwrite(&rate, 4, 1, f); fwrite(&br, 4, 1, f); fwrite(&align, 2, 1, f); fwrite(&bits, 2, 1, f);
+	fwrite("data", 1, 4, f); fwrite(&data_bytes, 4, 1, f);
+	fseek(f, 0, SEEK_END);
+}
+
+double now_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+} // namespace
+
+int run(const start &s)
+{
+	std::error_code ec;
+	const bool hidden = getenv("VF2_HIDDEN") != nullptr;
+	const std::string kdir = (fs::path(s.data) / "kids").string();   // Kids' own settings and saves
+	const std::string settings_path = kdir + "/settings.ini", vf2_settings = s.data + "/settings.ini";
+	const std::string nv_path = kdir + "/nvram.sav";
+	fprintf(stderr, "Game > Version: Virtua Fighter Kids (the ST-V board); its settings and saves in %s\n", kdir.c_str());
+
+	// ---- its settings: its own, started from VF2's the first time (the controls, the window, the language) ----
+	settings cfg;
+	bool cfg_dirty = false;
+	if (getenv("SteamDeck")) { cfg.fullscreen = true; cfg.aspect = 2; cfg.scale = 2; }
+	if (fs::is_regular_file(settings_path, ec)) cfg.load(settings_path);
+	else {
+		cfg.load(vf2_settings);
+		cfg_dirty = true;
+		fprintf(stderr, "Kids: no settings of its own yet: starting from Virtua Fighter 2's\n");
+	}
+	cfg.game.clear();   // (the game played is VF2's settings.ini's)
+	{ settings v; v.load(vf2_settings); cfg.log = v.log; }   // (and log.txt's setting)
+	if (s.arg_scale) cfg.scale = std::clamp(s.arg_scale, 1, MAX_SCALE);
+	if (s.arg_aspect >= 0) cfg.aspect = s.arg_aspect;
+	if (s.arg_full >= 0) cfg.fullscreen = s.arg_full;
+	const bool scale_chosen = cfg.scale > 0;   // (VF2's 0: none chosen yet, the one that fits the window: below)
+	cfg.scale = std::clamp(cfg.scale, 1, MAX_SCALE);
+	cfg.aspect = std::clamp(cfg.aspect, 0, N_ASPECTS - 1);
+	use_language(cfg.language);
+	// (tests: VF2_SCRIPT, VF2's input scripts: the inputs on the ST-V's frames, its shots to build/kids_<name>.png)
+	input_script script;
+	if (const char *sc = getenv("VF2_SCRIPT")) {
+		std::string err;
+		if (!script.load(sc, err)) { fprintf(stderr, "Kids: %s\n", err.c_str()); return FAILED; }
+		fprintf(stderr, "Kids: script %s, %zu events to frame %llu\n", sc, script.events.size(), (unsigned long long)script.end);
+	}
+
+	// VF2 next time (its files gone, or Version switched back): VF2's settings.ini's game
+	auto vf2_next = [&] {
+		settings v;
+		v.load(vf2_settings);
+		if (v.game.empty()) return;
+		v.game.clear();
+		if (!v.save(vf2_settings)) fprintf(stderr, "Kids: couldn't save %s\n", vf2_settings.c_str());
+	};
+
+	// ---- the player's files ----
+	std::string why;
+	const std::string folder = find_files(s, &why);
+	if (folder.empty()) {
+		fprintf(stderr, "Kids: %s: Virtua Fighter 2 instead\n", why.c_str());
+		message_box(SDL_MESSAGEBOX_INFORMATION, "Virtua Fighter 2", tr::fill(tr::KD_FILES_GONE, { { "folder", copy_to(s) } }));
+		vf2_next();
+		return PLAY_VF2;
+	}
+
+	// ---- the window, the renderer, the board ----
+	auto fail = [&](const std::string &what) {
+		fprintf(stderr, "Kids: %s\n", what.c_str());
+		message_box(SDL_MESSAGEBOX_ERROR, "Virtua Fighter Kids", tr::fill(tr::KD_FAIL, { { "why", what } }));
+	};
+	if (!SDL_Init(SDL_INIT_VIDEO)) { fail(std::string("couldn't start the video: ") + SDL_GetError()); return FAILED; }
+	if (getenv("VF2_TEST_PAD")) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");   // (tests: a hidden window never has the focus)
+	if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) fprintf(stderr, "no gamepads: %s\n", SDL_GetError());
+	load_pad_mappings(s.data, program_folder(), cfg.pad_mappings);
+	give_unknown_sticks();
+	if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) fprintf(stderr, "no sound: %s\n", SDL_GetError());
+	int win_w = 1366, win_h = 768, win_x = 0, win_y = 0;
+	bool win_placed = false;
+	const bool fixed_window = getenv("VF2_WINDOW") && sscanf(getenv("VF2_WINDOW"), "%dx%d", &win_w, &win_h) == 2;
+	if (!fixed_window) {
+		SDL_Rect usable;
+		if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable) && usable.w > 0 && usable.h > 0) {
+			const float k = std::min({ 1.0f, usable.w * 0.9f / win_w, usable.h * 0.9f / win_h });
+			win_w = int(win_w * k); win_h = int(win_h * k);
+		}
+		// as last left, if that's still all on a screen
+		if (cfg.window_w > 0) {
+			int n = 0;
+			SDL_DisplayID *ds = SDL_GetDisplays(&n);
+			for (int i = 0; ds && i < n; i++) {
+				SDL_Rect u;
+				if (SDL_GetDisplayUsableBounds(ds[i], &u) && cfg.window_x >= u.x && cfg.window_y >= u.y &&
+					cfg.window_x + cfg.window_w <= u.x + u.w && cfg.window_y + cfg.window_h <= u.y + u.h) {
+					win_w = cfg.window_w; win_h = cfg.window_h; win_x = cfg.window_x; win_y = cfg.window_y; win_placed = true;
+					break;
+				}
+			}
+			SDL_free(ds);
+		}
+	}
+#ifdef _WIN32
+	static constexpr bool FS_BORDERLESS_DEFAULT = true;
+#else
+	static constexpr bool FS_BORDERLESS_DEFAULT = false;
+#endif
+	auto fs_borderless = [&] { return !cfg.fs_exclusive && (FS_BORDERLESS_DEFAULT || cfg.fs_window); };
+	SDL_PropertiesID wp = SDL_CreateProperties();
+	SDL_SetStringProperty(wp, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Virtua Fighter Kids");
+	SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, win_w);
+	SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, win_h);
+	if (win_placed) {
+		SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_X_NUMBER, win_x);
+		SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_Y_NUMBER, win_y);
+	}
+	SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+		(cfg.fullscreen && !fs_borderless() ? SDL_WINDOW_FULLSCREEN : 0) | (win_placed && cfg.window_max ? SDL_WINDOW_MAXIMIZED : 0) |
+		(hidden ? SDL_WINDOW_HIDDEN : 0));
+	SDL_Window *win = SDL_CreateWindowWithProperties(wp);
+	SDL_DestroyProperties(wp);
+	if (!win) { fail(std::string("couldn't open the window: ") + SDL_GetError()); SDL_Quit(); return FAILED; }
+	SDL_HideCursor();
+	if (!hidden) SDL_RaiseWindow(win);
+	// SDL's "gpu" renderer, whose SDL_GPU device the board's GPU renderer draws on, straight into textures the window
+	// shows (Metal, Vulkan or Direct3D 12); SDL's usual renderer and the picture on the CPU if it won't start
+	SDL_Renderer *ren = nullptr;
+	if (!getenv("SDL_RENDER_DRIVER") && !getenv("VF2_NO_GPU_RENDERER")) {
+#ifdef _WIN32
+		// (Windows: Vulkan first, as VF2's 3D: the board's shaders are SPIR-V and MSL, no DXIL for Direct3D 12 yet)
+		if (!getenv("SDL_GPU_DRIVER") && cfg.graphics == 0) {
+			SDL_SetHint(SDL_HINT_GPU_DRIVER, "vulkan");
+			ren = SDL_CreateRenderer(win, "gpu");
+			fprintf(stderr, "Kids: SDL's gpu renderer on Vulkan: %s\n", ren ? "started" : SDL_GetError());
+			SDL_ResetHint(SDL_HINT_GPU_DRIVER);
+		}
+		if (!ren)
+#endif
+		ren = SDL_CreateRenderer(win, "gpu");
+		if (!ren) fprintf(stderr, "Kids: SDL's gpu renderer: %s (SDL's usual renderer, the picture on the CPU)\n", SDL_GetError());
+	}
+	if (!ren) ren = SDL_CreateRenderer(win, nullptr);
+	if (!ren) { fail(std::string("couldn't start the graphics: ") + SDL_GetError()); SDL_DestroyWindow(win); SDL_Quit(); return FAILED; }
+	if (!SDL_SetRenderVSync(ren, cfg.vsync ? 1 : 0)) fprintf(stderr, "vsync %s: not taken (%s)\n", cfg.vsync ? "on" : "off", SDL_GetError());
+	SDL_SetRenderLogicalPresentation(ren, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+	void *gpu_dev = SDL_GetPointerProperty(SDL_GetRendererProperties(ren), SDL_PROP_RENDERER_GPU_DEVICE_POINTER, nullptr);
+	int aspect_i = cfg.aspect;
+	auto aspect_now = [&] {
+		double a = ASPECTS[aspect_i];
+		if (a <= 0) {
+			int w = 0, h = 0;
+			SDL_GetWindowSizeInPixels(win, &w, &h);
+			a = h > 0 ? std::clamp(double(w) / double(h), 4.0 / 3.0, MAX_ASPECT) : 16.0 / 9.0;
+		}
+		return a;
+	};
+	if (!scale_chosen) {   // (none chosen yet, as VF2's: the scale whose picture is at least as tall as the window's, 4 at most)
+		int w = 0, h = 0;
+		SDL_GetWindowSizeInPixels(win, &w, &h);
+		cfg.scale = std::clamp((h + 447) / 448, 1, DEFAULT_MAX_SCALE);   // (VF Kids' 448 lines at 1x)
+	}
+	picture_options pic;
+	pic.scale = cfg.scale;
+	pic.aspect = aspect_now();
+	std::unique_ptr<board> b = make_vf_kids(folder, gpu_dev, pic, why);
+	if (!b) {
+		fail(why);
+		SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); SDL_Quit();
+		vf2_next();
+		return PLAY_VF2;
+	}
+	board_options opt;
+	opt.aspect = pic.aspect;
+	opt.backdrop_turns = cfg.backdrop_turns;
+	opt.fix_bugs = true;
+	b->set_options(opt);
+	std::mutex opt_mu;
+	std::atomic<bool> opt_changed{ false };
+	auto set_options = [&](const board_options &o) { std::lock_guard<std::mutex> l(opt_mu); opt = o; opt_changed = true; };
+
+	// ---- the sound ----
+	SDL_AudioSpec spec{ SDL_AUDIO_F32, 2, b->sound_rate() };
+	SDL_AudioStream *audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+	if (audio) { SDL_SetAudioStreamGain(audio, hidden ? 0.0f : cfg.volume / 100.0f); SDL_ResumeAudioStreamDevice(audio); }
+	else fprintf(stderr, "no audio: %s\n", SDL_GetError());
+	FILE *wav = getenv("VF2_TEST_WAV") ? fopen(getenv("VF2_TEST_WAV"), "wb") : nullptr;
+	uint32_t wav_bytes = 0;
+	if (wav) write_wav_header(wav, 0);
+	std::atomic<bool> ff{ false };            // (Tab held: flat out, the sound dropped)
+	// VF Kids' own output is quiet: about -48 dBFS at its select and in a fight, as MAME 0.289's (34 dB under VF Remix's
+	// on the same board), so the host raises it by KIDS_LEVEL, as VF2's host raises its own board's (main.cpp's LEVEL),
+	// with a limiter over 0.8 that keeps a loud moment from clipping. VF2_TEST_WAV: the sound as heard.
+	std::vector<float> heard;
+	b->on_sound = [&](const float *lr, int n) {
+		heard.resize(size_t(n) * 2);
+		for (int i = 0; i < 2 * n; i++) {
+			const float x = lr[i] * KIDS_LEVEL, m = std::fabs(x);
+			heard[i] = m <= 0.8f ? x : std::copysign(0.8f + 0.2f * std::tanh((m - 0.8f) / 0.2f), x);
+		}
+		if (wav) { fwrite(heard.data(), sizeof(float), size_t(n) * 2, wav); wav_bytes += uint32_t(n * 8); }
+		if (audio && !ff) SDL_PutAudioStreamData(audio, heard.data(), n * 8);
+	};
+
+	// ---- the machine's thread ----
+	cabinet cab;
+	cab.pc_mode = !cfg.arcade;
+	std::atomic<bool> quit{ false }, stopped{ false }, cycle{ false };
+	std::atomic<double> emu_fps{ 0 };
+	std::atomic<uint64_t> frames_done{ 0 };
+	const int64_t quit_after = getenv("VF2_QUIT_AFTER") ? atoll(getenv("VF2_QUIT_AFTER")) : -1;
+	static const bool input_log = getenv("VF2_TEST_INPUTS") != nullptr;
+	static const bool test_fast = getenv("VF2_TEST_FAST") != nullptr;   // (tests: flat out, as Tab held)
+	std::mutex nv_mu;
+	std::vector<uint8_t> nv_out;              // (the NVRAM handed to the window's thread to save: the autosave, and at the end)
+	bool nv_new = false;
+	std::vector<uint8_t> nv_in;
+	{
+		std::vector<uint8_t> d(0x8000 + 128 + 1);
+		if (FILE *f = fopen(nv_path.c_str(), "rb")) { d.resize(fread(d.data(), 1, d.size(), f)); fclose(f); nv_in = d; }
+	}
+	std::thread machine([&] {
+#ifdef __APPLE__
+		pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);   // (not the efficiency cores)
+#endif
+		std::string w;
+		b->power_on(nv_in, w);
+		std::vector<uint8_t> last_saved = b->nvram();
+		const int ahead = int(b->sound_rate() / b->frame_hz()) * 3 * 8;   // about 3 frames of stereo sound queued
+		double t0 = now_s(), wall0 = now_s();
+		uint64_t f0 = 0, clock_f0 = 0;
+		while (!quit) {
+			if (cycle.exchange(false)) { fprintf(stderr, "Kids: off and on again at frame %llu\n", (unsigned long long)b->frames()); b->power_cycle(); f0 = clock_f0 = 0; t0 = wall0 = now_s(); if (audio) SDL_ClearAudioStream(audio); }
+			if (opt_changed.exchange(false)) { std::lock_guard<std::mutex> l(opt_mu); b->set_options(opt); }
+			if (stopped) { std::this_thread::sleep_for(std::chrono::milliseconds(2)); wall0 = now_s(); clock_f0 = b->frames(); continue; }
+			const bool fast = ff;
+			if (!fast && audio && !hidden && SDL_GetAudioStreamQueued(audio) > ahead) { std::this_thread::sleep_for(std::chrono::microseconds(500)); continue; }
+			if (b->frames_waiting() > 6) { std::this_thread::sleep_for(std::chrono::microseconds(500)); continue; }   // (the picture's behind)
+			// without a sound device (or hidden, for tests): the game's rate by the clock
+			if (!fast && (!audio || hidden)) {
+				const double due = wall0 + double(b->frames() - clock_f0) / b->frame_hz();
+				if (due > now_s()) { std::this_thread::sleep_for(std::chrono::duration<double>(std::min(due - now_s(), 0.01))); continue; }
+			} else { wall0 = now_s(); clock_f0 = b->frames(); }
+			uint8_t in[3];
+			cab.frame(in);
+			if (!script.events.empty() || !script.shots.empty()) {   // (tests: VF2_SCRIPT's inputs for this frame, active low)
+				uint8_t ports[input_script::N_PORTS] = { 0xff, 0xff, 0xff, 0xff };
+				script.apply(b->frames(), ports);
+				for (int i = 0; i < 3; i++) in[i] |= uint8_t(~ports[i]);
+			}
+			if (input_log) {   // (tests: the inputs as they change)
+				static uint32_t was = 0;
+				const uint32_t now = in[0] | in[1] << 8 | in[2] << 16;
+				if (now != was) fprintf(stderr, "test: frame %llu: cabinet %02x, player 1 %02x, player 2 %02x\n", (unsigned long long)b->frames(), in[0], in[1], in[2]);
+				was = now;
+			}
+			b->run_frame(in);
+			frames_done = b->frames();
+			const double t = now_s();
+			if (t - t0 >= 1.0) { emu_fps = double(b->frames() - f0) / (t - t0); t0 = t; f0 = b->frames(); }
+			if (b->frames() % 600 == 0) {   // (the backup saved within ten seconds of changing: a crash keeps it)
+				std::vector<uint8_t> nv = b->nvram();
+				if (nv != last_saved) { std::lock_guard<std::mutex> l(nv_mu); nv_out = nv; nv_new = true; last_saved = std::move(nv); }
+			}
+			if (quit_after >= 0 && int64_t(b->frames()) >= quit_after) { SDL_Event q{}; q.type = SDL_EVENT_QUIT; SDL_PushEvent(&q); stopped = true; }
+		}
+		std::lock_guard<std::mutex> l(nv_mu);
+		nv_out = b->nvram();
+		nv_new = true;
+	});
+	auto save_nvram = [&](bool now) {
+		std::vector<uint8_t> d;
+		{ std::lock_guard<std::mutex> l(nv_mu); if (!nv_new) return; d.swap(nv_out); nv_new = false; }
+		fs::create_directories(kdir, ec);
+		if (!save_blob(nv_path, d.data(), d.size())) fprintf(stderr, "Kids: couldn't save %s\n", nv_path.c_str());
+		(void)now;
+	};
+
+	// ---- the pads ----
+	SDL_Gamepad *pads[2] = { nullptr, nullptr };
+	SDL_Joystick *test_pad = nullptr;   // (VF2_TEST_PAD's, below)
+	auto guid_of = [](SDL_JoystickID id) { char g[64]; SDL_GUIDToString(SDL_GetGamepadGUIDForID(id), g, sizeof g); return std::string(g); };
+	auto open_pads = [&] {   // (each player's chosen pad if it's there, else the next free one: as VF2's)
+		for (auto &pd : pads) if (pd) { SDL_CloseGamepad(pd); pd = nullptr; }
+		give_unknown_sticks();
+		int n = 0;
+		SDL_JoystickID *ids = SDL_GetGamepads(&n);
+		std::vector<bool> used(n, false);
+		if (test_pad) {   // (tests: the virtual pad is player 1's, and no other's taken)
+			for (int i = 0; i < n; i++) if (SDL_GetJoystickFromID(ids[i]) == test_pad) pads[0] = SDL_OpenGamepad(ids[i]);
+			n = 0;
+		}
+		for (int pass = 0; pass < 3; pass++)
+			for (int p = 0; p < 2; p++) {
+				const std::string &c = cfg.ctl[p].pad_choice;
+				if (pads[p] || c == "none") continue;
+				const bool chosen = c != "auto";
+				if ((pass == 0 && !chosen) || (pass == 1 && chosen)) continue;
+				for (int stick = 0; stick < (pass == 0 ? 1 : 2) && !pads[p]; stick++)
+					for (int i = 0; i < n && !pads[p]; i++)
+						if (!used[i] && (pass == 0 ? guid_of(ids[i]) == c : g_stick_guids.count(guid_of(ids[i])) == size_t(stick))) {
+							pads[p] = SDL_OpenGamepad(ids[i]);
+							used[i] = true;
+						}
+			}
+		SDL_free(ids);
+		for (int p = 0; p < 2; p++) if (pads[p]) fprintf(stderr, "player %d: %s\n", p + 1, SDL_GetGamepadName(pads[p]));
+	};
+	// testing: VF2_TEST_PAD="a@600,start@400,...": a virtual pad, each button held 8 frames from that game frame
+	// testing: VF2_TEST_KEYS="1@600,x@700,...": keys held 8 frames from that game frame, as if pressed (SDL's names)
+	struct key_press { SDL_Scancode k; uint64_t at; };
+	std::vector<key_press> key_presses;
+	if (const char *tk = getenv("VF2_TEST_KEYS"))
+		for (std::string all = std::string(tk) + ","; !all.empty(); all.erase(0, all.find(',') + 1)) {
+			const std::string t = all.substr(0, all.find(','));
+			const size_t at = t.find('@');
+			if (at == std::string::npos) continue;
+			const SDL_Scancode k = SDL_GetScancodeFromName(t.substr(0, at).c_str());
+			if (k != SDL_SCANCODE_UNKNOWN) key_presses.push_back({ k, strtoull(t.c_str() + at + 1, nullptr, 10) });
+		}
+	struct pad_press { SDL_GamepadButton b; uint64_t at; };
+	std::vector<pad_press> pad_presses;
+	if (const char *tp = getenv("VF2_TEST_PAD")) {
+		SDL_VirtualJoystickDesc d;
+		SDL_INIT_INTERFACE(&d);
+		d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+		d.naxes = SDL_GAMEPAD_AXIS_COUNT;
+		d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+		d.button_mask = (1u << SDL_GAMEPAD_BUTTON_COUNT) - 1;
+		d.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1;
+		d.name = "VF Kids Test Pad";
+		const SDL_JoystickID id = SDL_AttachVirtualJoystick(&d);
+		test_pad = id ? SDL_OpenJoystick(id) : nullptr;
+		fprintf(stderr, "test: a virtual pad: %s\n", test_pad ? (SDL_IsGamepad(id) ? "a gamepad to SDL" : "not a gamepad to SDL") : SDL_GetError());
+		for (std::string all = std::string(tp) + ","; !all.empty(); all.erase(0, all.find(',') + 1)) {
+			const std::string t = all.substr(0, all.find(','));
+			const size_t at = t.find('@');
+			if (at == std::string::npos) continue;
+			const SDL_GamepadButton bt = SDL_GetGamepadButtonFromString(t.substr(0, at).c_str());
+			if (bt != SDL_GAMEPAD_BUTTON_INVALID) pad_presses.push_back({ bt, strtoull(t.c_str() + at + 1, nullptr, 10) });
+		}
+	}
+	open_pads();
+
+	// ---- the controls, read each pass of the window's thread (main.cpp's read_inputs, the board's bits) ----
+	pad_state pst[2];
+	auto read_controls = [&]() -> hotkey {
+		uint8_t held[3] = { 0, 0, 0 };
+		const bool *ks = SDL_GetKeyboardState(nullptr);
+		if (!key_presses.empty()) {   // (tests: VF2_TEST_KEYS' keys held as well, each 8 frames)
+			static bool test_ks[SDL_SCANCODE_COUNT];
+			int n = 0;
+			const bool *real = SDL_GetKeyboardState(&n);
+			std::copy(real, real + std::min(n, int(SDL_SCANCODE_COUNT)), test_ks);
+			const uint64_t f = frames_done;
+			for (const key_press &t : key_presses) if (f >= t.at && f < t.at + 8) test_ks[t.k] = true;
+			ks = test_ks;
+		}
+		// the cabinet's own keys: 5 and 6 coins (Arcade), F2 test, 9 service
+		if (ks[SDL_SCANCODE_F2]) held[0] |= IN_TEST;
+		if (ks[SDL_SCANCODE_9]) held[0] |= IN_SERVICE;
+		if (!cab.pc_mode) { if (ks[SDL_SCANCODE_5]) held[0] |= IN_COIN1; if (ks[SDL_SCANCODE_6]) held[0] |= IN_COIN2; }
+		auto key = [&](SDL_Scancode k) { return k != SDL_SCANCODE_UNKNOWN && ks[k]; };
+		hotkey hk = hotkey::none;
+		for (int p = 0; p < 2; p++) {
+			const player_controls &c = cfg.ctl[p];
+			pad_state &st = pst[p];
+			auto keys = [&](int a) { return key(c.key[a]) || key(c.key2[a]); };
+			const bool kmenu = keys(C_MENU);
+			if (kmenu && !st.key_menu_was) hk = hotkey::menu;
+			st.key_menu_was = kmenu;
+			for (int a = 0; a < C_START; a++) if (keys(a)) held[1 + p] |= BITS[a];
+			const bool kstart = keys(C_START);
+			if (kstart && !st.key_start_was) cab.start_taps[p]++;
+			st.key_start_was = kstart;
+			const bool kcoin = keys(C_COIN);
+			if (kcoin && !st.key_coin_was) cab.coin_taps[p]++;
+			st.key_coin_was = kcoin;
+			if (SDL_Gamepad *g = pads[p]) {
+				uint8_t &bits = held[1 + p];
+				auto btn = [&](SDL_GamepadButton x) { return SDL_GetGamepadButton(g, x); };
+				const int lx = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTX), ly = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTY), dead = 12000;
+				const bool back = btn(SDL_GAMEPAD_BUTTON_BACK);
+				const bool start = c.pad_either(g, C_START);
+				const int coin_code = c.pad[C_COIN], menu_code = c.pad[C_MENU];
+				const bool pcoin = (coin_code != SDL_GAMEPAD_BUTTON_BACK && player_controls::pad_down(g, coin_code)) || player_controls::pad_down(g, c.pad2[C_COIN]);
+				if (pcoin && !st.coin_was) cab.coin_taps[p]++;
+				st.coin_was = pcoin;
+				const bool pmenu = (menu_code != SDL_GAMEPAD_BUTTON_BACK && player_controls::pad_down(g, menu_code)) || player_controls::pad_down(g, c.pad2[C_MENU]);
+				if (pmenu && !st.menu_was && !back) hk = hotkey::menu;
+				st.menu_was = pmenu;
+				const bool sticks = btn(SDL_GAMEPAD_BUTTON_LEFT_STICK) && btn(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+				if (sticks && !st.sticks_was) hk = hotkey::menu;
+				st.sticks_was = sticks;
+				bool touch_bound = false;
+				for (int a = C_GUARD; a < C_COUNT; a++) touch_bound |= c.pad[a] == SDL_GAMEPAD_BUTTON_TOUCHPAD || c.pad2[a] == SDL_GAMEPAD_BUTTON_TOUCHPAD;
+				const bool touch = !touch_bound && btn(SDL_GAMEPAD_BUTTON_TOUCHPAD);
+				if (touch && !st.touch_was) hk = hotkey::menu;
+				st.touch_was = touch;
+				if (btn(SDL_GAMEPAD_BUTTON_DPAD_UP) || ly < -dead) bits |= IN_UP;
+				if (btn(SDL_GAMEPAD_BUTTON_DPAD_DOWN) || ly > dead) bits |= IN_DOWN;
+				if (btn(SDL_GAMEPAD_BUTTON_DPAD_LEFT) || lx < -dead) bits |= IN_LEFT;
+				if (btn(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || lx > dead) bits |= IN_RIGHT;
+				if (back) {   // View held: hotkeys on Start, LB and RB, not moves
+					const bool pstart = btn(SDL_GAMEPAD_BUTTON_START);
+					static bool lb_was[2], rb_was[2];
+					const bool lb = btn(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER), rb = btn(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+					if (pstart && !st.start_was) { hk = hotkey::menu; st.back_combo = true; }
+					if (lb && !lb_was[p]) { hk = hotkey::scale; st.back_combo = true; }
+					if (rb && !rb_was[p]) { hk = hotkey::aspect; st.back_combo = true; }
+					lb_was[p] = lb; rb_was[p] = rb;
+				} else {
+					for (int a = C_GUARD; a < C_START; a++) if (c.pad_either(g, a)) bits |= BITS[a];
+					if (start && !st.start_was) cab.start_taps[p]++;
+				}
+				if (!back && st.back_was && !st.back_combo) {   // View tapped on its own: whichever of Menu and Coin it's set as
+					if (menu_code == SDL_GAMEPAD_BUTTON_BACK) hk = hotkey::menu;
+					else if (coin_code == SDL_GAMEPAD_BUTTON_BACK) cab.coin_taps[p]++;
+				}
+				if (!back) st.back_combo = false;
+				st.back_was = back;
+				st.start_was = back ? btn(SDL_GAMEPAD_BUTTON_START) : start;
+			}
+		}
+		for (int i = 0; i < 3; i++) cab.held[i] = held[i];
+		return hk;
+	};
+	auto clear_controls = [&] {   // (the menu open: nothing held; the button that closed it isn't a move)
+		for (auto &h : cab.held) h = 0;
+		for (pad_state &st : pst) { st = pad_state{}; st.back_was = st.back_combo = st.start_was = st.menu_was = st.touch_was = st.sticks_was = st.coin_was = true; st.key_start_was = st.key_coin_was = st.key_menu_was = true; }
+	};
+
+	// ---- the picture on screen ----
+	std::vector<std::pair<void *, SDL_Texture *>> wrapped;   // the board's GPU textures as the renderer's
+	uint64_t wrapped_gen = 0;
+	SDL_Texture *cpu_tex = nullptr;                          // (the picture drawn on the CPU)
+	int cpu_w = 0, cpu_h = 0;
+	SDL_Texture *shown = nullptr;
+	auto drop_textures = [&] {
+		for (auto &w : wrapped) SDL_DestroyTexture(w.second);
+		wrapped.clear();
+		if (cpu_tex) { SDL_DestroyTexture(cpu_tex); cpu_tex = nullptr; }
+		shown = nullptr;
+	};
+	auto take_picture = [&] {
+		int w = 0, h = 0;
+		uint64_t gen = 0;
+		if (void *t = b->picture(w, h, gen)) {
+			if (gen != wrapped_gen) { for (auto &x : wrapped) SDL_DestroyTexture(x.second); wrapped.clear(); wrapped_gen = gen; }
+			SDL_Texture *tex = nullptr;
+			for (auto &x : wrapped) if (x.first == t) tex = x.second;
+			if (!tex) {
+				SDL_PropertiesID pr = SDL_CreateProperties();
+				SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_ABGR8888);   // (RGBA8 in memory)
+				SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_STATIC);
+				SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, w);
+				SDL_SetNumberProperty(pr, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, h);
+				SDL_SetPointerProperty(pr, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, t);
+				tex = SDL_CreateTextureWithProperties(ren, pr);
+				SDL_DestroyProperties(pr);
+				if (!tex) { fprintf(stderr, "Kids: the GPU's picture as a texture: %s\n", SDL_GetError()); return; }
+				SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
+				SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
+				wrapped.push_back({ t, tex });
+			}
+			shown = tex;
+		} else if (const std::vector<uint32_t> *px = b->cpu_picture(w, h); px && w > 0 && h > 0) {
+			if (!cpu_tex || cpu_w != w || cpu_h != h) {
+				if (cpu_tex) SDL_DestroyTexture(cpu_tex);
+				cpu_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+				if (cpu_tex) { SDL_SetTextureScaleMode(cpu_tex, SDL_SCALEMODE_LINEAR); SDL_SetTextureBlendMode(cpu_tex, SDL_BLENDMODE_NONE); }
+				cpu_w = w; cpu_h = h;
+			}
+			if (cpu_tex) SDL_UpdateTexture(cpu_tex, nullptr, px->data(), w * 4);
+			shown = cpu_tex;
+		}
+	};
+
+	// ---- the window's state ----
+	bool fs_win_on = false, fs_win_max = false;
+	SDL_Rect fs_win_was{ 0, 0, 0, 0 };
+	auto is_fullscreen = [&] { return fs_win_on || (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0; };
+	auto set_fullscreen = [&](bool on) {   // (main.cpp's: a borderless window over the screen, or the system's own)
+		cfg.fullscreen = on; cfg_dirty = true;
+		SDL_Rect r;
+		if (on && !fs_win_on && fs_borderless() && SDL_GetDisplayBounds(SDL_GetDisplayForWindow(win), &r)) {
+			if (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) { SDL_SetWindowFullscreen(win, false); SDL_SyncWindow(win); }
+			fs_win_max = (SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED) != 0;
+			if (fs_win_max) { SDL_RestoreWindow(win); SDL_SyncWindow(win); }
+			SDL_GetWindowPosition(win, &fs_win_was.x, &fs_win_was.y);
+			SDL_GetWindowSize(win, &fs_win_was.w, &fs_win_was.h);
+			SDL_SetWindowBordered(win, false);
+			SDL_SetWindowPosition(win, r.x, r.y);
+			SDL_SetWindowSize(win, r.w, r.h + 1);
+			fs_win_on = true;
+		} else if (!on && fs_win_on) {
+			SDL_SetWindowBordered(win, true);
+			if (fs_win_was.w > 0) { SDL_SetWindowSize(win, fs_win_was.w, fs_win_was.h); SDL_SetWindowPosition(win, fs_win_was.x, fs_win_was.y); }
+			if (fs_win_max) SDL_MaximizeWindow(win);
+			fs_win_on = false;
+		} else if (!fs_win_on) SDL_SetWindowFullscreen(win, on);
+		SDL_SyncWindow(win);
+	};
+	if (cfg.fullscreen && fs_borderless()) { const bool d = cfg_dirty; set_fullscreen(true); cfg_dirty = d; }
+	auto remember_window = [&] {
+		if (fixed_window || is_fullscreen()) return;
+		const SDL_WindowFlags fl = SDL_GetWindowFlags(win);
+		if (fl & SDL_WINDOW_MINIMIZED) return;
+		const bool mx = (fl & SDL_WINDOW_MAXIMIZED) != 0;
+		int w = cfg.window_w, h = cfg.window_h, x = cfg.window_x, y = cfg.window_y;
+		if (!mx || w <= 0) { SDL_GetWindowSize(win, &w, &h); SDL_GetWindowPosition(win, &x, &y); }
+		if (w <= 0 || h <= 0) return;
+		if (w == cfg.window_w && h == cfg.window_h && x == cfg.window_x && y == cfg.window_y && mx == cfg.window_max) return;
+		cfg.window_w = w; cfg.window_h = h; cfg.window_x = x; cfg.window_y = y; cfg.window_max = mx;
+		cfg_dirty = true;
+	};
+	// a new shape: the picture's (the board's picture side, here) and the game's patches (the machine's)
+	auto apply_aspect = [&] {
+		const double a = aspect_now();
+		if (std::fabs(a - pic.aspect) < 1e-4) return;
+		pic.aspect = a;
+		b->set_picture(pic);
+		board_options o;
+		{ std::lock_guard<std::mutex> l(opt_mu); o = opt; }
+		o.aspect = a;
+		set_options(o);
+	};
+	auto set_scale = [&](int v) { cfg.scale = std::clamp(v, 1, 6); cfg_dirty = true; pic.scale = cfg.scale; b->set_picture(pic); };
+	auto set_shape = [&](int v) { aspect_i = cfg.aspect = (v % N_ASPECTS + N_ASPECTS) % N_ASPECTS; cfg_dirty = true; apply_aspect(); };
+	auto set_backdrop = [&](bool on) {
+		cfg.backdrop_turns = on; cfg_dirty = true;
+		board_options o;
+		{ std::lock_guard<std::mutex> l(opt_mu); o = opt; }
+		o.backdrop_turns = on;
+		set_options(o);
+	};
+
+	// ---- the menu ----
+	game_menu menu;
+	if (!menu.init(win, ren, s.assets)) fprintf(stderr, "menu: couldn't load assets/ui (the game runs without it)\n");
+	menu.set_footer(std::string("Virtua Fighter 2 Recomp ") + VF2_VERSION + (*VF2_DATE ? std::string(" · ") + VF2_DATE : "") + " · Virtua Fighter Kids");
+	bool running = true, paused = false, to_vf2 = false;
+	auto on_off = [](bool v) { return std::string(v ? tr::ON : tr::OFF); };
+	auto wrap = [](int v, int n) { return (v % n + n) % n; };
+	auto back_item = [&] { return menu_item{ tr::BACK, tr::BACK_HELP, {}, {}, [&] { menu.pop(); } }; };
+	auto listed = [](std::initializer_list<std::string> parts) {
+		std::string out;
+		for (const std::string &x : parts) if (!x.empty()) out = out.empty() ? x : tr::fill(tr::LIST_PAIR, { { "a", out }, { "b", x } });
+		return out;
+	};
+	auto power_cycle = [&] { menu.close(); paused = false; cycle = true; };
+	std::function<void()> menus_relabelled;
+	auto language_choice = [&] { tr::choice c; tr::choice_from(cfg.language, c); return c; };
+	auto set_language = [&](tr::choice c) {
+		cfg.language = tr::choice_key(c);
+		cfg_dirty = true;
+		tr::set(tr::resolve(c));
+		menu.set_language();
+		if (menus_relabelled) menus_relabelled();
+	};
+	auto display_page = [&] {
+		menu_page p{ tr::P_DISPLAY, "", {} };
+		p.items.push_back({ tr::D_SHAPE, tr::D_SHAPE_HELP,
+			[&] { return std::string(aspect_i ? ASPECT_NAMES[aspect_i] : tr::D_SHAPE_FIT.c_str()); },
+			[&](int d) { set_shape(aspect_i + d); } });
+		p.items.push_back({ tr::D_FULLSCREEN, tr::D_FULLSCREEN_HELP,
+			[&] { return on_off(is_fullscreen()); }, [&](int) { set_fullscreen(!is_fullscreen()); }, [&] { set_fullscreen(!is_fullscreen()); } });
+#ifdef _WIN32
+		p.items.push_back({ tr::D_FS_MODE, tr::D_FS_MODE_HELP,
+			[&] { return std::string(fs_borderless() ? tr::D_BORDERLESS : tr::D_STANDARD); },
+			[&](int) {
+				const bool was = is_fullscreen();
+				if (was) set_fullscreen(false);
+				cfg.fs_exclusive = fs_borderless(); cfg_dirty = true;
+				if (was) set_fullscreen(true);
+			} });
+#endif
+		p.items.push_back({ tr::D_SCALE, tr::D_SCALE_HELP,
+			[&] { return tr::fill(tr::N_X, { { "n", std::to_string(cfg.scale) } }); },
+			[&](int d) { set_scale(std::clamp(cfg.scale + d, 1, 6)); } });
+		p.items.push_back({ tr::D_BACKDROP, tr::D_BACKDROP_HELP,
+			[&] { return std::string(cfg.backdrop_turns ? tr::D_BACKDROP_CAMERA : tr::D_BACKDROP_ARCADE); },
+			[&](int) { set_backdrop(!cfg.backdrop_turns); }, [&] { set_backdrop(!cfg.backdrop_turns); } });
+		p.items.push_back({ tr::D_VSYNC, tr::D_VSYNC_HELP,
+			[&] { return on_off(cfg.vsync); },
+			[&](int) { cfg.vsync = !cfg.vsync; cfg_dirty = true; SDL_SetRenderVSync(ren, cfg.vsync ? 1 : 0); } });
+		p.items.push_back({ tr::D_SHOW_FPS, tr::D_SHOW_FPS_HELP,
+			[&] { return on_off(cfg.show_fps); }, [&](int) { cfg.show_fps = !cfg.show_fps; cfg_dirty = true; } });
+		p.items.push_back(back_item());
+		return p;
+	};
+	auto sound_page = [&] {
+		menu_page p{ tr::P_SOUND, "", {} };
+		p.items.push_back({ tr::S_VOLUME, tr::S_VOLUME_HELP,
+			[&] { return tr::fill(tr::N_PERCENT, { { "n", std::to_string(cfg.volume) } }); },
+			[&](int d) {
+				cfg.volume = std::clamp(cfg.volume + 10 * d, 0, 100); cfg_dirty = true;
+				if (audio && !hidden) SDL_SetAudioStreamGain(audio, cfg.volume / 100.0f);
+			} });
+		p.items.push_back(back_item());
+		return p;
+	};
+	auto game_page = [&] {
+		menu_page p{ tr::P_GAME, "", {} };
+		// Version: back to Virtua Fighter, asked first (the program starts again)
+		auto ask = [&] {
+			menu_page q{ tr::fill(tr::G_SWITCH_Q, { { "game", "Virtua Fighter 2" } }), "", {} };
+			q.items.push_back({ tr::G_SWITCH_RESTART, tr::fill(tr::G_SWITCH_RESTART_HELP, { { "game", "Virtua Fighter 2" } }), {}, {},
+				[&] { fprintf(stderr, "Game > Version: Virtua Fighter 2, the game starts again\n"); to_vf2 = true; running = false; } });
+			q.items.push_back({ tr::CANCEL, tr::fill(tr::G_STAY_IN, { { "game", "Virtua Fighter Kids" } }), {}, {}, [&] { menu.pop(); } });
+			q.start = 1;
+			menu.push(q);
+		};
+		p.items.push_back({ tr::G_VERSION, tr::G_VERSION_HELP, [] { return std::string("Virtua Fighter Kids"); }, [ask](int) { ask(); }, ask });
+		p.items.push_back({ tr::G_LANGUAGE, tr::G_LANGUAGE_HELP,
+			[&] {
+				const tr::choice c = language_choice();
+				return c.automatic() ? tr::fill(tr::LANG_AUTO_IS, { { "lang", tr::info(tr::system()).name } }) : tr::choice_name(c);
+			},
+			[&](int d) { set_language(tr::step(language_choice(), d)); } });
+		p.items.push_back({ tr::G_PLAY_STYLE, tr::KD_PLAY_STYLE_HELP,
+			[&] { return std::string(cfg.arcade ? tr::G_ARCADE : tr::G_PC); },
+			[&](int) { cfg.arcade = !cfg.arcade; cab.pc_mode = !cfg.arcade; cfg_dirty = true; } });
+		p.items.push_back({ tr::A_SERVICE, tr::KD_SERVICE_HELP, {}, {}, [&] { menu.close(); cab.test_taps++; } });
+		p.items.push_back({ tr::G_RESET, tr::G_RESET_HELP, {}, {}, power_cycle });
+		// (log.txt is the program's, read before either game starts: VF2's settings.ini holds it)
+		auto toggle_log = [&] {
+			cfg.log = !cfg.log; cfg_dirty = true;
+			settings v;
+			v.load(vf2_settings);
+			v.log = cfg.log;
+			if (!v.save(vf2_settings)) fprintf(stderr, "Kids: couldn't save %s\n", vf2_settings.c_str());
+		};
+		p.items.push_back({ tr::G_LOG, tr::G_LOG_HELP, [&] { return on_off(cfg.log); }, [toggle_log](int) { toggle_log(); }, toggle_log });
+		p.items.push_back(back_item());
+		return p;
+	};
+	// ---- Controls: each player's pad, keys and pad buttons (as VF2's, without Set up buttons and Swap pads) ----
+	auto key_name = [](SDL_Scancode k) { return std::string(k ? SDL_GetScancodeName(k) : "-"); };
+	auto control_name = [](int a) -> std::string {
+		static const tr::text names[C_COUNT] = { tr::CTL_UP, tr::CTL_DOWN, tr::CTL_LEFT, tr::CTL_RIGHT, tr::CTL_GUARD, tr::CTL_PUNCH, tr::CTL_KICK,
+			tr::CTL_GUARD_PUNCH, tr::CTL_PUNCH_KICK, tr::CTL_GUARD_KICK, tr::CTL_ALL_THREE, tr::CTL_START, tr::CTL_COIN, tr::CTL_MENU };
+		return a >= 0 && a < C_COUNT ? std::string(names[a]) : std::string();
+	};
+	auto pad_label = [](int code) -> std::string {
+		switch (code) {
+		case SDL_GAMEPAD_BUTTON_LEFT_STICK: return tr::PAD_LEFT_STICK;
+		case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return tr::PAD_RIGHT_STICK;
+		case SDL_GAMEPAD_BUTTON_TOUCHPAD: return tr::PAD_TOUCHPAD;
+		case SDL_GAMEPAD_BUTTON_DPAD_UP: return tr::PAD_DPAD_UP;
+		case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return tr::PAD_DPAD_DOWN;
+		case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return tr::PAD_DPAD_LEFT;
+		case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return tr::PAD_DPAD_RIGHT;
+		default: return player_controls::pad_label(code);
+		}
+	};
+	auto pad_name = [&](int p) {
+		const std::string &c = cfg.ctl[p].pad_choice;
+		const char *nm = pads[p] ? SDL_GetGamepadName(pads[p]) : nullptr;
+		std::string now = pads[p] ? (nm && *nm ? nm : tr::CTL_GAMEPAD.c_str()) : "";
+		if (c == "none") return std::string(tr::CTL_NONE);
+		if (c == "auto") return now.empty() ? std::string(tr::CTL_ANY_PAD_NONE) : tr::fill(tr::CTL_ANY_PAD, { { "pad", now } });
+		return now.empty() ? std::string(tr::CTL_CHOSEN_PAD_GONE) : now;
+	};
+	auto cycle_pad = [&](int p, int d) {
+		std::vector<std::string> opts = { "auto" };
+		int n = 0;
+		SDL_JoystickID *ids = SDL_GetGamepads(&n);
+		for (int i = 0; i < n; i++) opts.push_back(guid_of(ids[i]));
+		SDL_free(ids);
+		opts.push_back("none");
+		auto it = std::find(opts.begin(), opts.end(), cfg.ctl[p].pad_choice);
+		const int i = it == opts.end() ? 0 : int(it - opts.begin());
+		cfg.ctl[p].pad_choice = opts[wrap(i + d, int(opts.size()))];
+		if (cfg.ctl[p].pad_choice != "auto" && cfg.ctl[p].pad_choice != "none" && cfg.ctl[1 - p].pad_choice == cfg.ctl[p].pad_choice)
+			cfg.ctl[1 - p].pad_choice = "auto";
+		cfg_dirty = true;
+		open_pads();
+	};
+	auto key_of = [&](int p, int slot, int a) -> SDL_Scancode & { return slot ? cfg.ctl[p].key2[a] : cfg.ctl[p].key[a]; };
+	auto pad_of = [&](int p, int slot, int a) -> int & { return slot ? cfg.ctl[p].pad2[a] : cfg.ctl[p].pad[a]; };
+	std::function<menu_page(int, int, bool)> keys_page = [&](int p, int slot, bool combos) {
+		menu_page pg{ combos ? tr::CTL_COMBOS : slot ? (p ? tr::P_P2_KEYBOARD2 : tr::P_P1_KEYBOARD2) : (p ? tr::P_P2_KEYBOARD : tr::P_P1_KEYBOARD), "", {} };
+		for (int a = 0; a < C_COUNT; a++) {
+			const bool combo = a >= C_GUARD_PUNCH && a <= C_ALL_THREE;
+			if (!combos && a == C_GUARD_PUNCH)
+				pg.items.push_back({ tr::CTL_COMBOS, tr::fill(tr::CTL_COMBOS_HELP, { { "list", listed({ control_name(C_GUARD_PUNCH), control_name(C_PUNCH_KICK), control_name(C_GUARD_KICK), control_name(C_ALL_THREE) }) } }),
+					{}, {}, [&, p, slot] { menu.push(keys_page(p, slot, true)); } });
+			if (combo != combos) continue;
+			pg.items.push_back({ control_name(a), a == C_COIN ? tr::CTL_KEY_HELP_COIN : a == C_MENU ? tr::CTL_KEY_HELP_MENU : tr::CTL_KEY_HELP,
+				[&, p, slot, a] { return key_name(key_of(p, slot, a)); }, {},
+				[&, p, slot, a] {
+					menu.capture(tr::fill(p ? tr::CTL_PRESS_KEY_P2 : tr::CTL_PRESS_KEY_P1, { { "control", control_name(a) } }),
+						[&, p, slot, a](const SDL_Event &e) {
+							if (e.type != SDL_EVENT_KEY_DOWN) return false;
+							const SDL_Scancode k = e.key.scancode == SDL_SCANCODE_BACKSPACE || e.key.scancode == SDL_SCANCODE_DELETE ? SDL_SCANCODE_UNKNOWN : e.key.scancode;
+							static const SDL_Scancode RESERVED[] = { SDL_SCANCODE_P, SDL_SCANCODE_TAB, SDL_SCANCODE_F2, SDL_SCANCODE_F3, SDL_SCANCODE_F5,
+								SDL_SCANCODE_F6, SDL_SCANCODE_F11, SDL_SCANCODE_F12, SDL_SCANCODE_5, SDL_SCANCODE_6, SDL_SCANCODE_9 };
+							for (SDL_Scancode r : RESERVED) if (k == r) return false;
+							if (k) for (auto &c : cfg.ctl) { for (auto &x : c.key) if (x == k) x = SDL_SCANCODE_UNKNOWN; for (auto &x : c.key2) if (x == k) x = SDL_SCANCODE_UNKNOWN; }
+							key_of(p, slot, a) = k;
+							cfg_dirty = true;
+							return true;
+						});
+				}, false, [&, p, slot, a] { key_of(p, slot, a) = SDL_SCANCODE_UNKNOWN; cfg_dirty = true; } });
+		}
+		pg.items.push_back(back_item());
+		return pg;
+	};
+	auto pad_buttons_page = [&](int p, int slot) {
+		menu_page pg{ slot ? (p ? tr::P_P2_PAD2 : tr::P_P1_PAD2) : (p ? tr::P_P2_PAD : tr::P_P1_PAD), "", {} };
+		for (int a = C_GUARD; a < C_COUNT; a++)
+			pg.items.push_back({ control_name(a), a == C_COIN ? tr::CTL_PADB_HELP_COIN : a == C_MENU ? tr::CTL_PADB_HELP_MENU : tr::CTL_PADB_HELP,
+				[&, p, slot, a] { return pad_label(pad_of(p, slot, a)); }, {},
+				[&, p, slot, a] {
+					menu.capture(tr::fill(a >= C_COIN && !slot ? (p ? tr::CTL_PRESS_PAD_P2 : tr::CTL_PRESS_PAD_P1) : (p ? tr::CTL_PRESS_PAD_VIEW_P2 : tr::CTL_PRESS_PAD_VIEW_P1), { { "control", control_name(a) } }),
+						[&, p, slot, a](const SDL_Event &e) {
+							int code = PAD_NONE;
+							if (e.type == SDL_EVENT_KEY_DOWN) {
+								if (e.key.scancode != SDL_SCANCODE_DELETE && e.key.scancode != SDL_SCANCODE_BACKSPACE) return false;
+								pad_of(p, slot, a) = PAD_NONE;
+								cfg_dirty = true;
+								return true;
+							}
+							if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+								if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && (a < C_COIN || slot)) return true;   // (View is the menu's)
+								code = e.gbutton.button;
+							} else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && e.gaxis.value > 16000 &&
+									   (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER))
+								code = e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? PAD_LT : PAD_RT;
+							else return false;
+							for (int k = C_GUARD; k < C_COUNT; k++) { if (cfg.ctl[p].pad[k] == code) cfg.ctl[p].pad[k] = PAD_NONE; if (cfg.ctl[p].pad2[k] == code) cfg.ctl[p].pad2[k] = PAD_NONE; }
+							pad_of(p, slot, a) = code;
+							cfg_dirty = true;
+							return true;
+						});
+				}, false, [&, p, slot, a] { pad_of(p, slot, a) = PAD_NONE; cfg_dirty = true; } });
+		pg.items.push_back(back_item());
+		return pg;
+	};
+	auto player_page = [&](int p) {
+		menu_page pg{ p ? tr::P_PLAYER_2 : tr::P_PLAYER_1, "", {} };
+		pg.items.push_back({ tr::CTL_PAD, tr::CTL_PAD_HELP, [&, p] { return pad_name(p); }, [&, p](int d) { cycle_pad(p, d); } });
+		pg.items.push_back({ tr::CTL_KEYBOARD, tr::CTL_KEYBOARD_HELP, {}, {}, [&, p] { menu.push(keys_page(p, 0, false)); } });
+		pg.items.push_back({ tr::CTL_PAD_BUTTONS, tr::CTL_PAD_BUTTONS_HELP, {}, {}, [&, p] { menu.push(pad_buttons_page(p, 0)); } });
+		pg.items.push_back({ tr::CTL_KEYBOARD2, tr::CTL_KEYBOARD2_HELP, {}, {}, [&, p] { menu.push(keys_page(p, 1, false)); } });
+		pg.items.push_back({ tr::CTL_PAD_BUTTONS2, tr::CTL_PAD_BUTTONS2_HELP, {}, {}, [&, p] { menu.push(pad_buttons_page(p, 1)); } });
+		pg.items.push_back({ tr::CTL_RESET, tr::CTL_RESET_HELP, {}, {}, [&, p] {
+			const std::string pc = cfg.ctl[p].pad_choice;
+			cfg.ctl[p] = player_controls::defaults(p);
+			cfg.ctl[p].pad_choice = pc;
+			cfg_dirty = true;
+			menu.refresh();
+		} });
+		pg.items.push_back(back_item());
+		return pg;
+	};
+	auto controls_page = [&] {
+		menu_page pg{ tr::P_CONTROLS, "", {} };
+		pg.items.push_back({ tr::P_PLAYER_1, tr::CTL_P1_HELP, [&] { return pad_name(0); }, {}, [&] { menu.push(player_page(0)); } });
+		pg.items.push_back({ tr::P_PLAYER_2, tr::CTL_P2_HELP, [&] { return pad_name(1); }, {}, [&] { menu.push(player_page(1)); } });
+		pg.items.push_back(back_item());
+		return pg;
+	};
+	auto main_page = [&] {
+		menu_page p{ "", "", {} };
+		p.items.push_back({ tr::M_RESUME, tr::M_RESUME_HELP, {}, {}, [&] { menu.close(); } });
+		p.items.push_back({ tr::P_DISPLAY, tr::KD_DISPLAY_HELP, {}, {}, [&] { menu.push(display_page()); } });
+		p.items.push_back({ tr::P_SOUND, tr::KD_SOUND_HELP, {}, {}, [&] { menu.push(sound_page()); } });
+		p.items.push_back({ tr::P_GAME, tr::KD_GAME_HELP, {}, {}, [&] { menu.push(game_page()); } });
+		p.items.push_back({ tr::P_CONTROLS, tr::M_CONTROLS_HELP, {}, {}, [&] { menu.push(controls_page()); } });
+		p.items.push_back({ tr::M_QUIT, tr::M_QUIT_HELP, {}, {}, [&] { running = false; } });
+		return p;
+	};
+	menus_relabelled = [&] {   // (Game > Language: the menus made again in it, Language selected)
+		const int row = menu.selected();
+		menu.set_title(tr::TITLE_PAUSED);
+		menu.open(main_page());
+		menu.select_row(3);
+		menu.push(game_page());
+		menu.select_row(row);
+	};
+	auto open_menu = [&] { menu.set_title(tr::TITLE_PAUSED); if (menu.ready() && !menu.is_open()) menu.open(main_page()); };
+
+	// ---- testing ----
+	std::vector<std::string> test_keys;
+	if (const char *k = getenv("VF2_MENU_KEYS"))
+		for (std::string t, all = std::string(k) + ","; !all.empty(); all.erase(0, all.find(',') + 1))
+			if (!(t = all.substr(0, all.find(','))).empty()) test_keys.push_back(t);
+	std::vector<std::pair<uint64_t, std::string>> shots;   // (VF2_KIDS_SHOT_AT=f:file.png,f:file.png...)
+	if (const char *sa = getenv("VF2_KIDS_SHOT_AT"))
+		for (std::string all = std::string(sa) + ","; !all.empty(); all.erase(0, all.find(',') + 1)) {
+			const std::string t = all.substr(0, all.find(','));
+			if (const size_t c = t.find(':'); c != std::string::npos) shots.push_back({ strtoull(t.c_str(), nullptr, 10), t.substr(c + 1) });
+		}
+	for (const auto &[f, name] : script.shots) shots.push_back({ f, "build/kids_" + name + ".png" });   // (VF2_SCRIPT's shots)
+	std::stable_sort(shots.begin(), shots.end(), [](const auto &x, const auto &y) { return x.first < y.first; });
+	static const bool fps_log = getenv("VF2_KIDS_FPS") != nullptr;
+
+	// ---- the loop ----
+	fprintf(stderr, "Kids: %dx, %s, renderer %s, backdrop %s\n", cfg.scale, aspect_i ? ASPECT_NAMES[aspect_i] : "fit", SDL_GetRendererName(ren),
+	        cfg.backdrop_turns ? "turns with the camera" : "as the arcade");
+	int64_t pass = 0;
+	uint64_t pictures = 0, pictures0 = 0;
+	double fps_t = now_s(), title_t = now_s();
+	bool window_moved = false;
+	uint64_t next_save = SDL_GetTicksNS() + 60000000000ull;
+	while (running) {
+		pass++;
+		if (pass >= 30 && (pass - 30) % 6 == 0 && size_t((pass - 30) / 6) < test_keys.size()) {
+			static const std::map<std::string, SDL_Scancode> names = {
+				{ "esc", SDL_SCANCODE_ESCAPE }, { "up", SDL_SCANCODE_UP }, { "down", SDL_SCANCODE_DOWN },
+				{ "left", SDL_SCANCODE_LEFT }, { "right", SDL_SCANCODE_RIGHT }, { "enter", SDL_SCANCODE_RETURN } };
+			const std::string &name = test_keys[(pass - 30) / 6];
+			auto it = names.find(name);
+			const SDL_Scancode sc = it != names.end() ? it->second : SDL_GetScancodeFromName(name.c_str());
+			if (sc != SDL_SCANCODE_UNKNOWN) {
+				SDL_Event k{};
+				k.type = SDL_EVENT_KEY_DOWN;
+				k.key.scancode = sc;
+				k.key.key = SDL_GetKeyFromScancode(sc, SDL_KMOD_NONE, true);
+				k.key.down = true;
+				SDL_PushEvent(&k);
+			}
+		}
+		if (test_pad) {
+			bool down[SDL_GAMEPAD_BUTTON_COUNT] = {};
+			const uint64_t f = frames_done;
+			for (const pad_press &t : pad_presses) down[t.b] |= f >= t.at && f < t.at + 8;
+			for (int k = 0; k < SDL_GAMEPAD_BUTTON_COUNT; k++) SDL_SetJoystickVirtualButton(test_pad, k, down[k]);
+		}
+		if (window_moved) { window_moved = false; remember_window(); }
+		const bool menu_was_open = menu.is_open();
+		SDL_Event e;
+		while (SDL_PollEvent(&e)) {
+			if (e.type == SDL_EVENT_QUIT) running = false;
+			if (e.type == SDL_EVENT_WINDOW_MOVED || e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_MAXIMIZED || e.type == SDL_EVENT_WINDOW_RESTORED)
+				window_moved = true;
+			if ((e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || e.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) && !fs_win_on &&
+				cfg.fullscreen != (e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN)) { cfg.fullscreen = e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN; cfg_dirty = true; }
+			if (e.type == SDL_EVENT_JOYSTICK_ADDED) give_unknown_sticks();
+			else if (e.type == SDL_EVENT_RENDER_DEVICE_RESET) drop_textures();   // (made again as they're shown)
+			else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && menu.is_open() && !menu.capturing()
+					 && (e.key.scancode == SDL_SCANCODE_F11 || (e.key.scancode == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT))))
+				set_fullscreen(!is_fullscreen());
+			else if (menu.handle_event(e)) continue;
+			else if (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED) open_pads();
+			else if (e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED && ASPECTS[aspect_i] <= 0) apply_aspect();
+			else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+				const SDL_Scancode k = e.key.scancode;
+				if (k == SDL_SCANCODE_ESCAPE) open_menu();
+				else if (k == SDL_SCANCODE_P) paused = !paused;
+				else if (k == SDL_SCANCODE_F3) power_cycle();
+				else if (k == SDL_SCANCODE_F5) set_scale(cfg.scale % 6 + 1);
+				else if (k == SDL_SCANCODE_F6) set_shape(aspect_i + 1);
+				else if (k == SDL_SCANCODE_F11 || (k == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT))) set_fullscreen(!is_fullscreen());
+				else if (k == SDL_SCANCODE_F12) {   // the picture as drawn, into Screenshots in the data folder (numbered)
+					int w = 0, h = 0;
+					const std::vector<uint32_t> px = b->read_picture(w, h);
+					const std::string shots = s.data + "/Screenshots";
+					fs::create_directories(shots, ec);
+					static int shot = 0;
+					char name[64];
+					do snprintf(name, sizeof name, "/vfkids_%04d.png", ++shot);
+					while (fs::exists(shots + name, ec) && shot < 9999);
+					if (w > 0 && write_png((shots + name).c_str(), px.data(), w, h)) fprintf(stderr, "saved %s%s (%dx%d)\n", shots.c_str(), name, w, h);
+				}
+			}
+		}
+		// the menu (and P) stop the game and its sound
+		const bool stop = menu.is_open() || paused;
+		if (stop != stopped) {
+			stopped = stop;
+			if (audio) { if (stop) SDL_PauseAudioStreamDevice(audio); else SDL_ResumeAudioStreamDevice(audio); }
+		}
+		if (menu.is_open() != menu_was_open && !menu.is_open()) {
+			clear_controls();
+			if (cfg_dirty && quit_after < 0 && cfg.save(settings_path)) cfg_dirty = false;   // (settings saved as the menu closes)
+		}
+		if (!menu.is_open()) {
+			switch (read_controls()) {
+			case hotkey::menu: open_menu(); clear_controls(); break;
+			case hotkey::scale: set_scale(cfg.scale % 4 + 1); break;
+			case hotkey::aspect: set_shape(aspect_i + 1); break;
+			case hotkey::none: break;
+			}
+			ff = SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_TAB] || test_fast;
+		} else for (auto &h : cab.held) h = 0;
+
+		// the frames run since the last pass: drawn, the newest shown
+		if (b->draw(true)) { pictures++; take_picture(); }
+		else if (!shown) take_picture();
+		if (static uint64_t reset_at = getenv("VF2_TEST_RESET_AT") ? strtoull(getenv("VF2_TEST_RESET_AT"), nullptr, 10) : 0; reset_at && frames_done >= reset_at) {
+			fprintf(stderr, "test: frame %llu: reset (F3)\n", (unsigned long long)frames_done.load());
+			reset_at = 0;
+			power_cycle();
+		}
+		if (!shots.empty() && frames_done >= shots.front().first) {
+			int w = 0, h = 0;
+			const std::vector<uint32_t> px = b->read_picture(w, h);
+			if (w > 0 && write_png(shots.front().second.c_str(), px.data(), w, h)) fprintf(stderr, "test: frame %llu's picture to %s (%dx%d)\n", (unsigned long long)frames_done.load(), shots.front().second.c_str(), w, h);
+			shots.erase(shots.begin());
+		}
+		SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+		SDL_RenderClear(ren);
+		if (shown) {
+			int ww = 0, wh = 0;
+			SDL_GetCurrentRenderOutputSize(ren, &ww, &wh);
+			// the arcade monitor's shape (wider with widescreen), whatever the pixel counts
+			float w = float(ww), h = w / float(pic.aspect);
+			if (h > wh) { h = float(wh); w = h * float(pic.aspect); }
+			const SDL_FRect dst{ std::round((ww - w) / 2), std::round((wh - h) / 2), std::round(w), std::round(h) };
+			SDL_RenderTexture(ren, shown, nullptr, &dst);
+		}
+		const double t = now_s();
+		if (t - fps_t >= 1.0) {
+			const double shown_fps = double(pictures - pictures0) / (t - fps_t);
+			char f[64];
+			snprintf(f, sizeof f, "%.0f FPS", shown_fps);
+			menu.set_fps(cfg.show_fps ? std::string(f) : std::string());
+			if (fps_log) fprintf(stderr, "Kids: %.1f frames a second run, %.1f pictures shown, %dx, %s\n", emu_fps.load(), shown_fps, cfg.scale, aspect_i ? ASPECT_NAMES[aspect_i] : "fit");
+			fps_t = t; pictures0 = pictures;
+		}
+		if (t - title_t >= 1.0 && cfg.timings) {
+			char title[128];
+			snprintf(title, sizeof title, "Virtua Fighter Kids  %dx  %s  %.1f fps", cfg.scale, ASPECT_NAMES[aspect_i], emu_fps.load());
+			SDL_SetWindowTitle(win, title);
+			title_t = t;
+		}
+		menu.render(true);
+		SDL_RenderPresent(ren);
+		if (hidden) SDL_DelayNS(4000000);   // (tests: a hidden window doesn't wait for the screen)
+		if (SDL_GetTicksNS() >= next_save) { next_save = SDL_GetTicksNS() + 60000000000ull; if (quit_after < 0) save_nvram(false); }
+	}
+
+	// ---- the end: the machine stopped, its NVRAM and the settings saved ----
+	quit = true;
+	machine.join();
+	fprintf(stderr, "Kids: stopped at frame %llu (%.1f frames a second at the end)\n", (unsigned long long)b->frames(), emu_fps.load());
+	if (wav) { write_wav_header(wav, wav_bytes); fclose(wav); }
+	remember_window();
+	const bool save = quit_after < 0 || getenv("VF2_TEST_SAVES");   // (test runs leave the saves and settings alone, as VF2's)
+	if (save) {
+		save_nvram(true);
+		if (cfg_dirty || !fs::is_regular_file(settings_path, ec)) { cfg.aspect = aspect_i; fs::create_directories(kdir, ec); cfg.save(settings_path); }
+	}
+	drop_textures();
+	b.reset();                           // (its GPU renderer before the renderer's device goes)
+	if (test_pad) SDL_CloseJoystick(test_pad);
+	for (auto &pd : pads) if (pd) SDL_CloseGamepad(pd);
+	if (audio) SDL_DestroyAudioStream(audio);
+	SDL_DestroyRenderer(ren);
+	SDL_DestroyWindow(win);
+	SDL_Quit();
+	if (to_vf2) {
+		vf2_next();
+		if (!relaunch(s.argc, s.argv)) message_box(SDL_MESSAGEBOX_INFORMATION, "Virtua Fighter 2", tr::G_START_AGAIN);
+	}
+	return QUIT;
+}
+
+} // namespace kids

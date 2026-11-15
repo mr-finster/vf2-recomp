@@ -145,10 +145,14 @@ $(call objs,$(STV_SCSP)) $(OBJ)/$(STV)/sound/scsp_port.o: CXXFLAGS += -I$(STV)/s
 $(call objs,$(STV_SCUDSP)) $(OBJ)/$(STV)/machine/scudsp_port.o: CXXFLAGS += -I$(STV)/machine/scudsp_shim -I$(STV_TP)/scudsp \
 	-Dcpu_device=stv_scudsp_cpu_device -Ddevice_t=stv_scudsp_device_t
 $(OBJ)/$(STV)/video/gpu/gpu_render.o: CXXFLAGS += $(SDL_CFLAGS)
+KIDS_SRC = src/host/kids.cpp src/host/stv_board.cpp
+KIDS_OBJ = $(call objs,$(KIDS_SRC)) $(STV_OBJ)
+$(OBJ)/src/host/kids.o $(OBJ)/src/host/stv_board.o: CXXFLAGS += $(SDL_CFLAGS) $(RML_CFLAGS) -I$(OBJ)
+$(OBJ)/src/host/kids.o: $(OBJ)/version.h
 stv: $(STV_OBJ)
 .PHONY: stv
 
-$(BIN)/vf2: $(call objs,src/host/main.cpp src/host/menu.cpp src/host/online.cpp src/host/online_room.cpp src/host/i18n.cpp src/host/text.cpp src/host/links.cpp src/host/vf2_netplay.cpp $(NET_SRC) src/host/sysinfo.cpp src/host/d3d11_map.cpp src/host/stb_image_impl.cpp $(MACHINE) $(HOST) $(CORE) $(GEN_NONE) $(M68000) $(RML_SRC)) $(SLJIT_OBJ) $(GPU3D_OBJ)
+$(BIN)/vf2: $(call objs,src/host/main.cpp src/host/menu.cpp src/host/online.cpp src/host/online_room.cpp src/host/i18n.cpp src/host/text.cpp src/host/links.cpp src/host/vf2_netplay.cpp $(NET_SRC) src/host/sysinfo.cpp src/host/d3d11_map.cpp src/host/stb_image_impl.cpp $(MACHINE) $(HOST) $(CORE) $(GEN_NONE) $(M68000) $(RML_SRC)) $(KIDS_OBJ) $(SLJIT_OBJ) $(GPU3D_OBJ)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $^ -o $@ $(LDLIBS) $(SDL_LIBS) $(FT_LIBS) $(GPU3D_LIBS)
 
