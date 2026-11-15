@@ -413,11 +413,13 @@ struct settings
 	// Game > Version: the game the next start plays, "" Virtua Fighter 2, "kids" Virtua Fighter Kids (--game picks one
 	// run's). VF2's settings.ini only; written only when it's Kids, so VF2's file is as before otherwise
 	std::string game;
-	bool backdrop_turns = true;   // (Kids' settings.ini) Display > Backdrop: the scenery turns with the camera; off, as the arcade
-	bool crisp_3d = true;   // (Kids' settings.ini) Display > 3D models: Crisp, from the game's own 3D (perspective-correct,
+	// Virtua Fighter Kids' own rows, in the same settings.ini (Kids shares VF2's, as VF3's Team Battle shares VF3's; VF2
+	// keeps them as they are). Everything else is the same setting in both games.
+	bool backdrop_turns = true;   // (Kids) Display > Backdrop: the scenery turns with the camera; off, as the arcade
+	bool crisp_3d = true;   // (Kids) Display > 3D models: Crisp, from the game's own 3D (perspective-correct,
 	                        // sub-pixel); off (Arcade), each polygon as the ST-V's VDP1 drew it. (Smooth motion: smooth_motion)
-	bool edge_aa = true;    // (Kids' settings.ini) Display > Quality > Antialiasing: Low, the 3D's edges smoothed after drawing; or off
-	bool sharp_texels = true;   // (Kids' settings.ini) Display > Quality > Texels: Smooth, their edges anti-aliased; or Arcade
+	bool sharp_texels = true;   // (Kids) Display > Quality > Texels: Smooth, their edges anti-aliased; or Arcade
+	int kids_window_scale = -1;   // (Kids) Display > Window size in Kids' own 448 lines (window_scale is VF2's 384); -1 none yet
 
 	void load(const std::string &path)
 	{
@@ -518,7 +520,7 @@ struct settings
 		if (auto it = kv.find("game"); it != kv.end()) game = trimmed(it->second) == "kids" ? "kids" : "";
 		flag("backdrop_turns", backdrop_turns);
 		flag("crisp_3d", crisp_3d);
-		flag("edge_aa", edge_aa);
+		num("kids_window_scale", kids_window_scale, 0, 16);
 		flag("sharp_texels", sharp_texels);
 		flag("random_opponents", random_cpu);
 		num("infinite_energy", infinite_energy, 0, 3);
@@ -649,7 +651,7 @@ struct settings
 		if (!game.empty()) fprintf(f, "game = %s\n", game.c_str());
 		if (!backdrop_turns) fprintf(f, "backdrop_turns = 0\n");
 		if (!crisp_3d) fprintf(f, "crisp_3d = 0\n");
-		if (!edge_aa) fprintf(f, "edge_aa = 0\n");
+		if (kids_window_scale >= 0) fprintf(f, "kids_window_scale = %d\n", kids_window_scale);
 		if (!sharp_texels) fprintf(f, "sharp_texels = 0\n");
 		fprintf(f, "online_name = %s\nonline_delay = %d\nonline_connection = %d\nonline_port = %d\n", online.name.c_str(), online.delay,
 				online.show_connection, online.port);

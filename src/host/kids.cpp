@@ -197,30 +197,30 @@ int run(const start &s)
 	std::error_code ec;
 	const double t_launch = now_s();   // (the boot's and the first picture's times, from here)
 	const bool hidden = getenv("VF2_HIDDEN") != nullptr;
-	const std::string kdir = (fs::path(s.data) / "kids").string();   // Kids' own settings and saves
-	const std::string settings_path = kdir + "/settings.ini", vf2_settings = s.data + "/settings.ini";
+	const std::string kdir = (fs::path(s.data) / "kids").string();   // Kids' own saves (its NVRAM, its arcade coins)
+	const std::string settings_path = s.data + "/settings.ini", &vf2_settings = settings_path;
 	const std::string nv_path = kdir + "/nvram.sav";
-	fprintf(stderr, "Game > Version: Virtua Fighter Kids (the ST-V board); its settings and saves in %s\n", kdir.c_str());
+	fprintf(stderr, "Game > Version: Virtua Fighter Kids (the ST-V board); its saves in %s, its settings Virtua Fighter 2's %s\n", kdir.c_str(), settings_path.c_str());
 
-	// ---- its settings: its own, started from VF2's the first time (the controls, the window, the language) ----
+	// ---- its settings: VF2's settings.ini, shared, as VF3's Team Battle shares VF3's: the controls, the window, the
+	// language, the sound, the display. What is Kids' own: its rows VF2 hasn't (3D models, Texels, Backdrop) and its
+	// Window size (kids_window_scale: in its own 448 lines), in the same file; its arcade settings in its NVRAM and the
+	// arcade's coin setting beside it (kids/arcade_coins), as each Team Battle's own are in its folder. ----
 	settings cfg;
 	bool cfg_dirty = false;
 	if (getenv("SteamDeck")) { cfg.fullscreen = true; cfg.aspect = 2; cfg.scale = 2; }
-	if (fs::is_regular_file(settings_path, ec)) cfg.load(settings_path);
-	else {
-		cfg.load(vf2_settings);
-		cfg_dirty = true;
-		fprintf(stderr, "Kids: no settings of its own yet: starting from Virtua Fighter 2's\n");
-		// (Window size: VF2's counts its 384 lines, Kids' its 448: VF2's made the nearest that isn't taller, 3x's 1152
-		// lines Kids' 2x, 896)
-		if (cfg.window_scale > 0) {
-			const int was = cfg.window_scale;
-			cfg.window_scale = std::max(1, 384 * was / 448);
-			fprintf(stderr, "Kids: Window size %dx of VF2's 384 lines is %dx of Kids' 448\n", was, cfg.window_scale);
-		}
+	const bool had_settings = fs::is_regular_file(settings_path, ec);
+	cfg.load(settings_path);
+	// (builds before this one kept Kids' settings in kids/settings.ini: no longer read, left as it is)
+	if (fs::is_regular_file(kdir + "/settings.ini", ec)) fprintf(stderr, "Kids: %s/settings.ini, an older build's, isn't read: Kids shares Virtua Fighter 2's\n", kdir.c_str());
+	// Window size: VF2's counts its 384 lines, Kids' its 448. Kids' own (kids_window_scale); none yet, VF2's made the
+	// nearest that isn't taller (3x's 1152 lines Kids' 2x, 896). VF2's own kept as it is.
+	const int vf2_window_scale = cfg.window_scale;
+	if (cfg.kids_window_scale >= 0) cfg.window_scale = cfg.kids_window_scale;
+	else if (cfg.window_scale > 0) {
+		cfg.window_scale = std::max(1, 384 * vf2_window_scale / 448);
+		fprintf(stderr, "Kids: Window size %dx of VF2's 384 lines is %dx of Kids' 448\n", vf2_window_scale, cfg.window_scale);
 	}
-	cfg.game.clear();   // (the game played is VF2's settings.ini's)
-	{ settings v; v.load(vf2_settings); cfg.log = v.log; }   // (and log.txt's setting)
 	if (s.arg_scale) cfg.scale = std::clamp(s.arg_scale, 1, MAX_SCALE);
 	if (s.arg_aspect >= 0) cfg.aspect = s.arg_aspect;
 	if (s.arg_full >= 0) cfg.fullscreen = s.arg_full;
@@ -229,6 +229,7 @@ int run(const start &s)
 	if (s.arg_music >= 0) cfg.music = s.arg_music;
 	if (s.arg_effects >= 0) cfg.effects = s.arg_effects;
 	const bool scale_chosen = cfg.scale > 0;   // (VF2's 0: none chosen yet, the one that fits the window: below)
+	int scale_fit = 0;                         // (that one: saved as VF2's 0, none chosen, unless the player picks another)
 	cfg.scale = std::clamp(cfg.scale, 1, MAX_SCALE);
 	cfg.aspect = std::clamp(cfg.aspect, 0, N_ASPECTS - 1);
 	use_language(cfg.language);
@@ -240,6 +241,17 @@ int run(const start &s)
 		fprintf(stderr, "Kids: script %s, %zu events to frame %llu\n", sc, script.events.size(), (unsigned long long)script.end);
 	}
 
+	// The shared settings.ini written: Kids' Window size as its own, VF2's left as it was; a scale that's only the fit
+	// one as VF2's none chosen. With no settings.ini before, it says version 4, so VF2's own once-only move of Rounds to
+	// win (vs) to 3 (settings_version 5, made in VF2's own NVRAM as VF2 boots) still happens at VF2's next start.
+	auto save_cfg = [&] {
+		settings c = cfg;
+		c.kids_window_scale = cfg.window_scale;
+		c.window_scale = vf2_window_scale;
+		if (!scale_chosen && c.scale == scale_fit) c.scale = 0;
+		if (!had_settings) c.version = std::min(c.version, 4);
+		return c.save(settings_path);
+	};
 	// VF2 next time (its files gone, or Version switched back): VF2's settings.ini's game
 	auto vf2_next = [&] {
 		settings v;
@@ -407,18 +419,18 @@ int run(const start &s)
 	if (!scale_chosen) {   // (none chosen yet, as VF2's: the scale whose picture is at least as tall as the window's, 4 at most)
 		int w = 0, h = 0;
 		SDL_GetWindowSizeInPixels(win, &w, &h);
-		cfg.scale = std::clamp((h + 447) / 448, 1, DEFAULT_MAX_SCALE);   // (VF Kids' 448 lines at 1x)
+		cfg.scale = scale_fit = std::clamp((h + 447) / 448, 1, DEFAULT_MAX_SCALE);   // (VF Kids' 448 lines at 1x)
 	}
 	picture_options pic;
 	pic.scale = cfg.scale;
 	pic.aspect = aspect_now();
 	if (const char *v = getenv("VF2_KIDS_3D")) cfg.crisp_3d = atoi(v) != 0;           // (tests: for the run)
 	if (const char *v = getenv("VF2_KIDS_SMOOTH")) cfg.smooth = atoi(v) != 0;
-	if (const char *v = getenv("VF2_KIDS_AA")) cfg.edge_aa = atoi(v) != 0;
+	if (const char *v = getenv("VF2_KIDS_AA")) cfg.aa = atoi(v) != 0 ? 0 : 1;
 	if (const char *v = getenv("VF2_KIDS_SHARP")) cfg.sharp_texels = atoi(v) != 0;
 	pic.use_3d = cfg.crisp_3d;
 	pic.smooth = cfg.smooth;
-	pic.edge_aa = cfg.edge_aa;
+	pic.edge_aa = cfg.aa == 0;   // (VF2's Antialiasing: Low, 0, the edges smoothed; its 2x and 3x, drawn larger, are the render scale here: off)
 	pic.sharp = cfg.sharp_texels;
 	pic.backdrop_filter = cfg.smooth_bg;   // (Display > Quality > Background filter, VF2's setting)
 	// The ST-V renderer's start-up self-check, VF2's Auto renderer's (its made-up test scene, no game data, on a fresh
@@ -1023,7 +1035,7 @@ int run(const start &s)
 	auto set_scale = [&](int v) { cfg.scale = std::clamp(v, 1, MAX_SCALE); cfg_dirty = true; pic.scale = cfg.scale; b->set_picture(pic); retitle(); log_state("the render scale"); };
 	retitle();
 	auto set_crisp = [&](bool on) { cfg.crisp_3d = pic.use_3d = on; cfg_dirty = true; b->set_picture(pic); log_state("3D models"); };
-	auto set_edge_aa = [&](bool on) { cfg.edge_aa = pic.edge_aa = on; cfg_dirty = true; b->set_picture(pic); log_state("antialiasing"); };
+	auto set_edge_aa = [&](bool on) { cfg.aa = on ? 0 : 1; pic.edge_aa = on; cfg_dirty = true; b->set_picture(pic); log_state("antialiasing"); };
 	auto set_sharp = [&](bool on) { cfg.sharp_texels = pic.sharp = on; cfg_dirty = true; b->set_picture(pic); log_state("texels"); };
 	auto set_bg_filter = [&](bool on) { cfg.smooth_bg = pic.backdrop_filter = on; cfg_dirty = true; b->set_picture(pic); log_state("background filter"); };
 	auto set_smooth = [&](bool on) { cfg.smooth = pic.smooth = on; cfg_dirty = true; b->set_picture(pic); log_state("smooth motion"); };
@@ -1114,8 +1126,8 @@ int run(const start &s)
 			[&] { return gpu_picture() ? std::string(cfg.crisp_3d ? tr::KD_3D_CRISP : tr::D_BACKDROP_ARCADE) : std::string(tr::D_NOT_WITH_RENDERER); },
 			[&](int) { set_crisp(!cfg.crisp_3d); } });
 		p.items.push_back({ tr::D_AA, tr::KD_AA_HELP,
-			[&] { return gpu_picture() ? std::string(cfg.edge_aa ? tr::D_AA_LOW : tr::OFF) : std::string(tr::D_NOT_WITH_RENDERER); },
-			[&](int) { set_edge_aa(!cfg.edge_aa); } });
+			[&] { return gpu_picture() ? std::string(cfg.aa == 0 ? tr::D_AA_LOW : tr::OFF) : std::string(tr::D_NOT_WITH_RENDERER); },
+			[&](int) { set_edge_aa(cfg.aa != 0); } });
 		p.items.push_back({ tr::D_RENDERER, tr::D_RENDERER_HELP,
 			[&] {
 				const tr::text names[] = { tr::R3D_CPU, tr::R3D_GPU, tr::AUTO };
@@ -1215,7 +1227,7 @@ int run(const start &s)
 		p.items.push_back({ tr::D_QUALITY, listed({ tr::D_SCALE, tr::KD_3D, tr::D_AA, tr::D_RENDERER, tr::KD_TEXELS, tr::D_BG_FILTER, tr::D_SMOOTH_MOTION, tr::D_BACKDROP, tr::D_VSYNC, tr::D_FRAME_LIMIT }),
 			[&] {
 				return listed({ tr::fill(tr::N_X, { { "n", std::to_string(cfg.scale) } }), gpu_picture() && cfg.crisp_3d ? std::string(tr::KD_3D_CRISP) : std::string(),
-				                gpu_picture() && cfg.edge_aa ? tr::fill(tr::D_SUM_AA, { { "n", std::string(tr::D_AA_LOW) } }) : std::string(),
+				                gpu_picture() && cfg.aa == 0 ? tr::fill(tr::D_SUM_AA, { { "n", std::string(tr::D_AA_LOW) } }) : std::string(),
 				                gpu_picture() && cfg.smooth ? std::string(tr::D_SMOOTH_MOTION) : std::string(),
 				                std::string(gpu_picture() ? tr::R3D_GPU : tr::R3D_CPU) });
 			}, {}, [&] { menu.push(quality_page()); } });
@@ -1337,13 +1349,7 @@ int run(const start &s)
 			[&](int) { cfg.arcade = !cfg.arcade; cfg_dirty = true; } });   // (as the menu closes: the game restarts in it)
 		p.items.push_back({ tr::G_RESET, tr::G_RESET_HELP, {}, {}, power_cycle });
 		// (log.txt is the program's, read before either game starts: VF2's settings.ini holds it)
-		auto toggle_log = [&] {
-			cfg.log = !cfg.log; cfg_dirty = true;
-			settings v;
-			v.load(vf2_settings);
-			v.log = cfg.log;
-			if (!v.save(vf2_settings)) fprintf(stderr, "Kids: couldn't save %s\n", vf2_settings.c_str());
-		};
+		auto toggle_log = [&] { cfg.log = !cfg.log; cfg_dirty = true; };   // (saved as the menu closes, as every row)
 		p.items.push_back({ tr::G_LOG, tr::G_LOG_HELP, [&] { return on_off(cfg.log); }, [toggle_log](int) { toggle_log(); } });
 		// Version: back to Virtua Fighter 2, asked first (the program starts again), as VF2's own row
 		auto ask = [&] {
@@ -1573,7 +1579,7 @@ int run(const start &s)
 	fprintf(stderr, "Kids: %dx, %s, renderer %s, backdrop %s, 3D models %s, smooth motion %s, antialiasing %s, texels %s\n", cfg.scale, aspect_i ? ASPECT_NAMES[aspect_i] : "fit",
 	        SDL_GetRendererName(ren), cfg.backdrop_turns ? "turns with the camera" : "as the arcade",
 	        cfg.crisp_3d ? "crisp (their own 3D)" : "as the arcade's VDP1", cfg.smooth && b->cpu_picture(dummy_w, dummy_h) == nullptr ? "on (a picture each refresh)" : "off",
-	        cfg.edge_aa ? "low (edges smoothed after drawing)" : "off", cfg.sharp_texels ? "smooth edges" : "as the arcade's");
+	        cfg.aa == 0 ? "low (edges smoothed after drawing)" : "off", cfg.sharp_texels ? "smooth edges" : "as the arcade's");
 	log_state("the start");
 	int64_t pass = 0;
 	uint64_t pictures = 0, pictures0 = 0;
@@ -1668,7 +1674,7 @@ int run(const start &s)
 		}
 		if (menu.is_open() != menu_was_open && !menu.is_open()) {
 			clear_controls();
-			if (cfg_dirty && quit_after < 0 && cfg.save(settings_path)) cfg_dirty = false;   // (settings saved as the menu closes)
+			if (cfg_dirty && quit_after < 0 && save_cfg()) cfg_dirty = false;   // (settings saved as the menu closes)
 			// (the arcade settings are read as the game starts, and so is free play: a change restarts it, as VF2's)
 			bool restart = false;
 			if (arcade_before) {
@@ -1844,7 +1850,7 @@ int run(const start &s)
 	if (save) {
 		save_nvram(true);
 		save_coins();
-		if (cfg_dirty || !fs::is_regular_file(settings_path, ec)) { cfg.aspect = aspect_i; fs::create_directories(kdir, ec); cfg.save(settings_path); }
+		if (cfg_dirty || !fs::is_regular_file(settings_path, ec)) { cfg.aspect = aspect_i; save_cfg(); }
 	}
 	drop_textures();
 	crt_paint.release();
