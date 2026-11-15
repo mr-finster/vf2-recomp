@@ -669,17 +669,6 @@ hotkey read_inputs(model2a &m, SDL_Gamepad *pads[2], pad_state ps[2], const play
 	return hk;
 }
 
-// The GPU's start marker: written in place and flushed (no swap: a rename's not on the disk until the folder is, and
-// a crash that takes the machine down in the driver would lose it).
-bool write_marker(const std::string &path, const char *text)
-{
-	FILE *f = fopen(path.c_str(), "wb");
-	if (!f) return false;
-	const size_t n = strlen(text);
-	const bool ok = fwrite(text, 1, n, f) == n && flush_to_disk(f);
-	return fclose(f) == 0 && ok;
-}
-
 // The saves written off the game's thread: save_blob flushes each file to the disk (a crash mid-save
 // keeps the old one), which on a hard disk waits tens of milliseconds a file, and the autosave ran
 // every few seconds in play: a hitch each time (a reporter: "on an SSD barely noticeable, on a HDD

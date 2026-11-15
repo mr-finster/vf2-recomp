@@ -306,13 +306,69 @@ int run(const start &s)
 	if (!win) { fail(std::string("couldn't open the window: ") + SDL_GetError()); SDL_Quit(); return FAILED; }
 	SDL_HideCursor();
 	bool window_shown = hidden;   // (tests: never)
+	// Display > Quality > 3D renderer, VF2's (for the ST-V, the whole picture): Auto (the default) the GPU unless its
+	// start closed the game last time or its start-up check (below) finds it wrong here; GPU the GPU whatever the check
+	// says; CPU SDL's usual renderer and the picture on the CPU (2x at most). Chosen in the menu: from the next start.
+	// (VF2_3D=cpu|gpu|auto: tests, for the run)
+	enum { R3D_CPU, R3D_GPU, R3D_AUTO };
+	const char *e3d = getenv("VF2_3D");
+	const int r3d = e3d ? (!strcmp(e3d, "gpu") ? R3D_GPU : !strcmp(e3d, "auto") ? R3D_AUTO : R3D_CPU) : std::clamp(cfg.renderer3d, 0, 2);
+	// Why the picture is on the CPU when the setting isn't CPU: said on screen (VF2's notice), not only in the log
+	std::string cpu_why;
+	tr::line cpu_why_line, cpu_todo;
+	bool cpu_why_new = false;
+#ifdef __APPLE__
+	static const tr::text UPDATE = tr::CPU_TODO_UPDATE_MAC;
+#else
+	static const tr::text UPDATE = tr::CPU_TODO_UPDATE;
+#endif
+	auto on_cpu_because = [&](tr::text why, tr::text what_to_do) {
+		if (cpu_why.empty() && !getenv("SDL_RENDER_DRIVER")) { cpu_why_line = why; cpu_todo = what_to_do; cpu_why = cpu_why_line.en(); cpu_why_new = true; }
+	};
+	auto cpu_notice = [&] { return tr::line(tr::CPU_NOTICE, { { "why", cpu_why_line }, { "todo", cpu_todo } }); };
+	// The GPU's start marker (VF2's gpu-start.crashed, Kids' own in its folder): written before the GPU starts, holding
+	// the build; taken away 15 s into play (VF3's: a driver that closes the game in its first pictures caught too) or
+	// on quitting. There at the next start with the same build: it closed the game then, so the CPU, said so; another
+	// build tries again, and so does a press on 3D renderer.
+	const std::string marker = kdir + "/gpu-start.crashed";
+	std::string marker_live;
+	uint64_t marker_until = 0;   // (SDL_GetTicks: set with the first picture)
+	auto marker_done = [&](bool now) {
+		if (marker_live.empty() || (!now && (!marker_until || SDL_GetTicks() < marker_until))) return;
+		SDL_RemovePath(marker_live.c_str());
+		marker_live.clear();
+	};
+	bool gpu_crashed = false;   // (the menu's row says so until a press there)
+	bool gpu_retry = false;     // (pressed after a crash: the GPU tried from the next start)
+	bool want_gpu = r3d != R3D_CPU && !getenv("SDL_RENDER_DRIVER") && !getenv("VF2_NO_GPU_RENDERER");
+	{
+		std::string marker_build;
+		bool marker_there = false;
+		if (SDL_GetPathInfo(marker.c_str(), nullptr)) {
+			marker_there = true;
+			size_t n = 0;
+			if (void *d = SDL_LoadFile(marker.c_str(), &n)) { marker_build.assign(static_cast<const char *>(d), n); SDL_free(d); }
+		}
+		if (want_gpu && marker_there && marker_build == settings::BUILD) {
+			fprintf(stderr, "Kids: SDL's gpu renderer: the last start closed while starting it (%s): SDL's usual renderer, the picture on the CPU (a new build tries it again)\n", marker.c_str());
+			gpu_crashed = true;
+			on_cpu_because(tr::CPU_WHY_CLOSED, tr::CPU_TODO_RETRY);
+			want_gpu = false;
+		} else if (want_gpu && marker_there)
+			fprintf(stderr, "Kids: SDL's gpu renderer: %s closed while starting it: this build tries it again\n", marker_build.empty() ? "an older build" : marker_build.c_str());
+		if (want_gpu) {
+			fs::create_directories(kdir, ec);
+			if (write_marker(marker, settings::BUILD)) marker_live = marker;   // (flushed to the disk: a crash that takes the machine down keeps it)
+		}
+	}
 	// SDL's "gpu" renderer, whose SDL_GPU device the board's GPU renderer draws on, straight into textures the window
 	// shows (Metal, Vulkan or Direct3D 12); SDL's usual renderer and the picture on the CPU if it won't start
 	SDL_Renderer *ren = nullptr;
-	if (!getenv("SDL_RENDER_DRIVER") && !getenv("VF2_NO_GPU_RENDERER")) {
+	if (want_gpu) {
 #ifdef _WIN32
-		// (Windows: Vulkan first, as VF2's 3D: the board's shaders are SPIR-V and MSL, no DXIL for Direct3D 12 yet)
-		if (!getenv("SDL_GPU_DRIVER") && cfg.graphics == 0) {
+		// (Windows: Vulkan first whatever VF2's Graphics driver says: the board's shaders are SPIR-V and MSL, no DXIL
+		// for Direct3D 12 yet, so on Direct3D 12 the picture would be on the CPU)
+		if (!getenv("SDL_GPU_DRIVER")) {
 			SDL_SetHint(SDL_HINT_GPU_DRIVER, "vulkan");
 			ren = SDL_CreateRenderer(win, "gpu");
 			fprintf(stderr, "Kids: SDL's gpu renderer on Vulkan: %s\n", ren ? "started" : SDL_GetError());
@@ -321,7 +377,7 @@ int run(const start &s)
 		if (!ren)
 #endif
 		ren = SDL_CreateRenderer(win, "gpu");
-		if (!ren) fprintf(stderr, "Kids: SDL's gpu renderer: %s (SDL's usual renderer, the picture on the CPU)\n", SDL_GetError());
+		if (!ren) { fprintf(stderr, "Kids: SDL's gpu renderer: %s (SDL's usual renderer, the picture on the CPU)\n", SDL_GetError()); on_cpu_because(tr::CPU_WHY_RENDERER, UPDATE); }
 	}
 	if (!ren) ren = SDL_CreateRenderer(win, nullptr);
 	if (!ren) { fail(std::string("couldn't start the graphics: ") + SDL_GetError()); SDL_DestroyWindow(win); SDL_Quit(); return FAILED; }
@@ -360,6 +416,10 @@ int run(const start &s)
 		SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); SDL_Quit();
 		vf2_next();
 		return PLAY_VF2;
+	}
+	if (want_gpu && gpu_dev) {
+		int cw = 0, ch = 0;
+		if (b->cpu_picture(cw, ch)) on_cpu_because(tr::CPU_WHY_NO_RENDERER, UPDATE);   // (the board's GPU renderer wouldn't start)
 	}
 	board_options opt;
 	opt.aspect = pic.aspect;
@@ -961,6 +1021,29 @@ int run(const start &s)
 		p.items.push_back({ tr::D_AA, tr::KD_AA_HELP,
 			[&] { return gpu_picture() ? std::string(cfg.edge_aa ? tr::D_AA_LOW : tr::OFF) : std::string(tr::D_NOT_WITH_RENDERER); },
 			[&](int) { set_edge_aa(!cfg.edge_aa); } });
+		p.items.push_back({ tr::D_RENDERER, tr::D_RENDERER_HELP,
+			[&] {
+				const tr::text names[] = { tr::R3D_CPU, tr::R3D_GPU, tr::AUTO };
+				if (gpu_crashed) return std::string(tr::D_R3D_CRASHED);
+				if (gpu_retry || cfg.renderer3d != r3d) return tr::fill(tr::D_R3D_NEXT_START, { { "what", names[std::clamp(cfg.renderer3d, 0, 2)] } });
+				if (r3d == R3D_AUTO) return tr::fill(tr::AUTO_IS, { { "what", gpu_picture() ? tr::R3D_GPU : tr::R3D_CPU } });
+				if (r3d == R3D_GPU && !gpu_picture()) return std::string(tr::D_R3D_NO_GPU);
+				return std::string(names[r3d]);
+			},
+			[&](int d) {
+				// (after a crashed start the first press only tries the GPU again, the setting kept, as VF2's)
+				if (!gpu_crashed) {
+					static const int ORDER[] = { R3D_AUTO, R3D_CPU, R3D_GPU };
+					int i = 0;
+					while (i < 2 && ORDER[i] != cfg.renderer3d) i++;
+					cfg.renderer3d = ORDER[wrap(i + d, 3)];
+				} else gpu_retry = true;
+				cfg_dirty = true;
+				SDL_RemovePath(marker.c_str());   // (the player's choice: the GPU tried again from the next start)
+				gpu_crashed = false;
+				menu.toast("");   // (its advice followed: the notice taken down)
+				fprintf(stderr, "Display > 3D renderer: %s from the next start\n", cfg.renderer3d == R3D_CPU ? "CPU" : cfg.renderer3d == R3D_GPU ? "GPU" : "Auto");
+			} });
 		p.items.push_back({ tr::KD_TEXELS, tr::KD_TEXELS_HELP,
 			[&] { return gpu_picture() ? std::string(cfg.sharp_texels ? tr::D_SMOOTH : tr::D_BACKDROP_ARCADE) : std::string(tr::D_NOT_WITH_RENDERER); },
 			[&](int) { set_sharp(!cfg.sharp_texels); } });
@@ -1031,11 +1114,12 @@ int run(const start &s)
 				                : cfg.window_scale > 0 ? tr::fill(tr::D_SUM_WINDOW_N, { { "n", std::to_string(cfg.window_scale) } }) : std::string(tr::D_SUM_WINDOW) });
 			},
 			{}, [&] { menu.push(picture_page()); } });
-		p.items.push_back({ tr::D_QUALITY, listed({ tr::D_SCALE, tr::KD_3D, tr::D_AA, tr::KD_TEXELS, tr::D_SMOOTH_MOTION, tr::D_BACKDROP, tr::D_VSYNC, tr::D_FRAME_LIMIT }),
+		p.items.push_back({ tr::D_QUALITY, listed({ tr::D_SCALE, tr::KD_3D, tr::D_AA, tr::D_RENDERER, tr::KD_TEXELS, tr::D_SMOOTH_MOTION, tr::D_BACKDROP, tr::D_VSYNC, tr::D_FRAME_LIMIT }),
 			[&] {
 				return listed({ tr::fill(tr::N_X, { { "n", std::to_string(cfg.scale) } }), gpu_picture() && cfg.crisp_3d ? std::string(tr::KD_3D_CRISP) : std::string(),
 				                gpu_picture() && cfg.edge_aa ? tr::fill(tr::D_SUM_AA, { { "n", std::string(tr::D_AA_LOW) } }) : std::string(),
-				                gpu_picture() && cfg.smooth ? std::string(tr::D_SMOOTH_MOTION) : std::string() });
+				                gpu_picture() && cfg.smooth ? std::string(tr::D_SMOOTH_MOTION) : std::string(),
+				                std::string(gpu_picture() ? tr::R3D_GPU : tr::R3D_CPU) });
 			}, {}, [&] { menu.push(quality_page()); } });
 		// Screen filter and colours: the filter, and the CRT colours if on ("Scanlines", "Off, CRT colours")
 		p.items.push_back({ tr::D_SCREEN, listed({ tr::D_SCREEN_FILTER, tr::D_CRT_COLOURS, tr::D_BRIGHTNESS, tr::D_GAMMA }),
@@ -1301,6 +1385,7 @@ int run(const start &s)
 	// smooth motion: the moment the next picture is shown, the next refresh of the screen after this present (the
 	// refreshes' own times, a refresh apart, not when the loop got round to them: as the ST-V repo's player)
 	double refresh = 1.0 / 60, refresh_t = 0, show_at = now_s();
+	bool check_asked = false, check_done = false;   // (the GPU's start-up check: below)
 	double cap = 60, budget = 1;                     // (Display > Frame limit's: below)
 	uint64_t budget_t = SDL_GetTicksNS(), vsync_t = 0;
 	bool vsync_on = cfg.vsync;
@@ -1445,6 +1530,30 @@ int run(const start &s)
 			window_shown = true;
 			fprintf(stderr, "Kids: first picture %.1f s after launch\n", now_s() - t_launch);
 		}
+		if (shown && !unseen && !marker_until) marker_until = SDL_GetTicks() + 15000;   // (the GPU's marker: 15 s of play from here)
+		marker_done(false);
+		// The GPU's start-up check, on the game's own pictures (from frame 900: the title's, 704 x 448, VDP1's drawing and
+		// VDP2's; just past the boot a blank 352 x 224, and at 700 a 2D screen of VDP2's alone): wrong, Auto puts the picture on the CPU for the run and says why; GPU keeps it,
+		// said in the log. (VF2_KIDS_CHECK_WRONG=1: tests, taken as wrong)
+		if (!check_asked && !booting && frames_done >= 900 && !b->in_bios() && gpu_picture()) { b->want_gpu_check(); check_asked = true; }
+		if (check_asked && !check_done) {
+			std::string rep;
+			int r = b->gpu_check(rep);
+			if (r >= 0) {
+				check_done = true;
+				if (getenv("VF2_KIDS_CHECK_WRONG")) { r = 0; rep += " (VF2_KIDS_CHECK_WRONG: taken as wrong)"; }
+				fprintf(stderr, "Kids: the GPU's start-up check against the CPU: %s: %s\n", rep.c_str(), r ? "kept on the GPU" : r3d == R3D_AUTO ? "the picture on the CPU for this run" : "kept on the GPU (3D renderer GPU)");
+				if (!r && r3d == R3D_AUTO) {
+					b->use_cpu();
+					on_cpu_because(tr::CPU_WHY_WRONG, UPDATE);
+				}
+			}
+		}
+		if (cpu_why_new && window_shown && menu.ready()) {
+			cpu_why_new = false;
+			menu.toast(cpu_notice().str(), 12);
+			fprintf(stderr, "the notice: %s\n", cpu_notice().en().c_str());   // (in the log too: what the player was told)
+		}
 		else if (!shown && !unseen) take_picture();
 		if (static uint64_t reset_at = getenv("VF2_TEST_RESET_AT") ? strtoull(getenv("VF2_TEST_RESET_AT"), nullptr, 10) : 0; reset_at && frames_done >= reset_at) {
 			fprintf(stderr, "test: frame %llu: reset (F3)\n", (unsigned long long)frames_done.load());
@@ -1533,6 +1642,7 @@ int run(const start &s)
 	}
 	drop_textures();
 	crt_paint.release();
+	marker_done(true);   // (quit: the GPU didn't close the game)
 	b.reset();                           // (its GPU renderer before the renderer's device goes)
 	if (test_pad) SDL_CloseJoystick(test_pad);
 	for (auto &pd : pads) if (pd) SDL_CloseGamepad(pd);
