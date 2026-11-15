@@ -18,6 +18,7 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 #include "../gpu_shared.h"
+#include "exact.glsl"
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
@@ -123,18 +124,20 @@ bool p3d_pixel(int x, int y, int tu, int tv, uint g, vec2 uv, vec4 duv, vec3 edg
 void p3d_row(int y, int c0, int c1)
 {
 	const int ri = C.line0;
-	const float ox = p3[ri].ox, cy = float(y) + 0.5 - p3[ri].oy;
+	// (the row's divisions exact, exact.glsl's fdiv: the same span on every GPU)
+	precise const float ox = p3[ri].ox, cy = float(y) + 0.5 - p3[ri].oy;
 	// the row's span: pixel centres (from the origin) inside every edge, within the columns it may draw
-	float lo = max(p3[ri].x0, float(c0)) + 0.5 - ox, hi = min(p3[ri].x1, float(c1)) + 0.5 - ox;
+	precise float lo = max(p3[ri].x0, float(c0)) + 0.5 - ox, hi = min(p3[ri].x1, float(c1)) + 0.5 - ox;
 	for (int i = 0; i < 4; i++)
 	{
-		const float kx = p3[ri].ex[i], k0 = p3[ri].ey[i] * cy + p3[ri].e0[i];
-		if (kx > 0.0) lo = max(lo, -k0 / kx);
-		else if (kx < 0.0) hi = min(hi, -k0 / kx);
+		precise const float kx = p3[ri].ex[i], k0 = p3[ri].ey[i] * cy + p3[ri].e0[i];
+		if (kx > 0.0) lo = max(lo, fdiv(-k0, kx));
+		else if (kx < 0.0) hi = min(hi, fdiv(-k0, kx));
 		else if (k0 < 0.0) return;
 	}
 	if (lo > hi) return;
-	const int xs = int(ceil(lo + ox - 0.5)), xe = int(floor(hi + ox - 0.5));
+	precise const float xsf = lo + ox - 0.5, xef = hi + ox - 0.5;
+	const int xs = int(ceil(xsf)), xe = int(floor(xef));
 	// the two triangles' planes along the row: value = a * px + b
 	float a[12], b[12], dy[12];
 	for (int t = 0; t < 2; t++)
@@ -165,7 +168,10 @@ void p3d_row(int y, int c0, int c1)
 	for (int x = xs; x <= xe; x++)
 	{
 		const float px = float(x) + 0.5 - ox;
-		const int t = dx * px + d0 >= 0.0 ? 0 : 6;
+		const float side = dx * px + d0;
+		const int t = side >= 0.0 ? 0 : 6;
+		// (the one division a pixel is the GPU's own: exact ones, fdiv or rcp_exact, cost a third to all of the 3D's
+		// time; a GPU may round it an ulp apart, which moves a texel only for a pixel exactly on a texel's edge)
 		const float iw = max(a[t] * px + b[t], 1e-30), rw = 1.0 / iw;
 		int tu = 0, tv = 0;
 		vec2 uv = vec2(0.0);
@@ -174,8 +180,8 @@ void p3d_row(int y, int c0, int c1)
 		if (textured)
 		{
 			const float uf = (a[t + 1] * px + b[t + 1]) * rw, vf = (a[t + 2] * px + b[t + 2]) * rw;
-			tu = clamp(int(floor(uf)), 0, tw - 1);
-			tv = clamp(int(floor(vf)), 0, th - 1);
+			tu = int(clamp(floor(uf), 0.0, float(tw - 1)));
+			tv = int(clamp(floor(vf), 0.0, float(th - 1)));
 			if (cut)
 			{
 				const int c = cuts[C.cut0 + tv];
@@ -183,12 +189,10 @@ void p3d_row(int y, int c0, int c1)
 			}
 			if (sharp)
 			{
-				// the texel coordinates one dot right and one line down
-				const float rr = 1.0 / max(a[t] * (px + 1.0) + b[t], 1e-30), rd = 1.0 / max(a[t] * px + b[t] + dy[t], 1e-30);
-				const float ur = (a[t + 1] * (px + 1.0) + b[t + 1]) * rr, vr = (a[t + 2] * (px + 1.0) + b[t + 2]) * rr;
-				const float ud = (a[t + 1] * px + b[t + 1] + dy[t + 1]) * rd, vd = (a[t + 2] * px + b[t + 2] + dy[t + 2]) * rd;
+				// the texel coordinates' steps a dot right and a line down (u = U / W, so du = (dU - u dW) / W)
 				uv = vec2(uf, vf);
-				duv = vec4(ur - uf, ud - uf, vr - vf, vd - vf);
+				const vec4 d = vec4((a[t + 1] - uf * a[t]) * rw, (dy[t + 1] - uf * dy[t]) * rw, (a[t + 2] - vf * a[t]) * rw, (dy[t + 2] - vf * dy[t]) * rw);
+				duv = d;
 			}
 		}
 		if (edges)
@@ -202,7 +206,10 @@ void p3d_row(int y, int c0, int c1)
 		uint g = 0u;
 		if (shaded)
 			for (int k = 0; k < 3; k++)
-				g |= uint(clamp(int(floor((a[t + 3 + k] * px + b[t + 3 + k]) * rw + 0.5)), 0, 31)) << (k * 5);
+			{
+				const float c = (a[t + 3 + k] * px + b[t + 3 + k]) * rw + 0.5;
+				g |= uint(clamp(floor(c), 0.0, 31.0)) << (k * 5);
+			}
 		p3d_pixel(x, y, tu, tv, g, uv, duv, edge);
 	}
 }
@@ -920,7 +927,8 @@ void aux_add(inout uint q, vec2 n, float w)
 	for (int axis = 0; axis < 2; axis++)
 	{
 		const float c = axis == 0 ? n.x : n.y;
-		const uint v = min(uint(w * abs(c) / t * 15.0 + 0.5), 15u);
+		const float v15 = w * abs(c) / t * 15.0 + 0.5;
+		const uint v = uint(clamp(v15, 0.0, 15.0));
 		if (v == 0u) continue;
 		const uint sh = axis == 0 ? (c < 0.0 ? 12u : 8u) : (c < 0.0 ? 4u : 0u);
 		q = max((q >> sh) & 0xfu, v) << sh | (q & ~(0xfu << sh));
@@ -933,10 +941,11 @@ float sharp_axis(float u, int tu, vec2 du, int size, out int nb, out vec2 dir)
 {
 	const float d = u - floor(u + 0.5);
 	nb = d >= 0.0 ? tu - 1 : tu + 1;
-	const float g = length(du);
+	const float g = abs(du.x) + abs(du.y);   // (the footprint: no square root, which GPUs round their own ways)
 	dir = (nb > tu ? 1.0 : -1.0) * du;
 	if (nb < 0 || nb >= size || g < 1e-6) return 0.0;
-	return 0.5 - abs(d) / g;
+	const float w = 0.5 - abs(d) / g;
+	return w;
 }
 
 bool p3d_pixel(int x, int y, int tu, int tv, uint g, vec2 uv, vec4 duv, vec3 edge)
@@ -987,7 +996,8 @@ bool p3d_pixel(int x, int y, int tu, int tv, uint g, vec2 uv, vec4 duv, vec3 edg
 		// across the nearest outer edge, by how little of the dot the polygon covers: its edge taken half a dot in from
 		// the drawn one (its edge pixels drawn whole, as VDP1 does, put it there), the dot's width across it |nx| + |ny|
 		const float t = abs(edge.x) + abs(edge.y);
-		aux_add(q, -edge.xy, clamp(1.0 - edge.z / max(t, 1e-6), 0.0, 1.0));
+		const float cover = 1.0 - edge.z / max(t, 1e-6);
+		aux_add(q, -edge.xy, clamp(cover, 0.0, 1.0));
 	}
 	if (q != 0u) atomicMax(aux[hw_cell(x, y)], (serial << 16) | q);
 	return true;

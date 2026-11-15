@@ -1113,17 +1113,17 @@ bool gpu_vdp2::setup(const frame_packet &p, int n, const mame_quirks &q, frame_d
 		out.planes.push_back(plane_job{ -1 - k, g.rc_base, int(span) + 1, f.height });
 		out.plane_words += uint32_t(f.height) * uint32_t(span + 1);
 	}
-	// and each NBG's dot for each fine column of each native line, drawn once from its first fine line (the fine lines
-	// below it on the same map row take it from there): what the mixer reads, with the windows and clips in it. Not
-	// for a layer the sprite window cuts (that is a fine dot's own), nor at 1x.
+	// and each NBG's dots for each fine column of each native line, drawn once from its first fine line and once from
+	// its last (the fine lines between take theirs from whichever is on their map row): what the mixer reads, with the
+	// windows and clips in it. Not for a layer the sprite window cuts (that is a fine dot's own), nor at 1x.
 	for (int k = 0; k < 4 && n > 1; k++)
 	{
 		v2layer &g = F.layer[k];
 		g.cc_base = 0;
 		if (g.lines < 0 || (g.win & 8)) continue;
 		g.cc_base = int(out.plane_words);
-		out.planes.push_back(plane_job{ -10 - k, g.cc_base, out.w, f.height });
-		out.plane_words += uint32_t(out.w) * uint32_t(f.height);
+		out.planes.push_back(plane_job{ -10 - k, g.cc_base, out.w, f.height * 2 });
+		out.plane_words += uint32_t(out.w) * uint32_t(f.height) * 2;
 	}
 	F.nrot = int(rot.size());
 	for (size_t i = 0; i < rot.size() && i < 2; i++)
@@ -1161,6 +1161,14 @@ bool gpu_vdp2::setup(const frame_packet &p, int n, const mame_quirks &q, frame_d
 				const v2rotline st = f.rot_begin(r, fy);
 				const int32_t *w = reinterpret_cast<const int32_t *>(&st);
 				out.lines.insert(out.lines.end(), w, w + sizeof(v2rotline) / 4);
+			}
+			// anti-aliased nearest's footprints, worked out on the GPU once a frame (two words a fine line)
+			g.fp = 0;
+			if (sharp && n > 1)
+			{
+				g.fp = int(out.plane_words);
+				out.planes.push_back(plane_job{ -20 - int(i), g.fp, 1, out.h });
+				out.plane_words += uint32_t(out.h) * 2;
 			}
 		}
 	}

@@ -91,11 +91,20 @@ public:
 
 	// tests and timing: wait for each apply's GPU work, and time it (and STV_GPU_DEBUG=bits, tests only, leaves out of
 	// the composition 1 the NBGs, 2 RBG0, 4 the sprites, or 8 everything, to time the parts)
-	void set_wait(bool wait);
+	void set_wait(bool wait, bool apart = true);   // apart: VDP1's work submitted and timed on its own (else gpu_ms
+	                                               // is the whole frame's, as a player submits it)
 	struct timing { double cpu_ms = 0, gpu_ms = 0, vdp1_gpu_ms = 0; uint32_t vdp1_units = 0, vdp1_dispatches = 0; };
 	timing last_timing() const;               // gpu_ms: submit to done, VDP2's part when vdp1_gpu_ms is VDP1's
 	                                          // (only with set_wait(true): then the two are submitted apart)
 	std::vector<std::string> unported() const;
+
+	// The start-up self-check of VF1-VF3 Recomp's "Auto" renderer: a test scene (test_scene: made up here, no game
+	// data), then any packets given (a game's first pictures), drawn by a fresh GPU renderer on `sdl_gpu_device` and
+	// by the CPU renderer at the same scale and profile, the pictures compared pixel for pixel. False (and why) on a
+	// difference, an error or no GPU: the host then draws on the CPU for the run. Costs a few frames' time.
+	static bool self_check(void *sdl_gpu_device, int scale, const mame_quirks &profile, const std::vector<frame_packet> &first = {},
+			std::string *why = nullptr);
+	static std::vector<frame_packet> test_scene();
 	const char *device_name() const;
 
 private:

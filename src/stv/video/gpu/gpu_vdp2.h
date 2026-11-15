@@ -41,6 +41,7 @@ public:
 	double aspect = 4.0 / 3.0;
 	int fb_cap = 0, hud_layers = -1;
 	int wing_variant = 2;                     // the wings beside full-screen kept panels (vdp2_draw.cpp): -1 off
+	bool sharp = false;                       // anti-aliased nearest (its footprints worked out for the rotation planes)
 
 	std::vector<std::string> unported;
 	void note(const std::string &what);
