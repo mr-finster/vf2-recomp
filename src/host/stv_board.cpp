@@ -22,6 +22,8 @@
 #include "../stv/machine/fixes.h"
 #include "../stv/machine/attract_sound.h"
 #include "../stv/machine/vertex3d.h"
+#include "../stv/machine/arcade_settings.h"
+#include "../stv/machine/cheats.h"
 #include "../stv/video/gpu/gpu_render.h"
 #include "../stv/video/render.h"
 #include <SDL3/SDL.h>
@@ -93,6 +95,11 @@ public:
 		: m_game(g), m_name(name), m_rom(std::move(rs)), m_gpu(std::move(gpu)), m_cpu(1, stv::mame_quirks::hardware())
 	{
 		set_picture(pic);
+		// (board.h's kids_setting: the ST-V repo's order, checked)
+		static const char *const IDS[KS_COUNT] = { "com_life", "vs_life", "rounds_cpu", "rounds_vs", "ring", "difficulty", "time", "ranking", "demo_sound", "free_play" };
+		if (g == stv::game::vfkids)
+			for (int i = 0; i < KS_COUNT; i++)
+				if (stv::arcade_setting_index(g, IDS[i]) != i) fprintf(stderr, "%s: the arcade setting %s isn't where board.h has it\n", name, IDS[i]);
 	}
 	~stv_board() override { m_v3d.reset(); m_board.reset(); m_gpu.reset(); m_gpu_parked.reset(); }
 
@@ -102,9 +109,25 @@ public:
 
 	bool power_on(const std::vector<uint8_t> &nvram, std::string &why) override
 	{
+		std::vector<uint8_t> nv = nvram;
+		bool want;
+		{ std::lock_guard<std::mutex> l(m_arcade_mu); want = !m_arcade_pending.empty() || m_free_set; }
+		if (want && !stv::settings_valid(nv)) {
+			// (a fresh EEPROM, all ones: the BIOS sets it up in its first frames, so 60 run unseen and unheard first, as
+			// the ST-V repo's stvrun --settings does, and the settings written into what it made)
+			make_board();
+			m_board->start();
+			if (!nv.empty()) m_board->load_nvram(nv);
+			m_board->reset();
+			m_quiet = true;
+			for (int i = 0; i < 60; i++) { const uint64_t f = m_updates; while (m_updates == f) m_board->run_slice(); }
+			m_quiet = false;
+			nv = m_board->save_nvram();
+		}
+		if (want) write_arcade(nv);
 		make_board();
 		m_board->start();
-		if (!nvram.empty() && !m_board->load_nvram(nvram)) fprintf(stderr, "%s: the saved NVRAM isn't this board's (%zu bytes): its defaults instead\n", m_name, nvram.size());
+		if (!nv.empty() && !m_board->load_nvram(nv)) fprintf(stderr, "%s: the saved NVRAM isn't this board's (%zu bytes): its defaults instead\n", m_name, nv.size());
 		m_board->reset();
 		// the frame rate the screen was set to (VDP2's TVMD at the start: 59.8 or so)
 		if (const attoseconds_t p = m_board->scr.frame_period(); p > 0) m_hz = double(ATTOSECONDS_PER_SECOND) / double(p);
@@ -132,6 +155,11 @@ public:
 
 	void set_options(const board_options &o) override
 	{
+		// (the fight switches: the options' own, the clock's start kept in m_cheat.seen)
+		m_cheat.infinite = o.infinite & 3;
+		m_cheat.one_hit = o.one_hit;
+		m_cheat.no_time = o.no_time;
+		m_cheat.ring = std::clamp(o.ring, 0, 2);
 		// (on the machine's thread, between frames: the next frame update puts the new patches in)
 		const stv::game g = m_game;
 		const bool wide = o.aspect > 4.0 / 3.0 + 1e-6;
@@ -143,6 +171,20 @@ public:
 	}
 
 	bool in_bios() const override { return m_in_bios; }
+
+	std::vector<int> arcade_values() const override { std::lock_guard<std::mutex> l(m_arcade_mu); return m_arcade_now; }
+	void set_arcade(const std::vector<int> &values) override
+	{
+		std::lock_guard<std::mutex> l(m_arcade_mu);
+		m_arcade_pending = values;
+		m_arcade_pending.resize(KS_COUNT, -1);
+	}
+	void set_free_play(bool on, int32_t kept) override
+	{
+		std::lock_guard<std::mutex> l(m_arcade_mu);
+		m_free_set = true; m_free_on = on; m_kept = kept;
+	}
+	int32_t coins_kept() const override { std::lock_guard<std::mutex> l(m_arcade_mu); return m_kept; }
 
 	// The GPU's start-up check, as the ST-V repo's stvgpu --check: the last 5 frames drawn put together again by a
 	// fresh GPU renderer on the same device and by the CPU's, both at 1x with the arcade's own drawing (3D models,
@@ -156,36 +198,15 @@ public:
 		const std::deque<stv::frame_packet> frames = std::move(m_check_buf);
 		m_check_buf.clear();
 		const stv::mame_quirks q = m_pic.hardware ? stv::mame_quirks::hardware() : stv::mame_quirks::mame();
-		std::unique_ptr<stv::gpu_renderer> g = stv::gpu_renderer::create(1, q, m_gpu->device());
-		if (!g) { report = std::string("a second GPU renderer wouldn't start: ") + SDL_GetError(); return 0; }
-		stv::renderer c(1, q);
-		g->set_aspect(m_pic.aspect); c.set_aspect(m_pic.aspect);
-		g->set_hud_layers(-1); c.set_hud_layers(-1);
-		g->set_3d(false); g->set_sharp(false); g->set_edge_aa(false); g->set_smooth(false);
-		for (const stv::frame_packet &p : frames) { g->apply(p); c.apply(p); }
-		const std::vector<uint32_t> &gp = g->picture();
-		const std::vector<uint32_t> &cp = c.picture();
-		char t[200];
-		if (g->width() != c.width() || g->height() != c.height() || gp.size() != cp.size() || gp.empty()) {
-			snprintf(t, sizeof t, "the pictures' sizes differ (GPU %d x %d, CPU %d x %d)", g->width(), g->height(), c.width(), c.height());
-			report = t;
-			return 0;
-		}
-		size_t differ = 0, far = 0;
-		int most = 0;
-		for (size_t i = 0; i < gp.size(); i++) {
-			if ((gp[i] & 0xffffff) == (cp[i] & 0xffffff)) continue;
-			differ++;
-			int d = 0;
-			for (int sh = 0; sh < 24; sh += 8) d = std::max(d, std::abs(int(gp[i] >> sh & 255) - int(cp[i] >> sh & 255)));
-			most = std::max(most, d);
-			if (d > 8) far++;
-		}
-		const bool wrong = far * 100 > gp.size();
-		snprintf(t, sizeof t, "frames %llu-%llu at 1x, %d x %d: %zu pixels differ, %zu by more than 8 (colours by %d at most)",
-		         (unsigned long long)frames.front().frame, (unsigned long long)frames.back().frame, c.width(), c.height(), differ, far, most);
+		const std::vector<stv::frame_packet> first(frames.begin(), frames.end());
+		std::string why;
+		const double t0 = now_s();
+		const bool same = stv::gpu_renderer::self_check(m_gpu->device(), 1, q, first, &why);
+		char t[160];
+		snprintf(t, sizeof t, "the test scene and frames %llu-%llu at 1x, %.0f ms: %s", (unsigned long long)first.front().frame,
+		         (unsigned long long)first.back().frame, (now_s() - t0) * 1e3, same ? "the same" : why.c_str());
 		report = t;
-		return wrong ? 0 : 1;
+		return same ? 1 : 0;
 	}
 	// The picture on the CPU from now on (2x at most), the GPU's renderer kept aside to the end
 	void use_cpu() override
@@ -296,6 +317,58 @@ public:
 	size_t frames_waiting() const override { std::lock_guard<std::mutex> l(m_mu); return m_queue.size(); }
 
 private:
+	// the EEPROM's arcade settings as the host asked (set_arcade), and free play (set_free_play), into the image `nv`
+	void write_arcade(std::vector<uint8_t> &nv)
+	{
+		std::lock_guard<std::mutex> l(m_arcade_mu);
+		std::vector<int> values = m_arcade_pending;
+		values.resize(KS_COUNT, -1);
+		m_arcade_pending.clear();
+		std::vector<int> now;
+		if (!stv::settings_read(m_game, nv, now) || now.size() != size_t(KS_COUNT)) {
+			fprintf(stderr, "%s: the EEPROM isn't the BIOS's yet: the arcade settings not written\n", m_name);
+			return;
+		}
+		// (the BIOS's coin bytes, 0x12-0x15: the chutes' values, COIN/CREDIT SETTING's number, the free play flag)
+		auto coin_bytes = [&] { return int32_t(nv[0x12]) | int32_t(nv[0x13]) << 8 | int32_t(nv[0x14]) << 16 | int32_t(nv[0x15]) << 24; };
+		bool give_back = false;
+		if (m_free_set && values[KS_FREE_PLAY] < 0) {
+			if (m_free_on) {
+				if (!now[KS_FREE_PLAY]) m_kept = coin_bytes();   // (the arcade's own, kept before FREE PLAY replaces it)
+				values[KS_FREE_PLAY] = 1;
+			} else if (now[KS_FREE_PLAY] && m_kept >= 0) {
+				values[KS_FREE_PLAY] = 0;
+				give_back = true;
+			}
+		}
+		if (!stv::settings_write(m_game, nv, values)) { fprintf(stderr, "%s: the arcade settings: not written (a value out of range)\n", m_name); return; }
+		if (give_back) {
+			// (settings_write puts back #1; the kept setting over it, the BIOS's checksum and second copy fixed up as
+			// settings_write does)
+			uint8_t *e = nv.data();
+			e[0x12] = uint8_t(m_kept); e[0x13] = uint8_t(m_kept >> 8); e[0x14] = uint8_t(m_kept >> 16); e[0x15] = uint8_t(m_kept >> 24);
+			const uint16_t ck = stv::eeprom_checksum(e);
+			e[8] = uint8_t(ck >> 8); e[9] = uint8_t(ck);
+			for (int i = 4; i < 0x40; i++) e[0x3c + i] = e[i];
+			fprintf(stderr, "%s: Play style Arcade: the arcade's coin setting #%d back over FREE PLAY\n", m_name, int(e[0x14]) + 1);
+			m_kept = -1;
+		}
+		std::string said;
+		const auto &defs = stv::arcade_settings(m_game);
+		std::vector<int> after;
+		stv::settings_read(m_game, nv, after);
+		for (size_t i = 0; i < defs.size() && i < after.size(); i++)
+			said += std::string(i ? ", " : "") + defs[i].id + " " + defs[i].values[size_t(after[i])];
+		fprintf(stderr, "%s: arcade settings: %s\n", m_name, said.c_str());
+	}
+	void read_arcade()
+	{
+		std::vector<int> v;
+		if (!stv::settings_read(m_game, m_board->save_nvram(), v) || v.size() != size_t(KS_COUNT)) v.clear();
+		std::lock_guard<std::mutex> l(m_arcade_mu);
+		m_arcade_now = std::move(v);
+	}
+
 	void make_board()
 	{
 		m_v3d.reset();   // (its hooks off the old board first)
@@ -304,7 +377,7 @@ private:
 		stv::board &b = *m_board;
 		b.v1.record = true;
 		b.scsp.samples = [this](int n, const float *l, const float *r) {
-			if (!on_sound) return;
+			if (!on_sound || m_quiet) return;
 			m_mix.resize(size_t(n) * 2);
 			for (int i = 0; i < n; i++) { m_mix[2 * i] = l[i]; m_mix[2 * i + 1] = r[i]; }
 			on_sound(m_mix.data(), n);
@@ -323,6 +396,9 @@ private:
 			m_backdrop.apply(bd);
 			m_fixes.apply(bd);
 			m_attract.apply(bd);
+			stv::fight_cheats(bd, m_cheat);   // (Cheats > Fight switches: in a round being fought only)
+			if (m_updates % 60 == 20 && !m_quiet) read_arcade();   // (the arcade settings, as the test menu may have changed them)
+			if (m_quiet) return;   // (power_on's first frames for a fresh EEPROM: no picture)
 			uint8_t w[7] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 			w[0] = m_in[0]; w[1] = m_in[1]; w[2] = m_in[2];
 			bd.set_inputs(w);
@@ -392,6 +468,13 @@ private:
 	std::deque<double> m_arrived;      // (when each queued frame was run: now_s)
 	bool m_reset_picture = false;
 	static constexpr size_t CHECK_FRAMES = 5;
+	// the arcade settings (the machine's thread writes them; any reads)
+	mutable std::mutex m_arcade_mu;
+	std::vector<int> m_arcade_now, m_arcade_pending;
+	bool m_free_set = false, m_free_on = false;
+	int32_t m_kept = -1;
+	stv::cheat_options m_cheat;
+	std::atomic<bool> m_quiet{ false };   // (power_on's frames for a fresh EEPROM: unseen, unheard)
 	// smooth motion (the window's thread)
 	game_clock m_clock;
 	std::deque<stv::frame_packet> m_recent;   // the last frames drawn (compose_smooth's VDP2)
@@ -401,6 +484,11 @@ private:
 };
 
 } // namespace
+
+bool self_check_vf_kids(void *sdl_gpu_device, const picture_options &pic, std::string &why)
+{
+	return stv::gpu_renderer::self_check(sdl_gpu_device, pic.scale, pic.hardware ? stv::mame_quirks::hardware() : stv::mame_quirks::mame(), {}, &why);
+}
 
 std::string check_vf_kids(const std::string &folder)
 {
