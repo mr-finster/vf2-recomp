@@ -119,12 +119,13 @@ void put(uint cell, uint v) { atomicMax(fb[cell], (serial << 16) | (v & 0xffffu)
 // edge's inward normal and distance (fine pixels; z > 1e8: none asked for)
 bool p3d_pixel(int x, int y, int tu, int tv, uint g, vec2 uv, vec4 duv, vec3 edge);
 
-void p3d_row(int y)
+// (columns c0 .. c1 of it: a lane's)
+void p3d_row(int y, int c0, int c1)
 {
 	const int ri = C.line0;
 	const float ox = p3[ri].ox, cy = float(y) + 0.5 - p3[ri].oy;
 	// the row's span: pixel centres (from the origin) inside every edge, within the columns it may draw
-	float lo = p3[ri].x0 + 0.5 - ox, hi = p3[ri].x1 + 0.5 - ox;
+	float lo = max(p3[ri].x0, float(c0)) + 0.5 - ox, hi = min(p3[ri].x1, float(c1)) + 0.5 - ox;
 	for (int i = 0; i < 4; i++)
 	{
 		const float kx = p3[ri].ex[i], k0 = p3[ri].ey[i] * cy + p3[ri].e0[i];
@@ -444,7 +445,7 @@ void unit(uint u)
 	while (lo < hi) { const uint mid = (lo + hi + 1u) >> 1; if (prims[mid].unit0 <= at) lo = mid; else hi = mid - 1u; }
 	pi = lo;
 	serial = P.serial0 + u;
-	if (C.kind == V1K_P3D) { p3d_row(C.first_row + int(at - C.unit0)); return; }
+	if (C.kind == V1K_P3D) { p3d_row(C.first_row + int(at - C.unit0), -(1 << 30), 1 << 30); return; }
 	int s, kk;
 	const int y = unit_row(int(at - C.unit0), s, kk);
 	if ((C.flags & V1F_SHADE_SET) != 0u && y >= C.shade_y0 && y < C.shade_y0 + C.shade_n) load_shade(shade[C.shade0 + (y - C.shade_y0)]);
@@ -467,7 +468,7 @@ void row(int y)
 			const int k = y - C.first_row;
 			if (k < 0 || k >= int(C.units)) continue;
 			serial = P.serial0 + (C.unit0 + uint(k) - P.unit0);
-			p3d_row(y);
+			p3d_row(y, -(1 << 30), 1 << 30);
 			continue;
 		}
 		if (C.kind == V1K_SPRITE)
@@ -992,15 +993,22 @@ bool p3d_pixel(int x, int y, int tu, int tv, uint g, vec2 uv, vec4 duv, vec3 edg
 	return true;
 }
 
+// thread u of the dispatch: its unit (a 3D row's lanes share the row's unit and serial)
 void unit(uint u)
 {
-	const uint at = P.unit0 + u;
+	const uint th = P.thread0 + u;
 	uint lo = P.prim0, hi = P.prim1 - 1u;
-	while (lo < hi) { const uint mid = (lo + hi + 1u) >> 1; if (prims[mid].unit0 <= at) lo = mid; else hi = mid - 1u; }
+	while (lo < hi) { const uint mid = (lo + hi + 1u) >> 1; if (prims[mid].thread0 <= th) lo = mid; else hi = mid - 1u; }
 	pi = lo;
-	serial = P.serial0 + u;
-	const int i = int(at - C.unit0);
-	if (C.kind == V1K_P3D) { p3d_row(C.first_row + i); return; }
+	const uint local = th - C.thread0, lanes = max(C.lanes, 1u);
+	const int i = int(local / lanes);
+	serial = P.serial0 + (C.unit0 + uint(i) - P.unit0);
+	if (C.kind == V1K_P3D)
+	{
+		const int c0 = int(p3[C.line0].x0) + int(local % lanes) * V1_LANE;
+		p3d_row(C.first_row + i, c0, c0 + V1_LANE - 1);
+		return;
+	}
 	const bool opaque = (C.flags & V1F_OPAQUE) != 0u;
 	if (C.kind == V1K_HWQUAD)
 	{
@@ -1030,10 +1038,10 @@ void main()
 	if (P.serial_mode != 0u)
 	{
 		if (t != 0u) return;
-		for (uint u = 0u; u < P.units; u++) unit(u);
+		for (uint u = 0u; u < P.threads; u++) unit(u);
 		return;
 	}
-	if (t < P.units) unit(t);
+	if (t < P.threads) unit(t);
 }
 #endif
 

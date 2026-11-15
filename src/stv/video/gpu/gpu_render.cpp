@@ -419,6 +419,7 @@ struct gpu_renderer::impl
 			if (serial + g.units > 0xffff) serial = renumber(cb, fbf);
 			v1params pa = L.p;
 			pa.prim0 = g.prim0; pa.prim1 = g.prim1; pa.unit0 = g.unit0; pa.units = g.units;
+			pa.thread0 = int(g.thread0); pa.threads = g.threads;
 			pa.serial0 = serial;
 			pa.serial_mode = L.rows ? 2 : g.serial ? 1 : 0;
 			SDL_GPUStorageBufferReadWriteBinding bw[2] = {};
@@ -438,7 +439,7 @@ struct gpu_renderer::impl
 				SDL_BindGPUComputeStorageBuffers(c, 0, ro, 6);
 			}
 			SDL_PushGPUComputeUniformData(cb, 0, &pa, sizeof pa);
-			dispatch_linear(c, L.rows ? uint32_t(pa.ylim) : g.serial ? 1u : g.units);
+			dispatch_linear(c, L.rows ? uint32_t(pa.ylim) : g.serial ? 1u : L.hw ? g.threads : g.units);
 			SDL_EndGPUComputePass(c);
 			serial += g.units;
 			last.vdp1_dispatches++;

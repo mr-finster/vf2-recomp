@@ -92,7 +92,10 @@ struct v1prim
 	uint pg[4];                           // Gouraud colours of the vertices
 	int dmax, w, ht, tv0;
 	int tv1, stride_w, brush, line0;      // line0: its first line record (hardware quads), its v1p3d (3D)
+	uint lanes, thread0, pad1, pad2;      // hardware path: threads a unit (3D rows: a stretch of columns each), and
+	                                      // the first of its threads in the list's numbering
 };
+#define V1_LANE 64                        // a 3D row's columns a thread (hardware path)
 
 // a 3D primitive (V1K_P3D): positions in fine pixels from the origin (corner A), pixel centres at x + 0.5. Its outer
 // edges are pushed out half a native pixel, as VDP1 draws a polygon's edge pixels whole. Each of its two triangles
@@ -138,9 +141,10 @@ struct v1params
 	int n, wide, stride, lines;           // scale, n-1, the fine framebuffer's line length and count
 	int xlim, ylim, bpp8, eos;
 	uint quirks, prim0, prim1, unit0;     // the primitives [prim0, prim1) and their units from unit0
-	int xoff, cap, hw, pad2;              // widescreen: x 0 is stored xoff fine dots into each line (cap native);
-	                                      // hw: the hardware's path (the 3D end-code pass)
-	uint units, serial0, serial_mode, pad; // serial0: the serial of unit0; serial_mode 1: one thread does them in
+	int xoff, cap, hw, thread0;           // widescreen: x 0 is stored xoff fine dots into each line (cap native);
+	                                      // hw: the hardware's path (the 3D end-code pass); thread0: the first thread
+	                                      // of the dispatch, threads: how many (hardware path: lanes)
+	uint units, serial0, serial_mode, threads; // serial0: the serial of unit0; serial_mode 1: one thread does them in
 	                                      // order; 2 (MAME, lists with Gouraud): a thread a row walks them all
 };
 
@@ -170,7 +174,11 @@ struct v2layer
 	uint pattern_bits;
 	int pgtiles, pgsize_dwords, mapw, maph;
 	int mptiles_x, mptiles_y, plsize_bytes, lines;   // lines: its per-line scroll table in the line buffer
-	int hud, pad1, pad2, pad3;            // widescreen: kept to the 4:3 middle
+	int hud, rc_base, rc_span, cc_base;   // hud, widescreen: kept to the 4:3 middle. rc: its dots at the arcade's
+	                                      // resolution (the row cache, in the plane buffer from word rc_base, a native
+	                                      // line each: its first map column, then rc_span dots from it; 0: none).
+	                                      // cc: its dots a fine column and native line (the column cache, from word
+	                                      // cc_base, out_w a line; 0: none)
 	int base[16];
 };
 

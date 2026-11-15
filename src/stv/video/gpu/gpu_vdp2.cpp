@@ -1077,6 +1077,54 @@ bool gpu_vdp2::setup(const frame_packet &p, int n, const mame_quirks &q, frame_d
 		out.planes.push_back(plane_job{ int(&r - rot.data()), c.word0, r.prx, r.pry });
 	}
 	out.plane_words = m_plane_words;
+	// The hardware's rotation planes drawn whole once a frame, when not too big (a million dots), so that each fine dot
+	// (and anti-aliased nearest's neighbours) reads its dot instead of fetching the pattern, the character and the
+	// colour: the same dots, drawn from this frame's VRAM and colour RAM (MAME's cache above keeps its own, stale ones)
+	if (!q.roz_plane_cache)
+		for (auto &r : rot)
+		{
+			if (!r.rotated || size_t(r.prx) * size_t(r.pry) > (size_t(1) << 20)) continue;
+			r.plane = int(out.plane_words);
+			out.planes.push_back(plane_job{ int(&r - rot.data()), r.plane, r.prx, r.pry });
+			out.plane_words += uint32_t(r.prx) * uint32_t(r.pry);
+		}
+	// The 2D drawn at the arcade's resolution (as VF2 Recomp draws its 2D): each tile layer's dots along each native
+	// line, a map column each, drawn once a frame into the plane buffer (after the rotation planes), the fine dots
+	// then taking theirs from it by map position. Whatever the scroll, zoom and line scroll, a fine dot finds the same
+	// dot it would have drawn itself (one whose map row isn't the line's first fine row's draws itself).
+	for (int k = 0; k < 4; k++)
+	{
+		v2layer &g = F.layer[k];
+		g.rc_base = g.rc_span = 0;
+		if (g.lines < 0 || (n == 1 && q.nbg_tile_by_tile)) continue;
+		int64_t span = 0;
+		const int64_t fl_lo = -int64_t(f.ml) * n, fl_hi = int64_t(f.width + f.mr) * n - 1;
+		for (int y = 0; y < f.height; y++)
+		{
+			const int32_t *w = out.lines.data() + g.lines + y * V2_LS_WORDS;
+			if (w[2] == 0 || g.incy == 0) continue;
+			const int64_t step = int64_t(uint64_t(uint32_t(w[14])) | uint64_t(uint32_t(w[15])) << 32);
+			const int64_t lo = ((int64_t(w[3]) << 16) + step * fl_lo) >> 32, hi = ((int64_t(w[3]) << 16) + step * fl_hi) >> 32;
+			span = std::max(span, hi - lo + 1);
+		}
+		if (span <= 0 || span > 4096) continue;   // (zoomed far out: each dot draws itself)
+		g.rc_span = int(span);
+		g.rc_base = int(out.plane_words);
+		out.planes.push_back(plane_job{ -1 - k, g.rc_base, int(span) + 1, f.height });
+		out.plane_words += uint32_t(f.height) * uint32_t(span + 1);
+	}
+	// and each NBG's dot for each fine column of each native line, drawn once from its first fine line (the fine lines
+	// below it on the same map row take it from there): what the mixer reads, with the windows and clips in it. Not
+	// for a layer the sprite window cuts (that is a fine dot's own), nor at 1x.
+	for (int k = 0; k < 4 && n > 1; k++)
+	{
+		v2layer &g = F.layer[k];
+		g.cc_base = 0;
+		if (g.lines < 0 || (g.win & 8)) continue;
+		g.cc_base = int(out.plane_words);
+		out.planes.push_back(plane_job{ -10 - k, g.cc_base, out.w, f.height });
+		out.plane_words += uint32_t(out.w) * uint32_t(f.height);
+	}
 	F.nrot = int(rot.size());
 	for (size_t i = 0; i < rot.size() && i < 2; i++)
 	{
