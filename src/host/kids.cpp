@@ -12,7 +12,8 @@
 //
 // Testing: VF2_HIDDEN, VF2_QUIT_AFTER=n (game frames), VF2_SCRIPT (main.cpp's input scripts: input_script.h, its
 // frames the ST-V's, its shots to build/kids_<name>.png), VF2_MENU_KEYS (keys pressed 6 passes apart from pass 30, as
-// VF2's), VF2_KIDS_SHOT_AT=f:file.png,... (the picture at frame f), VF2_TEST_WAV=file (the sound, as heard, to a
+// VF2's), VF2_KIDS_SHOT_AT=f:file.png,... (the picture at frame f), VF2_WINDOW_SHOT_AT=pass:file.png,... (the window at
+// that pass of the loop, menu and all), VF2_TEST_WAV=file (the sound, as heard, to a
 // .wav), VF2_TEST_PAD="a@f,start@f,..." (a virtual pad's button by SDL's name, a b x y start dpright..., held 8
 // frames from frame f; "a@pN": 4 passes of the loop from pass N, for the menu, which stops the frames), VF2_KIDS_FPS=1 (the frame rate to the log every second), VF2_TEST_INPUTS=1 (the inputs to the
 // log as they change), VF2_TEST_FAST=1 (flat out, the sound only to VF2_TEST_WAV), VF2_TEST_RESET_AT=f (F3 at frame
@@ -204,6 +205,13 @@ int run(const start &s)
 		cfg.load(vf2_settings);
 		cfg_dirty = true;
 		fprintf(stderr, "Kids: no settings of its own yet: starting from Virtua Fighter 2's\n");
+		// (Window size: VF2's counts its 384 lines, Kids' its 448: VF2's made the nearest that isn't taller, 3x's 1152
+		// lines Kids' 2x, 896)
+		if (cfg.window_scale > 0) {
+			const int was = cfg.window_scale;
+			cfg.window_scale = std::max(1, 384 * was / 448);
+			fprintf(stderr, "Kids: Window size %dx of VF2's 384 lines is %dx of Kids' 448\n", was, cfg.window_scale);
+		}
 	}
 	cfg.game.clear();   // (the game played is VF2's settings.ini's)
 	{ settings v; v.load(vf2_settings); cfg.log = v.log; }   // (and log.txt's setting)
@@ -707,11 +715,17 @@ int run(const start &s)
 	SDL_Texture *cpu_tex = nullptr;                          // (the picture drawn on the CPU)
 	int cpu_w = 0, cpu_h = 0;
 	SDL_Texture *shown = nullptr;
+	// CRT colours, brightness and gamma (crt_colours.h) and the screen filter's glass (host_common.h), as VF2's: the
+	// game's picture drawn through the colours as it goes to the window, the glass over it, the menu over both
+	crt::Colours crt_paint;
+	bool crt_on = false;   // (any of the colours set: the menu says when this renderer can't)
+	screen_glass glass;
 	auto drop_textures = [&] {
 		for (auto &w : wrapped) SDL_DestroyTexture(w.second);
 		wrapped.clear();
 		if (cpu_tex) { SDL_DestroyTexture(cpu_tex); cpu_tex = nullptr; }
 		shown = nullptr;
+		glass.drop();
 	};
 	auto take_picture = [&] {
 		int w = 0, h = 0;
@@ -751,6 +765,7 @@ int run(const start &s)
 	bool fs_win_on = false, fs_win_max = false;
 	SDL_Rect fs_win_was{ 0, 0, 0, 0 };
 	auto is_fullscreen = [&] { return fs_win_on || (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0; };
+	std::function<void()> apply_window_scale;   // (Window size: below)
 	auto set_fullscreen = [&](bool on) {   // (main.cpp's: a borderless window over the screen, or the system's own)
 		cfg.fullscreen = on; cfg_dirty = true;
 		SDL_Rect r;
@@ -771,6 +786,7 @@ int run(const start &s)
 			fs_win_on = false;
 		} else if (!fs_win_on) SDL_SetWindowFullscreen(win, on);
 		SDL_SyncWindow(win);
+		if (!on && apply_window_scale) apply_window_scale();
 	};
 	if (cfg.fullscreen && fs_borderless()) { const bool d = cfg_dirty; set_fullscreen(true); cfg_dirty = d; }
 	auto remember_window = [&] {
@@ -796,12 +812,77 @@ int run(const start &s)
 		o.aspect = a;
 		set_options(o);
 	};
-	auto set_scale = [&](int v) { cfg.scale = std::clamp(v, 1, 6); cfg_dirty = true; pic.scale = cfg.scale; b->set_picture(pic); };
+	// Window size (VF2's): the window a whole multiple of the game's 448 lines high (VF Kids draws 704 x 448; its shape's
+	// width, Fit's 4:3's), in its own pixels, as large as the screen's usable area holds. In fullscreen it waits for the
+	// window. Resized by hand: Free again.
+	constexpr int LINES = 448;
+	int win_expect_w = 0, win_expect_h = 0;   // (the window's pixels as Window size made them)
+	int win_set_w = 0, win_set_h = 0;         // (and its points)
+	bool window_rescale = false;              // (made again after this pass's events)
+	auto window_target = [&](int k, int &w, int &h) {
+		h = LINES * k;
+		// (an even width a step: a Mac's 2x density can't make an odd one)
+		w = 2 * int(std::lround(LINES * (ASPECTS[aspect_i] <= 0 ? 4.0 / 3.0 : ASPECTS[aspect_i]) / 2)) * k;
+	};
+	auto window_fits = [&](int k) {
+		int w, h;
+		window_target(k, w, h);
+		const float d = std::max(SDL_GetWindowPixelDensity(win), 0.25f);
+		SDL_Rect usable;
+		if (!SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(win), &usable) || usable.w <= 0 || usable.h <= 0) return k == 1;
+		int top = 0, left = 0, bottom = 0, right = 0;
+		if (!SDL_GetWindowBordersSize(win, &top, &left, &bottom, &right)) top = left = bottom = right = 0;
+		return w / d + left + right <= usable.w && h / d + top + bottom <= usable.h;
+	};
+	auto window_scale_most = [&] {
+		int k = 0;
+		while (k < 16 && window_fits(k + 1)) k++;
+		return k;
+	};
+	auto set_window_scale = [&](int k) { cfg.window_scale = std::max(k, 0); cfg_dirty = true; apply_window_scale(); };
+	apply_window_scale = [&] {
+		if (cfg.window_scale <= 0 || is_fullscreen() || fixed_window) return;
+		const int most = window_scale_most();
+		if (cfg.window_scale > most) {
+			fprintf(stderr, "window size %dx: larger than the screen, %s\n", cfg.window_scale, most ? "the largest that fits" : "Free");
+			cfg.window_scale = most;
+			cfg_dirty = true;
+			if (!most) return;
+		}
+		int w, h;
+		window_target(cfg.window_scale, w, h);
+		if (SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED) { SDL_RestoreWindow(win); SDL_SyncWindow(win); }
+		const float d = std::max(SDL_GetWindowPixelDensity(win), 0.25f);
+		int pw = int(std::lround(w / d)), ph = int(std::lround(h / d));
+		SDL_SetWindowSize(win, pw, ph);
+		SDL_SyncWindow(win);
+		int gw = 0, gh = 0;
+		SDL_GetWindowSizeInPixels(win, &gw, &gh);
+		if ((gw != w || gh != h) && gw > 0 && gh > 0) {   // (a fractional density's rounding: a point more or less)
+			pw += gw < w ? 1 : gw > w ? -1 : 0;
+			ph += gh < h ? 1 : gh > h ? -1 : 0;
+			SDL_SetWindowSize(win, pw, ph);
+			SDL_SyncWindow(win);
+			SDL_GetWindowSizeInPixels(win, &gw, &gh);
+		}
+		win_expect_w = gw; win_expect_h = gh;
+		win_set_w = pw; win_set_h = ph;
+		SDL_FlushEvent(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED);   // (its own sizes on the way: not the player's resize)
+		fprintf(stderr, "window size %dx: %d x %d pixels (%d x %d points, density %.2f)%s\n", cfg.window_scale, gw, gh, pw, ph, d,
+		        gw == w && gh == h ? "" : ": not the size asked");
+		if (ASPECTS[aspect_i] <= 0) apply_aspect();   // (Fit: the picture's shape the window's new one)
+	};
+	apply_window_scale();   // (the saved Window size from the start; VF2_WINDOW's tests: the size they ask)
+	auto set_scale = [&](int v) { cfg.scale = std::clamp(v, 1, MAX_SCALE); cfg_dirty = true; pic.scale = cfg.scale; b->set_picture(pic); };
 	auto set_crisp = [&](bool on) { cfg.crisp_3d = pic.use_3d = on; cfg_dirty = true; b->set_picture(pic); };
 	auto set_edge_aa = [&](bool on) { cfg.edge_aa = pic.edge_aa = on; cfg_dirty = true; b->set_picture(pic); };
 	auto set_sharp = [&](bool on) { cfg.sharp_texels = pic.sharp = on; cfg_dirty = true; b->set_picture(pic); };
 	auto set_smooth = [&](bool on) { cfg.smooth = pic.smooth = on; cfg_dirty = true; b->set_picture(pic); };
-	auto set_shape = [&](int v) { aspect_i = cfg.aspect = (v % N_ASPECTS + N_ASPECTS) % N_ASPECTS; cfg_dirty = true; apply_aspect(); };
+	auto set_shape = [&](int v) {
+		aspect_i = cfg.aspect = (v % N_ASPECTS + N_ASPECTS) % N_ASPECTS; cfg_dirty = true;
+		apply_window_scale();   // (Window size: the new shape's width)
+		apply_aspect();
+	};
 	auto set_backdrop = [&](bool on) {
 		cfg.backdrop_turns = on; cfg_dirty = true;
 		board_options o;
@@ -833,14 +914,22 @@ int run(const start &s)
 		menu.set_language();
 		if (menus_relabelled) menus_relabelled();
 	};
-	// Display, as VF2's: Picture (its shape, fullscreen, the frame rate) and Quality (the render scale, the 3D models,
-	// smooth motion, the backdrop, V-Sync), each a page of its own with a summary as its value. (Not here: VF2's window
-	// size, HUD, antialiasing, 3D renderer, filters and colours, free camera: the ST-V board's renderer has none of them.)
+	// Display, as VF2's: Picture (its shape, the window's size, fullscreen, the frame rate), Quality (the render scale,
+	// the 3D models, smooth motion, the backdrop, V-Sync, the frame limit) and Screen filter and colours, each a page of
+	// its own with a summary as its value. (Not here: VF2's HUD, 3D renderer, background filter and free camera.)
 	auto picture_page = [&] {
 		menu_page p{ tr::D_PICTURE, "", {} };
 		p.items.push_back({ tr::D_SHAPE, tr::D_SHAPE_HELP,
 			[&] { return std::string(aspect_i ? ASPECT_NAMES[aspect_i] : tr::D_SHAPE_FIT.c_str()); },
 			[&](int d) { set_shape(aspect_i + d); } });
+		p.items.push_back({ tr::D_WINDOW_SIZE, tr::KD_WINDOW_SIZE_HELP,
+			[&] {
+				if (cfg.window_scale <= 0) return std::string(tr::D_FREE);
+				int w, h;
+				window_target(cfg.window_scale, w, h);
+				return tr::fill(is_fullscreen() ? tr::D_WINDOW_N_IN_WINDOW : tr::D_WINDOW_N, { { "n", std::to_string(cfg.window_scale) }, { "w", std::to_string(w) }, { "h", std::to_string(h) } });
+			},
+			[&](int d) { set_window_scale(wrap(cfg.window_scale + d, window_scale_most() + 1)); } });
 		p.items.push_back({ tr::D_FULLSCREEN, tr::D_FULLSCREEN_HELP,
 			[&] { return on_off(is_fullscreen()); }, [&](int) { set_fullscreen(!is_fullscreen()); } });
 #ifdef _WIN32
@@ -884,25 +973,76 @@ int run(const start &s)
 		p.items.push_back({ tr::D_VSYNC, tr::D_VSYNC_HELP,
 			[&] { return on_off(cfg.vsync); },
 			[&](int) { cfg.vsync = !cfg.vsync; cfg_dirty = true; SDL_SetRenderVSync(ren, cfg.vsync ? 1 : 0); } });
+		p.items.push_back({ tr::D_FRAME_LIMIT, tr::D_FRAME_LIMIT_HELP,
+			[&] {
+				if (cfg.frame_limit == 0) return std::string(tr::OFF);
+				if (cfg.frame_limit < 0) {
+					const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win));
+					return tr::fill(tr::D_FRAME_LIMIT_SCREEN, { { "n", std::to_string(int(std::lround(dm && dm->refresh_rate > 0 ? dm->refresh_rate : 60.0f))) } });
+				}
+				return std::to_string(cfg.frame_limit);
+			},
+			[&](int d) {
+				static const int ORDER[] = { 0, 30, 60, 120, 144, -1 };
+				int i = 0;
+				while (i < 5 && ORDER[i] != cfg.frame_limit) i++;
+				cfg.frame_limit = ORDER[wrap(i + d, 6)];
+				cfg_dirty = true;
+				fprintf(stderr, "Display > Frame limit: %d (0 none, -1 the screen's)\n", cfg.frame_limit);
+			} });
+		p.items.push_back(back_item());
+		return p;
+	};
+	auto screen_page = [&] {   // (VF2's)
+		menu_page p{ tr::D_SCREEN, "", {} };
+		p.items.push_back({ tr::D_SCREEN_FILTER, tr::D_SCREEN_FILTER_HELP,
+			[&] { const tr::text names[] = { tr::OFF, tr::D_SCANLINES, tr::D_CRT }; return std::string(names[cfg.filter]); },
+			[&](int d) { cfg.filter = wrap(cfg.filter + d, 3); cfg_dirty = true; } });
+		p.items.push_back({ tr::D_CRT_COLOURS, tr::D_CRT_COLOURS_HELP,
+			[&] {
+				const tr::text names[] = { tr::OFF, tr::CRT_SEGA, tr::CRT_SONY, tr::CRT_NTSC_JP, tr::CRT_NTSC_US, tr::CRT_PAL };
+				static_assert(sizeof names / sizeof names[0] == crt::N_PRESETS, "a name for each of crt::PRESETS");
+				return std::string(names[cfg.crt_colours]);
+			},
+			[&](int d) { cfg.crt_colours = wrap(cfg.crt_colours + d, crt::N_PRESETS); cfg_dirty = true; } });
+		p.items.push_back({ tr::D_BRIGHTNESS, tr::D_BRIGHTNESS_HELP,
+			[&] { return tr::fill(tr::N_PERCENT, { { "n", std::to_string(cfg.brightness) } }); },
+			[&](int d) { cfg.brightness = std::clamp(cfg.brightness + 5 * d, crt::BRIGHT_MIN, crt::BRIGHT_MAX); cfg_dirty = true; } });
+		p.items.push_back({ tr::D_GAMMA, tr::D_GAMMA_HELP,
+			[&] { return tr::fill(tr::N_PERCENT, { { "n", std::to_string(cfg.gamma) } }); },
+			[&](int d) { cfg.gamma = std::clamp(cfg.gamma + 5 * d, crt::GAMMA_MIN, crt::GAMMA_MAX); cfg_dirty = true; } });
+		// (a renderer that can't paint them: said under each of the three, their values as set)
+		for (size_t i = 1; i < p.items.size(); i++)
+			p.items[i].below = [&] { return crt_on && crt_paint.failed() ? std::string(tr::D_NOT_WITH_RENDERER) : std::string(); };
 		p.items.push_back(back_item());
 		return p;
 	};
 	auto display_page = [&] {
 		menu_page p{ tr::P_DISPLAY, "", {} };
 		p.items.push_back({ tr::D_PICTURE,
-			listed({ tr::D_SHAPE, tr::D_FULLSCREEN,
+			listed({ tr::D_SHAPE, tr::D_WINDOW_SIZE, tr::D_FULLSCREEN,
 #ifdef _WIN32
 				tr::D_FS_MODE,
 #endif
 				tr::D_SHOW_FPS }),
-			[&] { return listed({ std::string(aspect_i ? ASPECT_NAMES[aspect_i] : tr::D_SUM_FIT.c_str()), std::string(is_fullscreen() ? tr::D_FULLSCREEN : tr::D_SUM_WINDOW) }); },
+			[&] {
+				return listed({ std::string(aspect_i ? ASPECT_NAMES[aspect_i] : tr::D_SUM_FIT.c_str()),
+				                is_fullscreen() ? std::string(tr::D_FULLSCREEN)
+				                : cfg.window_scale > 0 ? tr::fill(tr::D_SUM_WINDOW_N, { { "n", std::to_string(cfg.window_scale) } }) : std::string(tr::D_SUM_WINDOW) });
+			},
 			{}, [&] { menu.push(picture_page()); } });
-		p.items.push_back({ tr::D_QUALITY, listed({ tr::D_SCALE, tr::KD_3D, tr::D_AA, tr::KD_TEXELS, tr::D_SMOOTH_MOTION, tr::D_BACKDROP, tr::D_VSYNC }),
+		p.items.push_back({ tr::D_QUALITY, listed({ tr::D_SCALE, tr::KD_3D, tr::D_AA, tr::KD_TEXELS, tr::D_SMOOTH_MOTION, tr::D_BACKDROP, tr::D_VSYNC, tr::D_FRAME_LIMIT }),
 			[&] {
 				return listed({ tr::fill(tr::N_X, { { "n", std::to_string(cfg.scale) } }), gpu_picture() && cfg.crisp_3d ? std::string(tr::KD_3D_CRISP) : std::string(),
 				                gpu_picture() && cfg.edge_aa ? tr::fill(tr::D_SUM_AA, { { "n", std::string(tr::D_AA_LOW) } }) : std::string(),
 				                gpu_picture() && cfg.smooth ? std::string(tr::D_SMOOTH_MOTION) : std::string() });
 			}, {}, [&] { menu.push(quality_page()); } });
+		// Screen filter and colours: the filter, and the CRT colours if on ("Scanlines", "Off, CRT colours")
+		p.items.push_back({ tr::D_SCREEN, listed({ tr::D_SCREEN_FILTER, tr::D_CRT_COLOURS, tr::D_BRIGHTNESS, tr::D_GAMMA }),
+			[&] {
+				const tr::text names[] = { tr::OFF, tr::D_SCANLINES, tr::D_CRT };
+				return listed({ std::string(names[cfg.filter]), cfg.crt_colours ? std::string(tr::D_CRT_COLOURS) : std::string() });
+			}, {}, [&] { menu.push(screen_page()); } });
 		p.items.push_back(back_item());
 		return p;
 	};
@@ -1149,12 +1289,21 @@ int run(const start &s)
 		}
 	for (const auto &[f, name] : script.shots) shots.push_back({ f, "build/kids_" + name + ".png" });   // (VF2_SCRIPT's shots)
 	std::stable_sort(shots.begin(), shots.end(), [](const auto &x, const auto &y) { return x.first < y.first; });
+	std::vector<std::pair<int64_t, std::string>> window_shots;   // (VF2_WINDOW_SHOT_AT=pass:file.png,...: the window, menu and all)
+	if (const char *sa = getenv("VF2_WINDOW_SHOT_AT"))
+		for (std::string all = std::string(sa) + ","; !all.empty(); all.erase(0, all.find(',') + 1)) {
+			const std::string t = all.substr(0, all.find(','));
+			if (const size_t c = t.find(':'); c != std::string::npos) window_shots.push_back({ strtoll(t.c_str(), nullptr, 10), t.substr(c + 1) });
+		}
 	static const bool fps_log = getenv("VF2_KIDS_FPS") != nullptr;
 	FILE *trace = getenv("VF2_KIDS_TRACE") ? fopen(getenv("VF2_KIDS_TRACE"), "w") : nullptr;
 	if (trace) fprintf(trace, "# pass present_ms show_at_ms frames_run kind note\n");
 	// smooth motion: the moment the next picture is shown, the next refresh of the screen after this present (the
 	// refreshes' own times, a refresh apart, not when the loop got round to them: as the ST-V repo's player)
 	double refresh = 1.0 / 60, refresh_t = 0, show_at = now_s();
+	double cap = 60, budget = 1;                     // (Display > Frame limit's: below)
+	uint64_t budget_t = SDL_GetTicksNS(), vsync_t = 0;
+	bool vsync_on = cfg.vsync;
 	const double trace_t0 = now_s();
 
 	// ---- the loop ----
@@ -1193,6 +1342,7 @@ int run(const start &s)
 			for (int k = 0; k < SDL_GAMEPAD_BUTTON_COUNT; k++) SDL_SetJoystickVirtualButton(test_pad, k, down[k]);
 		}
 		if (window_moved) { window_moved = false; remember_window(); }
+		if (window_rescale) { window_rescale = false; apply_window_scale(); menu.refresh(); }   // (the last pass's events asked)
 		const bool menu_was_open = menu.is_open();
 		SDL_Event e;
 		while (SDL_PollEvent(&e)) {
@@ -1201,8 +1351,22 @@ int run(const start &s)
 				window_moved = true;
 			if ((e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || e.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) && !fs_win_on &&
 				cfg.fullscreen != (e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN)) { cfg.fullscreen = e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN; cfg_dirty = true; }
+			if (e.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN && cfg.window_scale > 0) window_rescale = true;
+			// Window size: the window resized by hand (a corner dragged, maximised): Free again
+			if (e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED && cfg.window_scale > 0 && !window_rescale && !is_fullscreen() &&
+				(e.window.data1 != win_expect_w || e.window.data2 != win_expect_h)) {
+				int pw = 0, ph = 0;
+				SDL_GetWindowSize(win, &pw, &ph);
+				if (pw == win_set_w && ph == win_set_h) window_rescale = true;   // (the same points: another density)
+				else {
+					fprintf(stderr, "window size: resized to %d x %d pixels: Free\n", e.window.data1, e.window.data2);
+					cfg.window_scale = 0;
+					cfg_dirty = true;
+					menu.refresh();
+				}
+			}
 			if (e.type == SDL_EVENT_JOYSTICK_ADDED) give_unknown_sticks();
-			else if (e.type == SDL_EVENT_RENDER_DEVICE_RESET) drop_textures();   // (made again as they're shown)
+			else if (e.type == SDL_EVENT_RENDER_DEVICE_RESET) { drop_textures(); crt_paint.lost(); }   // (made again as they're shown)   // (made again as they're shown)
 			else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && menu.is_open() && !menu.capturing()
 					 && (e.key.scancode == SDL_SCANCODE_F11 || (e.key.scancode == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT))))
 				set_fullscreen(!is_fullscreen());
@@ -1214,7 +1378,7 @@ int run(const start &s)
 				if (k == SDL_SCANCODE_ESCAPE) open_menu();
 				else if (k == SDL_SCANCODE_P) paused = !paused;
 				else if (k == SDL_SCANCODE_F3) power_cycle();
-				else if (k == SDL_SCANCODE_F5) set_scale(cfg.scale % 6 + 1);
+				else if (k == SDL_SCANCODE_F5) set_scale(cfg.scale % MAX_SCALE + 1);
 				else if (k == SDL_SCANCODE_F6) set_shape(aspect_i + 1);
 				else if (k == SDL_SCANCODE_F11 || (k == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT))) set_fullscreen(!is_fullscreen());
 				else if (k == SDL_SCANCODE_F12) {   // the picture as drawn, into Screenshots in the data folder (numbered)
@@ -1244,19 +1408,36 @@ int run(const start &s)
 		if (!menu.is_open()) {
 			switch (read_controls()) {
 			case hotkey::menu: open_menu(); clear_controls(); break;
-			case hotkey::scale: set_scale(cfg.scale % 4 + 1); break;
+			case hotkey::scale: set_scale(cfg.scale % MAX_SCALE + 1); break;   // (as F5: 1x to 6x, as VF2's)
 			case hotkey::aspect: set_shape(aspect_i + 1); break;
 			case hotkey::none: break;
 			}
 			ff = SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_TAB] || test_fast;
 		} else for (auto &h : cab.held) h = 0;
 
-		// the frames run since the last pass: drawn, the newest shown
-		// (with smooth motion, the picture for the moment this pass's present will show)
+		// the frames run since the last pass: drawn, the newest shown; with smooth motion, the picture for the moment
+		// this pass's present will show
 		const bool unseen = booting;   // (the boot: its frames drawn, none shown)
-		bool fresh = b->draw(!unseen);
+		// Display > Frame limit, VF2's (and VF Remix's): the pictures a second at most by a budget, the screen's refresh
+		// (the default) or more with V-Sync on: a picture every refresh; under the game's own rate a new frame's picture
+		// waits for the budget too. None drawn while the window is minimised or covered (only the frames' VDP1 work, kept up).
+		{ const uint64_t bt = SDL_GetTicksNS();
+		  if (bt - vsync_t > 1000000000ull) { vsync_t = bt; int v = 0; vsync_on = SDL_GetRenderVSync(ren, &v) && v != 0; }
+		  const double screen_hz = 1.0 / refresh;
+		  cap = cfg.frame_limit == 0 ? 1e6 : cfg.frame_limit < 0 ? screen_hz : double(cfg.frame_limit);
+		  budget = std::min(2.0, budget + double(bt - budget_t) * cap / 1e9);
+		  budget_t = bt; }
+		const bool every_refresh = !hidden && vsync_on && cap >= (1.0 / refresh) * 0.95;
+		const bool capped_low = cap < b->frame_hz() * 0.95;
+		const bool picture_now = every_refresh || budget >= 1;
+		const bool out_of_sight = window_shown && !hidden && (SDL_GetWindowFlags(win) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED));
+		const bool may_show = !unseen && !out_of_sight;
+		// (a frame's own picture by the budget under the game's rate, smooth motion on or off: on, a scene with no 3D to
+		// blend between, the title's, has the frames' own pictures, and they'd have gone past the limit)
+		bool fresh = b->draw(may_show && (!capped_low || budget >= 1));
 		std::string note;
-		if (b->smooth() && !unseen) fresh = b->draw_smooth(show_at, trace ? &note : nullptr) || fresh;
+		if (b->smooth() && may_show && picture_now) fresh = b->draw_smooth(show_at, trace ? &note : nullptr) || fresh;
+		if (fresh) budget = std::max(0.0, budget - 1);
 		if (fresh) { pictures++; take_picture(); }
 		if (!window_shown && shown && !unseen) {   // (the first picture: the window shown, as VF2's)
 			SDL_ShowWindow(win);
@@ -1276,6 +1457,9 @@ int run(const start &s)
 			if (w > 0 && write_png(shots.front().second.c_str(), px.data(), w, h)) fprintf(stderr, "test: frame %llu's picture to %s (%dx%d)\n", (unsigned long long)frames_done.load(), shots.front().second.c_str(), w, h);
 			shots.erase(shots.begin());
 		}
+		if (out_of_sight) { SDL_DelayNS(uint64_t(refresh * 1e9)); show_at = now_s() + refresh; continue; }   // (nothing to see: a refresh's sleep)
+		// (V-Sync off or under a limit: no new picture and no menu over it, nothing to present; until the budget's next)
+		if (!fresh && !vsync_on && !menu.is_open() && shown) { SDL_DelayNS(uint64_t(std::clamp((1 - budget) / cap, 0.0002, 0.002) * 1e9)); continue; }
 		SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
 		SDL_RenderClear(ren);
 		if (shown) {
@@ -1285,7 +1469,9 @@ int run(const start &s)
 			float w = float(ww), h = w / float(pic.aspect);
 			if (h > wh) { h = float(wh); w = h * float(pic.aspect); }
 			const SDL_FRect dst{ std::round((ww - w) / 2), std::round((wh - h) / 2), std::round(w), std::round(h) };
-			SDL_RenderTexture(ren, shown, nullptr, &dst);
+			crt_paint.draw(ren, shown, &dst, cfg.crt_colours, cfg.brightness, cfg.gamma);   // (CRT colours, brightness, gamma: the picture only)
+			crt_on = cfg.crt_colours || cfg.brightness != 100 || cfg.gamma != 100;
+			glass.draw(ren, dst, cfg.filter, float(LINES));   // (Screen filter: over the game's 448 lines)
 		}
 		const double t = now_s();
 		if (t - fps_t >= 1.0) {
@@ -1303,6 +1489,19 @@ int run(const start &s)
 			title_t = t;
 		}
 		menu.render(true);
+		if (!window_shots.empty() && pass >= window_shots.front().first) {   // (tests: the window, menu and all)
+			if (SDL_Surface *shot = SDL_RenderReadPixels(ren, nullptr)) {
+				if (SDL_Surface *x = SDL_ConvertSurface(shot, SDL_PIXELFORMAT_XRGB8888)) {
+					std::vector<uint32_t> px(size_t(x->w) * x->h);
+					for (int y = 0; y < x->h; y++) memcpy(&px[size_t(y) * x->w], (uint8_t *)x->pixels + y * x->pitch, size_t(x->w) * 4);
+					if (write_png(window_shots.front().second.c_str(), px.data(), x->w, x->h))
+						fprintf(stderr, "test: pass %lld's window to %s (%dx%d)\n", (long long)pass, window_shots.front().second.c_str(), x->w, x->h);
+					SDL_DestroySurface(x);
+				}
+				SDL_DestroySurface(shot);
+			}
+			window_shots.erase(window_shots.begin());
+		}
 		SDL_RenderPresent(ren);
 		const double presented = now_s();
 		if (trace) fprintf(trace, "%lld %.3f %.3f %llu %c %s\n", (long long)pass, (presented - trace_t0) * 1e3, (show_at - trace_t0) * 1e3,
@@ -1333,6 +1532,7 @@ int run(const start &s)
 		if (cfg_dirty || !fs::is_regular_file(settings_path, ec)) { cfg.aspect = aspect_i; fs::create_directories(kdir, ec); cfg.save(settings_path); }
 	}
 	drop_textures();
+	crt_paint.release();
 	b.reset();                           // (its GPU renderer before the renderer's device goes)
 	if (test_pad) SDL_CloseJoystick(test_pad);
 	for (auto &pd : pads) if (pd) SDL_CloseGamepad(pd);

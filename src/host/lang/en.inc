@@ -850,7 +850,8 @@ T(FAIL_WINDOW, "Couldn't open the window: {why}")
 T(FAIL_GRAPHICS, "Couldn't start the graphics: {why}")
 T(FAIL_PICTURE, "Couldn't make the picture: {why}")
 // Virtua Fighter Kids' menu (kids.cpp): its own helps where VF2's say more than it has
-T(KD_DISPLAY_HELP, "Picture shape, fullscreen, render scale, the 3D models, smooth motion, the backdrop, V-Sync and the frame rate.")
+T(KD_DISPLAY_HELP, "Picture, quality, screen filter and colours.")   // Display (Kids): VF2's without the free camera
+T(KD_WINDOW_SIZE_HELP, "Sizes the window to a whole multiple of the arcade's 448 lines (1x: 598 x 448 for the 4:3 picture, wider for a wider shape). Only the sizes your screen holds, for playing in a window. Resizing the window by hand sets it back to Free.")   // Display > Picture > Window size (Kids): its 448 lines
 T(KD_SOUND_HELP, "The volume.")
 T(D_BACKDROP, "Backdrop")   // Display > Backdrop (Kids): how far the scenery behind the ring turns with the camera
 T(D_BACKDROP_HELP, "Turns with the camera: the scenery turns as far as the floor and the fighters do, as a distant backdrop would. Arcade: as the arcade drew it, about a third as far.")
