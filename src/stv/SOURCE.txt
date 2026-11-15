@@ -1,5 +1,5 @@
 # The ST-V board, copied by tools/stv/sync.sh. Not edited here: change it in the ST-V repo and copy again.
-commit c888ac3298513e053eb49962efbfec7054712fad
+commit 4b3e18d994fde58ad0af5e23a5b11ded928ff7ca
 2290c642a557fd09793e52b83ecedee85ec52978cb4139f243bd7b6d787465d6  src/stv/core/dasm_shim.h
 736bf55132d66558eb6edfe5c1a7bb501a02af77fd8081a1fdc562bae54bc97f  src/stv/core/mame_shim.cpp
 5416055912261cc3218b7be9f0a9f5d4f832183589b6ac9ccf8385b98b6f13d8  src/stv/core/mame_shim.h
@@ -10,8 +10,8 @@ c207052464805670b842050714f4f7f4cbdb2d0865fdc40a1a741c6a882a5226  src/stv/core/s
 01ce7ca7833013e91193ba0877f36f81a856b73486d5ee2d537a704067fb4a63  src/stv/emu/sched.h
 f057a2b925d19e33989b57a41560ca7a7d69868296172d22358459b876f57344  src/stv/emu/screen.cpp
 ec5f3ef14d2a7908753b89aff4b9252a28a11891065f739475a3eaab34901fc1  src/stv/emu/screen.h
-dcf3f19aa06520d294173f11935f156c2113aacbe4c3c866ab17a11e458e279c  src/stv/machine/arcade_settings.cpp
-a82f07256f6b6fd4501a6f05ce460493cdc7f2323f05e8d2fa45a140695fe132  src/stv/machine/arcade_settings.h
+e580e67af62e20f384f5d4a9f5c27ef3573edda094ab2a939468cf4d8d0e22ed  src/stv/machine/arcade_settings.cpp
+481b332f6d01ff7094c930dd7b23ea3c619bdd1d8e1790d3e022e1ad5ba9240b  src/stv/machine/arcade_settings.h
 6bc3dd8627590a3ae42826f517f991c80a9adec6b1f8dfe23f222921e2176021  src/stv/machine/attract_sound.cpp
 f6c93472a01892696fedad8b7c0c60b76c55b36fe0e6ec7c3f129b2b013e75bd  src/stv/machine/attract_sound.h
 5a7a74533fcdf439c2a3c353b99524c43472a7d1a21428c1fd366459b46bf16e  src/stv/machine/audiocpu.cpp
@@ -62,15 +62,15 @@ dc88e5a41c6e33d1cb7a44810ebc5ea793bcac06fc7ceb7a0cc4188c2a496f77  src/stv/sound/
 f3787fff42b674aa66fcf2b9fdc7ca463276c4e6e42be7d4f56289e327c8ac2d  src/stv/video/frame.h
 29d9cb3957e2aaf28ab31e7fd3214132d0e61d6ed5ab6f4d03afe3cb1035a561  src/stv/video/gpu/gpu_render.cpp
 44151bc7609ac563b2676787790b21ff9b60f19b3bf8a873811f2da307ed42e5  src/stv/video/gpu/gpu_render.h
-48dd1c4c01040325fc15a4ca86a3c0c50036800dc4c3cd8c8cbc82740702a82f  src/stv/video/gpu/gpu_shaders.h
+da90823d91c063da037590c73c1c143942d6420cf39d942eafa1c6af17745b51  src/stv/video/gpu/gpu_shaders.h
 e510a49a569a84a2dc70801c4e4efb7ee3e189344d58a641ac2d7785e2d6cc3f  src/stv/video/gpu/gpu_shared.h
 5fb62aafb12ec5e511e7457216d5676a270a1504bea149c4593d721b2ae368ee  src/stv/video/gpu/gpu_vdp1.cpp
 89c0e15677b5a34dd2aac0989822aaa57ac978d375def8dbbd5884f930a93a85  src/stv/video/gpu/gpu_vdp1.h
-278e35e2253b2f4f95c3a4437b30c36b6720a944c7783e23b4ed2be5bfc8844b  src/stv/video/gpu/gpu_vdp2.cpp
+e05a807f9393a232a13a30f70e7151b0ee956dde75f83f8ae94860b1de05f771  src/stv/video/gpu/gpu_vdp2.cpp
 6717df58a91d8dd6307cd36ac4cb086fa3e1620088770d6d3de347bb6d1edf63  src/stv/video/gpu/gpu_vdp2.h
 5ee73c049921bf2fe759528a06d475e4a9503d3afa339f43c3930bd67bc7c4c9  src/stv/video/gpu/shaders/exact.glsl
 4a83bcb1f44bd202599aa09e4d04ccc6444f06709209f948b30eda966bf294e4  src/stv/video/gpu/shaders/vdp1.comp
-0c6cfe9af4feb70544633385755c36125c9b7d7c961cb46a66e5bd2714d07135  src/stv/video/gpu/shaders/vdp2.comp
+852e89ed4d3b844370ddc04e33b1331797d41b349bbb431d4b3ac916616edf48  src/stv/video/gpu/shaders/vdp2.comp
 012794d602e9db552d0d7393f668d69a19814af01114068c16326baeb4c160af  src/stv/video/mame_quirks.h
 b5c862456407602908f8ab2064cb9c9e8decb0e628ac62be1f4e4ad443bc4030  src/stv/video/render.cpp
 93b07f41c6ce43e1ed4428ca582e2cad49947c48970a5f40822adc36a604f89e  src/stv/video/render.h
@@ -78,7 +78,7 @@ b5c862456407602908f8ab2064cb9c9e8decb0e628ac62be1f4e4ad443bc4030  src/stv/video/
 ec59309c2dc9656c2968b8907ce4bf175ab1c8e930da3691079d776642c22a50  src/stv/video/vdp1.h
 77e390e827dc646bf5d9ff906a81b0a54b90d6ccc2cf1e044ab9af623e633ee3  src/stv/video/vdp1_draw.cpp
 a84d579436a57194253b7d91877caaafe3b1407d945611fc4dab538f9cb8ee94  src/stv/video/vdp1_draw.h
-3c66c4e2eec439edd6157cb1d6d0533043ec56ed84bfa5513138ab103ac77b36  src/stv/video/vdp2_draw.cpp
+e7b952876bb5e18c5a22fae4aee1aef4cacc995e12806655ae7d76fff6a06481  src/stv/video/vdp2_draw.cpp
 cfd6ad0f117b0649f36d78b99450ffe20302383e7b34bd88a0c51ae500843eec  src/stv/video/vdp2_draw.h
 ba2727f03c9209be81094983833cd01a723af21e95c84d6f55d681de79eee3e7  src/stv/video/workers.h
 f5b9b87249dec74592eeb06c3d16fa97db3c0740e570651068eeafb1a7a6fbf1  third_party/mame/m68000/m68000-decode.cpp

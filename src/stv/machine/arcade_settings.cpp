@@ -1,6 +1,7 @@
 // See arcade_settings.h. Ours: the offsets, codes and the checksum's constants were found by changing each setting in
 // the test menus and reading the BIOS's and games' code (docs/cheats.md); no game data is kept here.
 #include "arcade_settings.h"
+#include <algorithm>
 
 namespace stv {
 
@@ -114,6 +115,47 @@ bool settings_write(game g, std::vector<uint8_t> &d, const std::vector<int> &val
 	e[8] = uint8_t(ck >> 8); e[9] = uint8_t(ck);
 	for (int i = 4; i < 0x40; i++) e[0x3c + i] = e[i];   // the BIOS's second copy (0x40-0x7B), written with the first
 	return true;
+}
+
+patch_set free_play_notices(game g)
+{
+	patch_set s;
+	code_patch p;
+	if (g == game::vfremix)
+	{
+		// record 25: cell list (long), width 10, height 2 (words), tile base (long), two words; ours keeps the size
+		p.what = "VF Remix: the FREE PLAY image drawn with blank cells";
+		p.addr = 0x0602ba4c;
+		p.len = 16;
+		p.crc = 0x73c09d3cu;
+		p.code = { 0x06, 0x0e, 0xa0, 0x00, 0x00, 0x0a, 0x00, 0x02, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00 };
+		s.patches.push_back(p);
+		// its new cell list: in the 38 KB that nothing touches after the boot's clear (docs/fixes.md); kept at zero
+		s.each_frame.push_back([](board &b) { std::fill(b.wram_h.begin() + 0xea000, b.wram_h.begin() + 0xea028, uint8_t(0)); });
+	}
+	else
+	{
+		// in a fight: the string (in turn with PRESS START BUTTON, bottom right)
+		p.what = "VF Kids: the fight's FREE PLAY string made spaces";
+		p.addr = 0x0603c664;
+		p.len = 9;
+		p.crc = 0x9dbd988fu;
+		p.code = std::vector<uint8_t>(9, uint8_t(' '));
+		s.patches.push_back(p);
+		// in attract: image 0x95 of the map-image table at 0x0609CF68 (drawn by 0x06011818 from 0x0603BFEA into the
+		// NBG2 map's work-RAM copy at 0x060CC000, rows 52-54), 25 x 3 cells whose list is at 0x00239C7C (width, height,
+		// then a word per cell, added to 0x10FD). Every cell's word becomes 0xEF43, which gives 0x0040, the blank the
+		// layer has around it; the size is kept.
+		code_patch q;
+		q.what = "VF Kids: the attract's FREE PLAY image drawn with blank cells";
+		q.addr = 0x00239c7c;
+		q.len = 4 + 2 * 25 * 3;
+		q.crc = 0xc77ae95au;
+		q.code = { 0x00, 25, 0x00, 3 };
+		for (int i = 0; i < 25 * 3; i++) { q.code.push_back(0xef); q.code.push_back(0x43); }
+		s.patches.push_back(q);
+	}
+	return s;
 }
 
 int bios_region(const board &b)

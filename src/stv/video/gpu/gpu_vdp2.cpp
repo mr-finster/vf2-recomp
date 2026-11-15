@@ -1103,8 +1103,10 @@ bool gpu_vdp2::setup(const frame_packet &p, int n, const mame_quirks &q, frame_d
 		{
 			const int32_t *w = out.lines.data() + g.lines + y * V2_LS_WORDS;
 			if (w[2] == 0 || g.incy == 0) continue;
-			const int64_t step = int64_t(uint64_t(uint32_t(w[14])) | uint64_t(uint32_t(w[15])) << 32);
-			const int64_t lo = ((int64_t(w[3]) << 16) + step * fl_lo) >> 32, hi = ((int64_t(w[3]) << 16) + step * fl_hi) >> 32;
+			// (the map x of the first and last fine dots, as tiles_fine: x16 + incx * fl / n, rounded down)
+			const int64_t a = int64_t(uint32_t(w[2])) << 16;
+			const int64_t lo = ((int64_t(w[3]) << 16) + a * (fl_lo / n)) >> 32;
+			const int64_t hi = ((int64_t(w[3]) << 16) + a * (fl_hi / n) + (a * (fl_hi % n)) / n) >> 32;
 			span = std::max(span, hi - lo + 1);
 		}
 		if (span <= 0 || span > 4096) continue;   // (zoomed far out: each dot draws itself)
