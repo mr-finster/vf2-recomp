@@ -80,7 +80,8 @@ public:
 	// drawn as the newer update has them. False when it can't (no 3D, too few updates, MAME's path): compose as usual.
 	void set_smooth(bool on);
 	bool smooth() const;
-	struct smooth_info { uint64_t from = 0, to = 0, vdp2_frame = 0; double t = 0; uint32_t blended = 0, total = 0; };
+	// (rotation: the floor's parameters asked to blend too, between the packets of from and to; see gpu_vdp2.h)
+	struct smooth_info { uint64_t from = 0, to = 0, vdp2_frame = 0; double t = 0; uint32_t blended = 0, total = 0; bool rotation = false; };
 	bool compose_smooth(double g, const std::vector<const frame_packet *> &recent, smooth_info *info = nullptr);
 
 	int width() const;                         // the picture: the native size times the scale
