@@ -979,6 +979,7 @@ struct gpu_vdp1::builder
 			if (k3 && !p3d_agrees(type)) k3 = nullptr;
 			if (k3) k3 = &e.cmds3d[ci];
 			k3_moved = k3 && (std::memcmp(k3->x, own.cmds3d[ci].x, sizeof k3->x) || std::memcmp(k3->y, own.cmds3d[ci].y, sizeof k3->y));
+			if (k3_moved && k3->pad[0]) continue;   // (smooth motion's in-between: a face just turned toward the camera, edge-on: gpu_render.cpp's blend)
 			if (!q.quad_edge_walk)
 			{
 				if (type <= 7) hw_command(k);

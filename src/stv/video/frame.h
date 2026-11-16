@@ -31,7 +31,7 @@ struct vdp1_cmd3d
 	                                                     // before local coordinates are added), not rounded
 	float w[4] = {};                                     // 1 / depth at each corner (any scale the same within a frame; > 0)
 	uint8_t valid = 0;                                   // 0: nothing known, draw as VDP1 does
-	uint8_t pad[3] = {};
+	uint8_t pad[3] = {};                                 // (pad[0]: set only in smooth motion's in-between copies: not drawn)
 	uint32_t id = 0;                                     // which polygon of which model, the same from frame to frame where
 	                                                     // the game's tables allow (0: unknown), for blending between frames
 };
