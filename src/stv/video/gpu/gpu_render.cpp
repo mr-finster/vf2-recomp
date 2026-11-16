@@ -658,7 +658,7 @@ struct gpu_renderer::impl
 		if (found * 2 < total || far * 8 > found) return;
 		uint32_t blended = 0;
 		// each blended corner's move (where cur has it, to where it is drawn), for the commands that can't be blended
-		struct moved { float x, y, dx, dy, wr; };
+		struct moved { float x, y, w, dx, dy, wr; };
 		std::vector<moved> moves;
 		std::vector<uint8_t> done;   // (per command of sevents, in order: blended)
 		// The corners each update's polygons share (the same point to the bit: the same vertex of the model), and which
@@ -702,7 +702,7 @@ struct gpu_renderer::impl
 				for (int j = 0; j < 4; j++)
 				{
 					const float x = a.x[j] + (k.x[j] - a.x[j]) * f, y = a.y[j] + (k.y[j] - a.y[j]) * f, w = a.w[j] + (k.w[j] - a.w[j]) * f;
-					moves.push_back(moved{ k.x[j], k.y[j], x - k.x[j], y - k.y[j], k.w[j] > 0 ? w / k.w[j] : 1.0f });
+					moves.push_back(moved{ k.x[j], k.y[j], k.w[j], x - k.x[j], y - k.y[j], k.w[j] > 0 ? w / k.w[j] : 1.0f });
 					k.x[j] = x; k.y[j] = y; k.w[j] = w;
 				}
 				done.back() = 1;
@@ -713,12 +713,18 @@ struct gpu_renderer::impl
 		// where cur has it, it stood a whole update's motion ahead of its model, a sliver or a chip floating off it (VF
 		// Remix's 30 Hz fights: dozens each in-between, the edge strips of arms, backs and legs). A corner it shares
 		// with blended polygons (the same point to the bit) takes their move, its other corners the mean of those. One
-		// joined to none is a model of its own (a hand the game swapped for a fist): left where cur has it, as moving it
-		// with whatever is nearest on the screen moved it with what is in front of it or behind it
+		// joined to none is a model of its own (a hand the game swapped for a fist, a fist's knuckles): the polygons of
+		// it that share corners, together, take the move of the blended corner nearest to them where cur has both, if
+		// one is within JOIN dots and at the depth of the corner it's nearest to (a tenth either way): the wrist the
+		// fist is on. Left where cur had them, a fist stood a whole update's punch ahead of its arm, a hand's width off
+		// it, and knuckles floated above a fist (VF Remix's match, pictures 105 and 420 of clip v4). One with no
+		// blended corner that close, at that depth, is left where cur has it, as moving it with whatever is nearest on
+		// the screen moved it with what is in front of it or behind it
 		if (!moves.empty())
 		{
 			std::unordered_map<uint64_t, const moved *> at;
 			for (const moved &m : moves) at.emplace(pt(m.x, m.y), &m);
+			std::vector<vdp1_cmd3d *> alone;   // (joined to none, in order)
 			size_t di = 0;
 			for (auto &e : sevents)
 				for (auto &k : e.cmds3d)
@@ -734,7 +740,7 @@ struct gpu_renderer::impl
 						mv[j] = it->second;
 						n++; sx += mv[j]->dx; sy += mv[j]->dy; sw += mv[j]->wr;
 					}
-					if (!n) continue;
+					if (!n) { alone.push_back(&k); continue; }
 					// (one prev didn't draw that cur has edge-on, both its triangles under a quarter of a dot thick:
 					// a face just turned toward the camera, the dark inside of Akira's trouser hem in VF Remix. Its 3D
 					// can't draw it, so it's drawn as VDP1 does, a whole dot thick at rounded corners: in cur the cloth
@@ -756,6 +762,39 @@ struct gpu_renderer::impl
 						k.x[j] += m.dx; k.y[j] += m.dy; k.w[j] *= m.wr;
 					}
 				}
+			// the polygons joined to none, in groups by the corners they share; each group the move of its nearest
+			// blended corner (above)
+			constexpr float JOIN = 6;
+			std::vector<size_t> group(alone.size());
+			for (size_t i = 0; i < alone.size(); i++) group[i] = i;
+			auto root = [&](size_t i) { while (group[i] != i) i = group[i] = group[group[i]]; return i; };
+			std::unordered_map<uint64_t, size_t> corner_of;
+			for (size_t i = 0; i < alone.size(); i++)
+				for (int j = 0; j < 4; j++)
+				{
+					auto [it, fresh] = corner_of.emplace(pt(alone[i]->x[j], alone[i]->y[j]), i);
+					if (!fresh) group[root(i)] = root(it->second);
+				}
+			std::unordered_map<size_t, std::pair<float, const moved *>> best;   // (group: the nearest blended corner)
+			for (size_t i = 0; i < alone.size(); i++)
+			{
+				const vdp1_cmd3d &k = *alone[i];
+				auto &b = best.emplace(root(i), std::make_pair(JOIN * JOIN, nullptr)).first->second;
+				for (int j = 0; j < 4; j++)
+					for (const moved &m : moves)
+					{
+						const float dx = m.x - k.x[j], dy = m.y - k.y[j], d = dx * dx + dy * dy;
+						if (d > b.first || k.w[j] <= 0 || m.w <= 0 || std::fabs(m.w - k.w[j]) > 0.1f * k.w[j]) continue;
+						b = { d, &m };
+					}
+			}
+			for (size_t i = 0; i < alone.size(); i++)
+			{
+				const moved *m = best[root(i)].second;
+				if (!m) continue;
+				vdp1_cmd3d &k = *alone[i];
+				for (int j = 0; j < 4; j++) { k.x[j] += m->dx; k.y[j] += m->dy; k.w[j] *= m->wr; }
+			}
 		}
 		if (info) info->blended = blended;
 	}

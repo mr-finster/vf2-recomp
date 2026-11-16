@@ -47,7 +47,9 @@ copy, for VF Remix):
 - `m68000/`: the Motorola 68000 (Olivier Galibert), the copy above: the ST-V repo's is the same MAME files and adds
   three getters and the RESET instruction's line (`set_reset_cb`) to `m68000.h`, so the sync keeps one copy for both
   boards (VF2's sound board binds no line: it runs as before)
-- `scsp/`: the Yamaha YMF292-F SCSP and its DSP (ElSemi, R. Belmont), unchanged: MAME 0.289's, not the port in
+- `scsp/`: the Yamaha YMF292-F SCSP and its DSP (ElSemi, R. Belmont): MAME 0.289's, with two additions marked in
+  them (the groups' volumes, and `SCSPDSP::StepHW`, the DSP's step as the hardware is understood to run it, off unless
+  `STV_SCSP_DSP_HW=1`, adapted from saturn-recomp's: MIT, its notice in `scspdsp.cpp`), not the port in
   `src/machine/scsp.*` that VF2's sound board plays. Both are `scsp_device`: the Makefile renames this one in its
   objects (`stv_scsp_device`, `stv_SCSPDSP`)
 - `scudsp/`: the SCU DSP (Angelo Salese, Mariusz Wojcieszek)
