@@ -20,6 +20,7 @@ void patch_set::apply(board &b)
 		uint8_t *at = ram->data() + off;
 		if (crc32_of(at, p.len) != p.crc) continue;   // not the code we expect (not loaded yet, or already patched)
 		std::copy(p.code.begin(), p.code.end(), at);
+		if (ram == &b.wram_h && b.rec) b.rec->code_written(off, int(p.len));   // (the recompiler stops running the old code)
 		applied++;
 	}
 	for (auto &f : each_frame) f(b);

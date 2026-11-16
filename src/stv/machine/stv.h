@@ -9,6 +9,7 @@
 #include "../emu/sched.h"
 #include "../emu/screen.h"
 #include "../sh2/sh7604.h"
+#include "../sh2/sh2_rec.h"
 #include "../sound/scsp_port.h"
 #include "../video/vdp1.h"
 #include "audiocpu.h"
@@ -129,6 +130,15 @@ struct board
 	uint32_t tagged = 0;       // slots tagged since their last voice started (bit per slot)
 	// tools: each write to the SCSP's registers (cpu 0/1 = an SH-2, 2 = the 68000; word offset, data, mask)
 	std::function<void(int, uint32_t, uint16_t, uint16_t)> scsp_watch;       // at VBLANK-in, before the SCU hears of it (the reference's stvlog::end_frame)
+
+	// The SH-2 recompiler (src/sh2/sh2_rec.h, docs/step5-recomp.md): made at start() when STV_REC=1, else null and the
+	// interpreter runs as it always has. Both CPUs share it. rec_frame() at each VBLANK-in makes the native code once the
+	// boot has copied the program in, checks it against WRAM-H, and makes it again when the program has changed.
+	std::unique_ptr<sh2rec::Rec> rec;
+	bool rec_wanted = false;              // STV_REC=1 (or set before start())
+	void rec_frame();
+	uint64_t rec_hash = 0;                // the program's bytes at the last VBLANK-in (made once they stay the same)
+	bool rec_failed = false;
 
 	// stand-ins: what touched them first
 	struct first_use { std::string device; uint32_t addr; bool write; int cpu; uint32_t pc; };

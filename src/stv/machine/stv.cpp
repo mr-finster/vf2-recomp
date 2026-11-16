@@ -1,6 +1,10 @@
 // See stv.h. Ours; the behaviour follows MAME 0.289's stv.cpp, saturn_m.cpp and saturn_v.cpp, read as
 // documentation. Comments name the MAME function whose behaviour each piece reproduces.
 #include "stv.h"
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace stv {
@@ -88,6 +92,19 @@ void board::note(const char *dev, uint32_t a, bool w, int c)
 
 void board::start()
 {
+	if (const char *e = getenv("STV_REC")) rec_wanted = rec_wanted || atoi(e) != 0;
+	if (rec_wanted && !rec) {
+		std::string why;
+		const auto t0 = std::chrono::steady_clock::now();
+		if (sh2rec::self_check(why)) {
+			rec = std::make_unique<sh2rec::Rec>();
+			rec->report = true;
+			cpu[0]->m_rec = cpu[1]->m_rec = rec.get();
+			fprintf(stderr, "SH-2 recompiler on: start-up self-check passed (%.0f ms)\n",
+					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+		} else
+			fprintf(stderr, "SH-2 recompiler: the start-up self-check failed (%s): running the game on the slower interpreter instead\n", why.c_str());
+	}
 	// the sound manager's periodic update, made before the devices start (running_machine::start)
 	sound_update_timer = sched.timer_alloc([this](int32_t) { scsp.update_stream(); }, "sound_manager update");
 	sound_update_timer->adjust(attotime::from_hz(50), 0, attotime::from_hz(50));
@@ -242,7 +259,12 @@ uint32_t board::read(int c, uint32_t a, int size)
 
 void board::write(int c, uint32_t a, uint32_t data, int size)
 {
-	if ((a & 0xde000000) == 0x06000000) { be_store(wram_h.data() + (a & 0xfffff), data, size); return; }   // as in read
+	if ((a & 0xde000000) == 0x06000000)   // as in read
+	{
+		be_store(wram_h.data() + (a & 0xfffff), data, size);
+		if (rec) rec->written(a & 0xfffff, size);
+		return;
+	}
 	if ((a & 0xdfe00000) == 0x00200000) { be_store(wram_l.data() + (a & 0xfffff), data, size); return; }
 	auto &cp = *cpu[c];
 	if (a >= 0xfffffe00) { cp.internal_write(a, data, size); return; }
@@ -314,7 +336,7 @@ void board::write(int c, uint32_t a, uint32_t data, int size)
 		return;
 	}
 	if (!hi && a >= 0x05fe0000 && a < 0x05fe00d0) { scu_dev->write(a - 0x05fe0000, data, size); return; }
-	if ((m & ~0x01f00000) >= 0x06000000 && (m & ~0x01f00000) < 0x06100000 && hi_ok) { mem(wram_h, m & 0xfffff); return; }
+	if ((m & ~0x01f00000) >= 0x06000000 && (m & ~0x01f00000) < 0x06100000 && hi_ok) { mem(wram_h, m & 0xfffff); if (rec) rec->code_written(m & 0xfffff, size); return; }
 }
 
 // (board timing: an SH-2's read of sound RAM, 0x05A00000-0x05AFFFFF and its cache-through mirror, costs
@@ -615,6 +637,7 @@ void board::scanline(int c, int32_t)
 			else if (vpos == vblank_line * y_step)
 			{
 				if (on_frame_end) on_frame_end();
+				if (rec) rec_frame();
 				frame++;
 				scu_dev->vblank_in_w(1);
 				vdp2.odd ^= 1;
@@ -677,6 +700,51 @@ bool board::load_nvram(const std::vector<uint8_t> &d)
 	for (int i = 0; i < 64; i++) eeprom.set_cell(i, uint16_t(d[2 * i] << 8 | d[2 * i + 1]));
 	std::copy(d.begin() + 128, d.end(), backupram.begin());
 	return true;
+}
+
+// ---------------------------------------------------------------- the SH-2 recompiler (docs/step5-recomp.md)
+
+void board::rec_frame()
+{
+	sh2rec::Rec &r = *rec;
+	const bool kids = which_game == game::vfkids;
+	const uint32_t *map = kids ? sh2rec::map_vfkids : sh2rec::map_vfremix;
+	const size_t count = kids ? sh2rec::map_vfkids_count : sh2rec::map_vfremix_count;
+	// the native code against RAM (also catches the host's own writes, which don't come through the bus)
+	if (r.built() && r.recheck() == 0) return;
+	if (rec_failed) return;
+	// not made yet, or the program changed: made once the program's bytes are the same as at the last VBLANK-in
+	// (the boot's copy, the test menu's, a patch: finished), the first time once every entry of the map holds an
+	// instruction (the game's program is in)
+	uint32_t lo = ~0u, hi = 0;
+	bool all_valid = true;
+	for (size_t i = 0; i < count; i++) {
+		const uint32_t o = map[i] & 0xfffff;
+		lo = std::min(lo, o);
+		hi = std::max(hi, o);
+		if (!sh2rec::valid(uint16_t(wram_h[o] << 8 | wram_h[o + 1]))) all_valid = false;
+	}
+	hi = std::min<uint32_t>(hi + 0x1000, uint32_t(wram_h.size()));
+	uint64_t h = 0x9E3779B97F4A7C15ull;
+	for (uint32_t o = lo & ~7u; o + 8 <= hi; o += 8) {
+		uint64_t v;
+		memcpy(&v, &wram_h[o], 8);
+		h = (h ^ v) * 0x100000001B3ull;
+		h ^= h >> 29;
+	}
+	const bool same = h == rec_hash;
+	rec_hash = h;
+	if (!same || (!r.built() && !all_valid)) return;   // (once made, any program is made again: the code is right for any bytes)
+	sh2rec::Stats st;
+	const bool again = r.built();
+	if (r.build(wram_h.data(), map, count, &st))
+		fprintf(stderr, "SH-2 recompiler: %s %zu instructions (%zu native) to %zu KB of native code in %.0f ms (frame %llu)\n",
+				again ? "made again (the program changed):" : "recompiled", st.instructions, st.native, st.code_bytes / 1024, st.ms,
+				(unsigned long long)frame);
+	else {
+		rec_failed = true;
+		fprintf(stderr, "SH-2 recompiler: couldn't make native code (no executable memory?): running the game on the slower interpreter instead\n");
+	}
 }
 
 } // namespace stv

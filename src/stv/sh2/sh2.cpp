@@ -156,32 +156,25 @@ void cpu::execute_run()
 	}
 	// the hooks are looked at once a slice (set them between slices), so a machine without them pays nothing an instruction
 	const bool hooked = trace != nullptr || m_watching;
+	if (!hooked)
+	{
+		if (m_rec)
+		{
+			m_rec->execute(*this);
+			return;
+		}
+		do
+			step();
+		while (m_sh2_state->icount > 0);
+		return;
+	}
 	do
 	{
 		// opcodes are fetched through the same space (ST-V has no separate opcode space)
 		const uint16_t opcode = m_bus.read16(m_sh2_state->pc >= 0x40000000 ? m_sh2_state->pc : m_sh2_state->pc & m_am);
-		if (hooked)
-		{
-			if (trace) trace(trace_ctx, *this, m_sh2_state->pc, opcode);
-			if (m_watch[(m_sh2_state->pc >> 1) & 63] == m_sh2_state->pc) watch(watch_ctx, *this, m_sh2_state->pc, opcode);
-		}
-
-		if (m_sh2_state->m_delay)
-		{
-			m_sh2_state->pc = m_sh2_state->m_delay;
-			m_sh2_state->m_delay = 0;
-		}
-		else
-			m_sh2_state->pc += 2;
-
-		execute_one(opcode);
-
-		if (m_test_irq && !m_sh2_state->m_delay)
-		{
-			check_pending_irq("mame_sh2_execute");
-			m_test_irq = 0;
-		}
-		m_sh2_state->icount--;
+		if (trace) trace(trace_ctx, *this, m_sh2_state->pc, opcode);
+		if (m_watch[(m_sh2_state->pc >> 1) & 63] == m_sh2_state->pc) watch(watch_ctx, *this, m_sh2_state->pc, opcode);
+		body(opcode);
 	} while (m_sh2_state->icount > 0);
 }
 

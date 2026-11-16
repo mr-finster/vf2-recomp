@@ -103,6 +103,16 @@ public:
 #include "sh_decl.inc"
 };
 
+class cpu;
+
+// The recompiled code (src/sh2/sh2_rec.h): when a CPU has one, execute_run() hands it the slice; it runs native code
+// where it has some and the interpreter's own step() everywhere else
+struct recompiler
+{
+	virtual ~recompiler() = default;
+	virtual void execute(cpu &c) = 0;
+};
+
 class cpu : public sh_common_execution
 {
 public:
@@ -115,6 +125,33 @@ public:
 	int icount() const { return m_sh2_state->icount; }
 	void adjust_icount(int d) { m_sh2_state->icount += d; }   // MAME's adjust_icount / abort_timeslice
 	void set_cpu_off(bool off) { m_cpu_off = off; }
+
+	// The interpreter's loop body (execute_run's, below): one instruction at PC, as MAME's loop runs it. body() is the
+	// same for an opcode already in hand (the recompiler's: its code is made from what RAM holds there).
+	inline void step()
+	{
+		body(m_bus.read16(m_sh2_state->pc >= 0x40000000 ? m_sh2_state->pc : m_sh2_state->pc & m_am));
+	}
+	inline void body(uint16_t opcode)
+	{
+		if (m_sh2_state->m_delay)
+		{
+			m_sh2_state->pc = m_sh2_state->m_delay;
+			m_sh2_state->m_delay = 0;
+		}
+		else
+			m_sh2_state->pc += 2;
+
+		execute_one(opcode);
+
+		if (m_test_irq && !m_sh2_state->m_delay)
+		{
+			check_pending_irq("mame_sh2_execute");
+			m_test_irq = 0;
+		}
+		m_sh2_state->icount--;
+	}
+	recompiler *m_rec = nullptr;           // set: execute_run() hands it the slice (unless a trace or watch hook is set)
 
 	// before each instruction: the PC it is about to run and the opcode (the reference's stvlog::exec point)
 	void (*trace)(void *ctx, cpu &c, uint32_t pc, uint16_t op) = nullptr;

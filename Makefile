@@ -128,7 +128,7 @@ STV = src/stv
 STV_TP = third_party/mame
 STV_SCSP = $(STV_TP)/scsp/scsp.cpp $(STV_TP)/scsp/scspdsp.cpp
 STV_SCUDSP = $(STV_TP)/scudsp/scudsp.cpp
-STV_SRC = $(STV)/emu/sched.cpp $(STV)/emu/screen.cpp $(STV)/sh2/sh2.cpp $(STV)/sh2/sh7604.cpp $(STV)/machine/romset.cpp \
+STV_SRC = $(STV)/emu/sched.cpp $(STV)/emu/screen.cpp $(STV)/sh2/sh2.cpp $(STV)/sh2/sh7604.cpp $(STV)/sh2/sh2_rec.cpp $(STV)/sh2/sh2_check.cpp $(STV)/sh2/stv_map.cpp $(STV)/machine/romset.cpp \
 	$(STV)/machine/smpc.cpp $(STV)/machine/scu.cpp $(STV)/machine/eeprom93c46.cpp $(STV)/machine/stv.cpp $(STV)/machine/audiocpu.cpp \
 	$(STV)/machine/scudsp_port.cpp $(STV)/video/vdp1.cpp $(STV)/video/frame.cpp $(STV)/machine/patches.cpp $(STV)/machine/widescreen.cpp \
 	$(STV)/machine/parallax.cpp $(STV)/machine/vertex3d.cpp $(STV)/machine/fixes.cpp $(STV)/machine/attract_sound.cpp $(STV)/machine/arcade_settings.cpp $(STV)/machine/cheats.cpp $(STV)/sound/scsp_port.cpp \
@@ -139,6 +139,8 @@ STV_OBJ = $(call objs,$(STV_SRC))
 STV_CXXFLAGS = -std=c++20 -O2 -g -Wall -Wno-unused-function $(EXTRA_CFLAGS)
 $(STV_OBJ): CXXFLAGS = $(STV_CXXFLAGS)
 $(OBJ)/$(STV)/sh2/sh2.o: CXXFLAGS += -Wno-unused-variable -Wno-unused-but-set-variable
+# the ST-V's SH-2 recompiler (off unless STV_REC=1) makes its code with SLJIT, as VF2's own does
+$(OBJ)/$(STV)/sh2/sh2_rec.o: CXXFLAGS += -DSLJIT_CONFIG_AUTO=1
 $(OBJ)/$(STV)/machine/audiocpu.o: CXXFLAGS += -I$(STV)/core/shim_include -I$(STV_TP)/m68000
 $(call objs,$(STV_SCSP)) $(OBJ)/$(STV)/sound/scsp_port.o: CXXFLAGS += -I$(STV)/sound/shim -I$(STV_TP)/scsp -Wno-unused-variable -Wno-unused-but-set-variable \
 	-Dscsp_device=stv_scsp_device -DSCSPDSP=stv_SCSPDSP
