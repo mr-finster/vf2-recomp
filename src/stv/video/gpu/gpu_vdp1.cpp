@@ -5,6 +5,7 @@
 #include <cmath>
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <utility>
 
 namespace stv {
@@ -622,7 +623,16 @@ struct gpu_vdp1::builder
 			h.user_x0 = user.min_x * n; h.user_x1 = user.max_x * n + n - 1; h.user_y0 = user.min_y * n; h.user_y1 = user.max_y * n + n - 1;
 		}
 		const int32_t lx = k.local_x, ly = k.local_y;
-		const uint16_t words[8] = { c.xa, c.ya, c.xb, c.yb, c.xc, c.yc, c.xd, c.yd };
+		uint16_t words[8] = { c.xa, c.ya, c.xb, c.yb, c.xc, c.yc, c.xd, c.yd };
+		// smooth motion's in-between: a command its 3D can't draw (a sliver, edge-on) drawn as VDP1 does at its blended
+		// corners, rounded as the game rounds them; at its own corners it stood a whole update's motion off its model
+		if (k3 && k3_moved && type >= 2)
+			for (int i = 0; i < 4; i++)
+			{
+				const double fx = double(k3->x[i]), fy = double(k3->y[i]);
+				words[i * 2] = uint16_t(int16_t(p3_off > 0 ? std::lround(fx) : std::floor(fx)));
+				words[i * 2 + 1] = uint16_t(int16_t(p3_off > 0 ? std::lround(fy) : std::floor(fy)));
+			}
 		hwv p[4];
 		if (m & 4)
 			for (int i = 0; i < 4; i++) p[i].g = vram_word(int32_t(c.grda) * 4 + i);
@@ -739,6 +749,7 @@ struct gpu_vdp1::builder
 	// ---------------------------------------------------------------- 3D (vdp1_cmd3d)
 
 	const vdp1_cmd3d *k3 = nullptr;           // the command's 3D, when it is to be drawn from it
+	bool k3_moved = false;                    // k3 is smooth motion's (blended): not where the command's own corners are
 	double p3_off = 0.5;                      // a corner at x is the pixel whose centre is x + p3_off: 0.5 when the game
 	                                          // rounds its corners to whole pixels, 0 when it truncates them
 
@@ -967,6 +978,7 @@ struct gpu_vdp1::builder
 			k3 = with_3d && e.cmds3d[ci].valid && type <= 4 ? &own.cmds3d[ci] : nullptr;
 			if (k3 && !p3d_agrees(type)) k3 = nullptr;
 			if (k3) k3 = &e.cmds3d[ci];
+			k3_moved = k3 && (std::memcmp(k3->x, own.cmds3d[ci].x, sizeof k3->x) || std::memcmp(k3->y, own.cmds3d[ci].y, sizeof k3->y));
 			if (!q.quad_edge_walk)
 			{
 				if (type <= 7) hw_command(k);
