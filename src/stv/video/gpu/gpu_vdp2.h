@@ -50,10 +50,32 @@ public:
 	// a jump; null (the default): the packet's own values
 	const frame_packet *mix_from = nullptr, *mix_to = nullptr;
 	double mix_t = 0;
-	// and, so that a backdrop moving on every other update moves evenly (gpu_vdp2.cpp: mix_nbg_scroll), the registers
-	// at the starts of the two updates before mix_from's (older first), and of the packets a frame after mix_from's and
-	// mix_to's (VDP2 as the step after each moment was set); null where not known
-	const uint16_t *mix_back[2] = {}, *mix_after[2] = {};
+	// The backdrop's glide (gpu_vdp2.cpp: mix_nbg_scroll): a scroll that moves in small steps with stills between them
+	// is drawn moving on through the stills, each step spread over the time the one before it took (6 frames at most).
+	// What it carries from picture to picture, per NBG and direction; kept with smooth motion's other state
+	// (gpu_render.cpp) and cleared with it
+	struct glide_axis
+	{
+		bool on = false;              // known: the in-betweens so far follow on from each other
+		uint64_t to = 0;              // the update (its packet's frame) the last in-between went towards
+		int64_t target = 0;           // its value, 1/256 dots, counted on from the first (no wrap)
+		int64_t from = 0;             // the glide: from this value, at moment `start` (frames), over `len` frames
+		double start = 0, len = 1;
+		uint64_t stepped_at = 0;      // the update the last step came with (0: none yet), and its way (-1, 1)
+		int dir = 0;
+	};
+	struct scroll_glide
+	{
+		glide_axis ax[4][2];
+		uint16_t setup[16] = {};      // the layers' set-up the glides are for
+		bool setup_known = false;
+		void clear() { *this = scroll_glide{}; }
+	};
+	// and, for the glide, the two updates' packets and how far between them when the in-between is at either one
+	// (glide_t 0 or 1: their own scroll, the glide's lag taken off), and the state (null: no glide, linear as before)
+	const frame_packet *glide_from = nullptr, *glide_to = nullptr;
+	double glide_t = 0;
+	scroll_glide *glide = nullptr;
 
 	std::vector<std::string> unported;
 	void note(const std::string &what);

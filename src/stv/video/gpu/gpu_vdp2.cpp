@@ -898,17 +898,20 @@ namespace {
 // step is a jump rather than a move: more than a quarter of the map's repeat after taking the short way round (VF
 // Remix's panorama repeats every 1024 dots, wrapping from -1024 to 0, and its camera swoops step up to 107 dots an
 // update; a quarter is 256), or a zoom change of more than a quarter.
-// Evened (back: the registers at the starts of the two updates before a's, older first; after: a frame after a's and
-// b's moments, the step that follows each; null where not known): a scroll that steps, stands still for one update,
-// then steps on the same way (VF Kids' sky in a slow turn moves 0.14-0.21 map dots one frame and not the next; VF
-// Remix's yaw moves every other 30 Hz step in parts of fights) has the step after the hold spread over the hold and
-// itself, half each: that update's moment drawn half the step on. Only for small steps (4 map dots an update at most,
-// the two within 4 times of each other), never across a jump or another set-up, never a hold of two updates or more,
-// and from what is known one update ahead (the in-between is drawn an update behind), so a start, a stop or a cut is
-// drawn when the game has it. The moment is worked out from the same four values whether it ends one in-between
-// stretch or starts the next, so the backdrop doesn't jump between them
-void mix_nbg_scroll(uint16_t *regs, const frame_packet &a, const frame_packet &b, double t, const uint16_t *const back[2],
-		const uint16_t *const after[2])
+// The glide (g: its state, carried from picture to picture; null: straight from a to b as above). A scroll that moves
+// in small steps with stills between them (VF Kids' sky in a slow turn moves 0.14-0.21 map dots, then stands still
+// for 1-5 frames; VF Remix's yaw moves every other 30 Hz step in parts of fights) is drawn moving on through the
+// stills: a small step (4 map dots at most, the same way as the step before, 6 frames or less after it) is not drawn
+// from the game's last value to its new one in the one update, but from where the layer is drawn at that update's
+// moment, over the time the step before it took (from the update that brought it to this one's). The in-between is
+// drawn an update behind, so the step is known when its glide starts and nothing is guessed: the layer is always
+// drawn between where it was drawn and the game's newest value, and when the game stops the glide finishes there and
+// stands. A step every update is drawn as before (the glide is the update's own length). A reversal, a bigger step or
+// the first step after more than 6 frames still is drawn from the game's own value, as before; a jump, another
+// set-up, line scroll or a gap in the in-betweens starts the layer's glide again. With `edge` (t 0 or 1: the
+// in-between at one of the two updates' own moments, regs that update's packet) only the glide's lag is taken off the
+// packet's own scroll, and the zoom is the packet's own
+void mix_nbg_scroll(uint16_t *regs, const frame_packet &a, const frame_packet &b, double t, gpu_vdp2::scroll_glide *g, bool edge)
 {
 	const uint16_t *ra = a.vdp2_regs.data(), *rb = b.vdp2_regs.data();
 	auto R = [&](const uint16_t *r, int byte) { return r[(byte >> 1) & 0xff]; };
@@ -917,10 +920,19 @@ void mix_nbg_scroll(uint16_t *regs, const frame_packet &a, const frame_packet &b
 		for (int byte : setup_regs) if (R(r, byte) != R(regs, byte)) return false;
 		return true;
 	};
-	if (!same_setup(ra) || !same_setup(rb)) return;
-	// the evening's values: [0] [1] the updates before a, [2] a, [3] a frame after a, [4] b, [5] a frame after b
-	const uint16_t *rv[6] = { back ? back[0] : nullptr, back ? back[1] : nullptr, ra, after ? after[0] : nullptr, rb, after ? after[1] : nullptr };
-	for (const uint16_t *&r : rv) if (r && !same_setup(r)) r = nullptr;
+	if (!same_setup(ra) || !same_setup(rb) || b.frame <= a.frame) { if (g) g->clear(); return; }
+	if (g)
+	{
+		bool same = g->setup_known;
+		for (size_t i = 0; i < std::size(setup_regs) && same; i++) same = g->setup[i] == R(regs, setup_regs[i]);
+		if (!same)
+		{
+			g->clear();
+			for (size_t i = 0; i < std::size(setup_regs); i++) g->setup[i] = R(regs, setup_regs[i]);
+			g->setup_known = true;
+		}
+	}
+	static const bool log = std::getenv("STV_SMOOTH_SCROLL_LOG") != nullptr;
 	const uint16_t bgon = R(regs, 0x020), plsz = R(regs, 0x03a), scrctl = R(regs, 0x09a);
 	// b - a in 1/256 dots, the short way round when the map repeats every `period` dots; false for a jump
 	auto step = [&](int64_t va, int64_t vb, int period, int64_t &d) {
@@ -930,40 +942,69 @@ void mix_nbg_scroll(uint16_t *regs, const frame_packet &a, const frame_packet &b
 		return std::llabs(d) * 4 <= w;
 	};
 	auto mixed = [&](int64_t va, int64_t d) { return va + int64_t(std::llround(double(d) * t)); };
-	// how far a moment is moved on (1/256 dots): half the step after it when it ends a lone hold (r0 -> r1 a step,
-	// r1 -> r2 none, r2 -> r3 a step the same way)
-	auto even_at = [&](const uint16_t *r0, const uint16_t *r1, const uint16_t *r2, const uint16_t *r3, auto val, int period) -> int64_t {
-		if (!r0 || !r1 || !r2 || !r3) return 0;
-		int64_t e0, e1, e2;
-		if (!step(val(r0), val(r1), period, e0) || !step(val(r1), val(r2), period, e1) || !step(val(r2), val(r3), period, e2)) return 0;
-		const int64_t m0 = std::llabs(e0), m2 = std::llabs(e2);
-		if (e1 || !e0 || !e2 || (e0 < 0) != (e2 < 0) || m0 > 4 * 256 || m2 > 4 * 256 || m0 > 4 * m2 || m2 > 4 * m0) return 0;
-		return e2 / 2;
-	};
-	// a's and b's moments evened, and the value t of the way between them (d: b - a)
-	auto evened = [&](auto val, int period, int64_t d) {
-		const int64_t c0 = even_at(rv[0], rv[1], rv[2], rv[3], val, period), c1 = even_at(rv[1], rv[2], rv[4], rv[5], val, period);
-		return mixed(val(ra) + c0, d + c1 - c0);
+	// the glide: how far (1/256 dots) the layer is drawn from the straight a-to-b value at t (va: a's value, d: b - a),
+	// the state moved on to this stretch first when it is a new one
+	const uint64_t fa = a.frame, fb = b.frame;
+	auto glide_off = [&](gpu_vdp2::glide_axis &s, int64_t va, int64_t d, int k, int axis) -> int64_t {
+		auto at = [&](double x) {
+			const double f = std::clamp((x - s.start) / s.len, 0.0, 1.0);
+			return double(s.from) + double(s.target - s.from) * f;
+		};
+		if (!s.on || fb != s.to)
+		{
+			if (!s.on || s.to != fa)
+			{
+				s = gpu_vdp2::glide_axis{};
+				s.on = true; s.to = fa; s.target = s.from = va; s.start = double(fa);
+			}
+			if (d)
+			{
+				const double drawn = at(double(fa));
+				const int dir = d > 0 ? 1 : -1;
+				const uint64_t gap = s.stepped_at ? fb - s.stepped_at : 0;
+				const bool small = std::llabs(d) <= 4 * 256;
+				const bool chase = small && s.stepped_at && s.dir == dir && gap <= 6;
+				s.from = chase ? int64_t(std::llround(drawn)) : s.target;
+				s.len = chase ? double(gap) : double(fb - fa);
+				s.start = double(fa);
+				s.target += d;
+				s.stepped_at = small ? fb : 0;
+				s.dir = dir;
+			}
+			s.to = fb;
+		}
+		const double straight = double(s.target - d) + double(d) * t;
+		const int64_t off = int64_t(std::llround(at(double(fa) + t * double(fb - fa)) - straight));
+		if (log)
+			std::fprintf(stderr, "SG %llu %llu %d %d %.3f %.5f %.5f %.5f\n", (unsigned long long)fa, (unsigned long long)fb, k, axis, t,
+					double(va + int64_t(std::llround(double(d) * t))) / 256, double(va + int64_t(std::llround(double(d) * t)) + off) / 256, double(d) / 256);
+		return off;
 	};
 	for (int k = 0; k < 4; k++)
 	{
-		if (!((bgon >> k) & 1) || (k == 0 && (bgon & 0x20))) continue;
-		if (k < 2 && ((scrctl >> ((k & 1) * 8)) & 0x0f)) continue;   // (line scroll, line zoom, vertical cell scroll)
+		auto reset = [&]() { if (g) g->ax[k][0] = g->ax[k][1] = gpu_vdp2::glide_axis{}; };
+		if (!((bgon >> k) & 1) || (k == 0 && (bgon & 0x20))) { reset(); continue; }
+		if (k < 2 && ((scrctl >> ((k & 1) * 8)) & 0x0f)) { reset(); continue; }   // (line scroll, line zoom, vertical cell scroll)
 		// the map's repeat: a plane is 512 or 1024 dots each way, the map 2 x 2 planes; one plane when its maps match
 		const int ps = (plsz >> (k * 2)) & 3;
 		const int pw = 512 << (ps == 1 || ps == 3), ph = 512 << (ps == 2 || ps == 3);
 		const uint16_t ab = R(regs, 0x040 + k * 4), cd = R(regs, 0x042 + k * 4);
 		const int mA = ab & 0x3f, mB = (ab >> 8) & 0x3f, mC = cd & 0x3f, mD = (cd >> 8) & 0x3f;
 		const int repx = (mA == mB && mC == mD) ? pw : pw * 2, repy = (mA == mC && mB == mD) ? ph : ph * 2;
+		// the value drawn: the straight one (in the in-between; at an update's own moment, the packet's own) and the glide
+		auto drawn = [&](int axis, int64_t own, int64_t va, int64_t d) {
+			const int64_t straight = edge ? own : mixed(va, d);
+			return g ? straight + glide_off(g->ax[k][axis], va, d, k, axis) : straight;
+		};
 		if (k < 2)
 		{
 			const int base = 0x070 + k * 0x10;
 			auto pos = [&](const uint16_t *r, int at) { return int64_t(int16_t(R(r, at))) * 256 + (R(r, at + 2) >> 8); };
 			auto zoom = [&](const uint16_t *r, int at) { return int64_t(R(r, at) & 7) << 8 | (R(r, at + 2) >> 8); };
 			int64_t dx, dy;
-			if (!step(pos(ra, base), pos(rb, base), repx, dx) || !step(pos(ra, base + 4), pos(rb, base + 4), repy, dy)) continue;
+			if (!step(pos(ra, base), pos(rb, base), repx, dx) || !step(pos(ra, base + 4), pos(rb, base + 4), repy, dy)) { reset(); continue; }
 			const int64_t zxa = zoom(ra, base + 8), zxb = zoom(rb, base + 8), zya = zoom(ra, base + 0xc), zyb = zoom(rb, base + 0xc);
-			if (std::llabs(zxb - zxa) > 64 || std::llabs(zyb - zya) > 64) continue;
+			if (std::llabs(zxb - zxa) > 64 || std::llabs(zyb - zya) > 64) { reset(); continue; }
 			auto put_pos = [&](int at, int64_t v) {
 				const int64_t whole = v >= 0 ? v / 256 : -((-v + 255) / 256);
 				regs[at >> 1] = uint16_t(whole);
@@ -973,8 +1014,10 @@ void mix_nbg_scroll(uint16_t *regs, const frame_packet &a, const frame_packet &b
 				regs[at >> 1] = uint16_t((regs[at >> 1] & ~7u) | uint16_t((z >> 8) & 7));
 				regs[(at + 2) >> 1] = uint16_t((uint16_t(z & 0xff) << 8) | (regs[(at + 2) >> 1] & 0xff));
 			};
-			put_pos(base, evened([&](const uint16_t *r) { return pos(r, base); }, repx, dx));
-			put_pos(base + 4, evened([&](const uint16_t *r) { return pos(r, base + 4); }, repy, dy));
+			const int64_t ox = pos(regs, base), oy = pos(regs, base + 4);
+			put_pos(base, drawn(0, ox, pos(ra, base), dx));
+			put_pos(base + 4, drawn(1, oy, pos(ra, base + 4), dy));
+			if (edge) continue;
 			put_zoom(base + 8, mixed(zxa, zxb - zxa));
 			put_zoom(base + 0xc, mixed(zya, zyb - zya));
 		}
@@ -984,10 +1027,10 @@ void mix_nbg_scroll(uint16_t *regs, const frame_packet &a, const frame_packet &b
 			const int bx = k == 2 ? 0x090 : 0x094;
 			int64_t dx, dy;
 			const int64_t xa = int64_t(int16_t(R(ra, bx))) * 256, ya = int64_t(int16_t(R(ra, bx + 2))) * 256;
-			if (!step(xa, int64_t(int16_t(R(rb, bx))) * 256, repx, dx) || !step(ya, int64_t(int16_t(R(rb, bx + 2))) * 256, repy, dy)) continue;
-			auto whole = [&](int at) { return [&R, at](const uint16_t *r) { return int64_t(int16_t(R(r, at))) * 256; }; };
-			regs[bx >> 1] = uint16_t(int16_t(std::llround(double(evened(whole(bx), repx, dx)) / 256)));
-			regs[(bx + 2) >> 1] = uint16_t(int16_t(std::llround(double(evened(whole(bx + 2), repy, dy)) / 256)));
+			if (!step(xa, int64_t(int16_t(R(rb, bx))) * 256, repx, dx) || !step(ya, int64_t(int16_t(R(rb, bx + 2))) * 256, repy, dy)) { reset(); continue; }
+			const int64_t ox = int64_t(int16_t(R(regs, bx))) * 256, oy = int64_t(int16_t(R(regs, bx + 2))) * 256;
+			regs[bx >> 1] = uint16_t(int16_t(std::llround(double(drawn(0, ox, xa, dx)) / 256)));
+			regs[(bx + 2) >> 1] = uint16_t(int16_t(std::llround(double(drawn(1, oy, ya, dy)) / 256)));
 		}
 	}
 }
@@ -1073,7 +1116,9 @@ bool gpu_vdp2::setup(const frame_packet &p, int n, const mame_quirks &q, frame_d
 
 	std::copy_n(p.vdp2_regs.data(), 0x100, m_regs.data());
 	if (mix_from && mix_to && mix_t > 0 && mix_t < 1 && mix_from->vdp2_regs.size() >= 0x100 && mix_to->vdp2_regs.size() >= 0x100)
-		mix_nbg_scroll(m_regs.data(), *mix_from, *mix_to, mix_t, mix_back, mix_after);
+		mix_nbg_scroll(m_regs.data(), *mix_from, *mix_to, mix_t, glide, false);
+	else if (glide && glide_from && glide_to && glide_from->vdp2_regs.size() >= 0x100 && glide_to->vdp2_regs.size() >= 0x100)
+		mix_nbg_scroll(m_regs.data(), *glide_from, *glide_to, glide_t, glide, true);
 	// STV_SMOOTH_SCROLL_LOG=1 (tests): a line a picture on stderr, NBG0's and NBG1's scroll as drawn (map dots), with
 	// the packet and, in smooth motion's in-betweens, the two updates' packets and how far between them
 	static const bool scroll_log = std::getenv("STV_SMOOTH_SCROLL_LOG") != nullptr;
