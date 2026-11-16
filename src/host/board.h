@@ -147,7 +147,7 @@ public:
 // The ST-V board running Virtua Fighter Kids (stv_board.cpp), from the player's stvbios.zip and vfkids.zip in
 // `folder`, drawing on the SDL_GPU device given (an SDL "gpu" renderer's). Null and why if the files or the GPU aren't
 // right.
-std::unique_ptr<board> make_vf_kids(const std::string &folder, void *sdl_gpu_device, const picture_options &pic, std::string &why);
+std::unique_ptr<board> make_vf_kids(const std::string &folder, void *sdl_gpu_device, const picture_options &pic, std::string &why, bool interp = false);
 // The ST-V renderer's start-up self-check (VF2's Auto renderer's): its made-up test scene, no game data, drawn by a fresh
 // GPU renderer on the device and by the CPU's at the scale given, compared pixel for pixel. False and why on a
 // difference, an error or no GPU: the picture on the CPU for the run.

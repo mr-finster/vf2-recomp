@@ -26,6 +26,7 @@ struct start
 	int arg_volume = -1;     // --volume N (0-100)
 	int arg_music = -1, arg_effects = -1;   // --music N, --effects N (0-100), as VF2's
 	bool sound = true;       // --no-sound: none for the run
+	bool interp = false;     // --interp (or VF2_INTERP=1): the ST-V's SH-2s on the interpreter, not the recompiled code
 };
 
 // What run() ended with

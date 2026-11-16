@@ -1,5 +1,5 @@
 # The ST-V board, copied by tools/stv/sync.sh. Not edited here: change it in the ST-V repo and copy again.
-commit 7407a54151158a8b1588480d71a5dccceb6d7b5e
+commit 76a57196db84372c783c29bee67e408ea64f0e1e
 2290c642a557fd09793e52b83ecedee85ec52978cb4139f243bd7b6d787465d6  src/stv/core/dasm_shim.h
 736bf55132d66558eb6edfe5c1a7bb501a02af77fd8081a1fdc562bae54bc97f  src/stv/core/mame_shim.cpp
 5416055912261cc3218b7be9f0a9f5d4f832183589b6ac9ccf8385b98b6f13d8  src/stv/core/mame_shim.h
@@ -39,8 +39,8 @@ a735c3d06742e855b86fbda0b450e383704ad833ebd393db219bb756ea138699  src/stv/machin
 2a997aee2139f20f625ed25e3601ec973fb4b6fe1912776cbedb8c0534d8e63d  src/stv/machine/scudsp_shim/scudspdasm.h
 baec41437a012236149de6ddaaab8e7f66bed6820afda813ad2f080108fb5c19  src/stv/machine/smpc.cpp
 845817cc6ce1d27d57c344a03232dfe449478de6a35caa694df26431ddbf5176  src/stv/machine/smpc.h
-c2f275987594ab6cb6f4ffe1408aa3844058276c212c8f46d85ab5ac8565e319  src/stv/machine/stv.cpp
-1974c49940e221a41cf792f254bd880e6b3fad7af48a98e3a88a7874be0ec186  src/stv/machine/stv.h
+590825d427cee08ceab55ca6f7648d2cb1e6a829f33dfb51acce43733d5cb6b0  src/stv/machine/stv.cpp
+5fa6d34fe81de4e6a38497c8eda7e6163182f96db444945cdfd11353e507e755  src/stv/machine/stv.h
 a2bfea6e7dd96174b80a83312c069f39535e6a08cc3e52f59925a23d1c7bae5b  src/stv/machine/vertex3d.cpp
 fea0a6937fdaf81cae61bbf68278df8df3c40f56412553ab4656298016813feb  src/stv/machine/vertex3d.h
 e01481e9eb750f5d52d671b819d3a4dd66d699201540daa156ba064a0a1ca10d  src/stv/machine/widescreen.cpp

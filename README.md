@@ -526,7 +526,10 @@ match starts with them off (`--online`). `vf2soak` and `vf2net` take each player
 `S<place>`, `*` or a name) for the rollback and network checks with random fighters. The address map is made from coverage runs (`vf2run --cov`, then `make map`). `make rec` also recompiles the
 program to C++ (into `build/`, from your `roms/vf2.zip`: never committed) for `build/bin/vf2lock`, which runs the
 interpreter and the recompiled code side by side and compares the CPU's whole state, the clocks, the RAMs and the
-pictures as they go. `vf2 --interp` and `vf2run --interp` run the interpreter.
+pictures as they go. `vf2 --interp` and `vf2run --interp` run the interpreter. Virtua Fighter Kids' two SH-2s are
+recompiled too (SLJIT, from an address map: `src/stv/sh2`), once the ST-V's BIOS has copied the game's program into
+memory, after a start-up self-check (made-up instructions, no game data, run both ways and compared); if it fails, or
+with `--interp` or `VF2_INTERP=1`, they run on the interpreter, and `log.txt` says which.
 
 `tools/dump_textures.sh path/to/vf2.zip` saves the game's textures as PNGs (into `build/textures`): coloured as in
 the game, the grey levels they're made of, and a list of where each one sits. It runs attract mode headless; for the

@@ -327,6 +327,10 @@ public:
 	}
 	size_t frames_waiting() const override { std::lock_guard<std::mutex> l(m_mu); return m_queue.size(); }
 
+	// --interp (or VF2_INTERP=1): the SH-2s on the interpreter. Else recompiled, as the other games' CPUs, once the board's
+	// start-up self-check has passed (the interpreter if it fails: the board's log line says why)
+	bool m_interp = false;
+
 private:
 	// off and on again with this NVRAM: the picture side's frames dropped and its framebuffers cleared
 	void restart_with(const std::vector<uint8_t> &nv)
@@ -403,6 +407,7 @@ private:
 		m_board.reset();
 		m_board = std::make_unique<stv::board>(m_rom.bios, m_rom.cart, m_rom.eeprom, m_game);
 		stv::board &b = *m_board;
+		b.rec_wanted = !m_interp;
 		b.v1.record = true;
 		// the board's timing, as the ST-V repo's player has it (stv.h: SH-2 reads of sound RAM wait as on the board), so
 		// VF Kids' requests to its sound board aren't dropped (its fights' music)
@@ -538,7 +543,7 @@ std::string check_vf_kids(const std::string &folder)
 	return r.ok ? std::string() : r.error;
 }
 
-std::unique_ptr<board> make_vf_kids(const std::string &folder, void *sdl_gpu_device, const picture_options &pic, std::string &why)
+std::unique_ptr<board> make_vf_kids(const std::string &folder, void *sdl_gpu_device, const picture_options &pic, std::string &why, bool interp)
 {
 	stv::romset::result r = stv::romset::load(folder, stv::romset::game::vfkids);
 	if (!r.ok) { why = r.error; return nullptr; }
@@ -549,7 +554,11 @@ std::unique_ptr<board> make_vf_kids(const std::string &folder, void *sdl_gpu_dev
 		if (gpu) fprintf(stderr, "Kids: the picture on the GPU (%s)\n", gpu->device_name());
 		else fprintf(stderr, "Kids: no GPU renderer (%s): the picture on the CPU\n", SDL_GetError());
 	} else fprintf(stderr, "Kids: no SDL_GPU device: the picture on the CPU\n");
-	return std::make_unique<stv_board>(stv::game::vfkids, "ST-V (Virtua Fighter Kids)", std::move(r), std::move(gpu), pic);
+	auto b = std::make_unique<stv_board>(stv::game::vfkids, "ST-V (Virtua Fighter Kids)", std::move(r), std::move(gpu), pic);
+	b->m_interp = interp;
+	if (interp) fprintf(stderr, "Kids: the SH-2s on the interpreter (--interp or VF2_INTERP)\n");
+	else fprintf(stderr, "Kids: the SH-2s recompiled once the game's program is in (the interpreter if the start-up self-check fails)\n");
+	return b;
 }
 
 } // namespace host

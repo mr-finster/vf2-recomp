@@ -17,7 +17,7 @@
 // that pass of the loop, menu and all), VF2_TEST_WAV=file (the sound, as heard, to a
 // .wav), VF2_TEST_PAD="a@f,start@f,..." (a virtual pad's button by SDL's name, a b x y start dpright..., held 8
 // frames from frame f; "a@pN": 4 passes of the loop from pass N, for the menu, which stops the frames), VF2_KIDS_FPS=1 (the frame rate to the log every second), VF2_TEST_INPUTS=1 (the inputs to the
-// log as they change), VF2_TEST_FAST=1 (flat out, the sound only to VF2_TEST_WAV), VF2_TEST_RESET_AT=f (F3 at frame
+// log as they change), VF2_TEST_FAST=1 (flat out, the sound only to VF2_TEST_WAV), VF2_INTERP=1 (as --interp: the SH-2s on the interpreter), VF2_TEST_RESET_AT=f (F3 at frame
 // f), VF2_TEST_KEYS="x@f,..." (keys held 8 frames from frame f: the players' controls, not the hotkeys), VF2_WINDOW=WxH
 // (the window's size), VF2_TEST_SAVES=1 (a test run saves its settings and NVRAM), VF2_TEST_ADD_KIDS (main.cpp's:
 // Add Virtua Fighter Kids' picker), VF2_KIDS_3D, VF2_KIDS_SMOOTH, VF2_KIDS_AA, VF2_KIDS_SHARP (=0 or 1: 3D models,
@@ -477,7 +477,7 @@ int run(const start &s)
 			gpu_dev = nullptr;
 		}
 	}
-	std::unique_ptr<board> b = make_vf_kids(folder, gpu_dev, pic, why);
+	std::unique_ptr<board> b = make_vf_kids(folder, gpu_dev, pic, why, s.interp);
 	if (!b) {
 		fail(why);
 		SDL_DestroyRenderer(ren); SDL_DestroyWindow(win); SDL_Quit();
