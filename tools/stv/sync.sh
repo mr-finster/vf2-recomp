@@ -33,8 +33,10 @@ dirty=$(git -C "$SRC" status --porcelain -- src third_party 2>/dev/null | head -
 [ -n "$dirty" ] && echo "note: $SRC has changes not committed in src or third_party; they are copied as they are"
 
 mkdir -p src/stv third_party/mame
-for d in $DIRS_SRC; do rsync -a --delete "$SRC/src/$d/" "src/stv/$d/"; done
-for d in $DIRS_TP; do rsync -a --delete "$SRC/third_party/mame/$d/" "third_party/mame/$d/"; done
+# (by content, not times: a changed file gets the time of the copy, so make rebuilds it; with the ST-V repo's own
+# times kept, a file could come in older than its object and the old object would be linked)
+for d in $DIRS_SRC; do rsync -rlpD --checksum --delete "$SRC/src/$d/" "src/stv/$d/"; done
+for d in $DIRS_TP; do rsync -rlpD --checksum --delete "$SRC/third_party/mame/$d/" "third_party/mame/$d/"; done
 
 # the record, and the list of what was copied
 {
