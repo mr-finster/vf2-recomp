@@ -1,8 +1,38 @@
 // license:BSD-3-Clause
 // copyright-holders:ElSemi, R. Belmont
+//
+// Not MAME's: SCSPDSP::StepHW at the end of this file, the DSP's step as the hardware is understood to run it, off
+// unless STV_SCSP_DSP_HW=1 (Step is MAME's, unchanged, otherwise). It is adapted from saturn-recomp's dsp_step,
+// dsp_access, dsp_pack and dsp_unpack (runtime/src/sound/scsp.cpp), which are partly derived from this file (MAME's,
+// BSD-3-Clause, above), under this licence:
+//
+//   MIT License
+//
+//   Copyright (c) 2026 Samuele Voltan
+//   Copyright (c) 2026 Callum Jenkins
+//
+//   Permission is hereby granted, free of charge, to any person obtaining a copy
+//   of this software and associated documentation files (the "Software"), to deal
+//   in the Software without restriction, including without limitation the rights
+//   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+//   copies of the Software, and to permit persons to whom the Software is
+//   furnished to do so, subject to the following conditions:
+//
+//   The above copyright notice and this permission notice shall be included in all
+//   copies or substantial portions of the Software.
+//
+//   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+//   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+//   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+//   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+//   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+//   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+//   SOFTWARE.
 #include "emu.h"
 #include "scspdsp.h"
 
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 
@@ -69,6 +99,12 @@ void SCSPDSP::Step()
 {
 	if (Stopped)
 		return;
+	static const bool hw = [] { const char *e = std::getenv("STV_SCSP_DSP_HW"); return e && *e && *e != '0'; }();
+	if (hw)
+	{
+		StepHW();
+		return;
+	}
 
 	std::fill(std::begin(EFREG), std::end(EFREG), 0);
 
@@ -302,4 +338,73 @@ void SCSPDSP::Start()
 			break;
 	}
 	LastStep = i + 1;
+}
+
+// The DSP's step as the hardware is understood to run it (saturn-recomp's dsp_step, MIT: the notice at the top), where
+// MAME's Step differs: NOFL is bit 8 of a step's last word (MAME's bit 15); any step can read or write sound RAM, the
+// access done a step later (MAME's only on odd steps, a read at once); ACC, FRC, Y, ADRS and the last value read last
+// from one sample to the next (MAME's start at 0 each sample); ADRS is signed, 12 bits (MAME's unsigned); EFREG keeps
+// what was last written to it (MAME's starts at 0 each sample and is added to); IRA 0x32-0x3F leave INPUTS as it was
+// (MAME's ends the sample's program there). The steps of 0s after the last one all do the same, and the first of them
+// does the access the step before asked for, so it stands for them all.
+void SCSPDSP::StepHW()
+{
+	auto sext = [](s32 v, int bits) { return s32(u32(v) << (32 - bits)) >> (32 - bits); };
+	hw_regs &c = HW;
+	auto access = [&] {   // the read or write the step before asked for (a word past sound RAM's 512 KB: 0, lost)
+		const u32 at = c.addr << 1;
+		if (c.reading)
+		{
+			const u16 w = at < 0x80000 ? space->read_word(at) : 0;
+			c.read = c.reading == 2 ? s32(s16(w)) << 8 : UNPACK(w);
+			c.reading = 0;
+		}
+		else if (c.writing)
+		{
+			if (at < 0x80000) space->write_word(at, c.value);
+			c.writing = false;
+		}
+	};
+	const int steps = std::min(LastStep + 1, 128);
+	for (int step = 0; step < steps; ++step)
+	{
+		u16 const *const ip = MPRO + step * 4;
+		u32 const TRA = ip[0] >> 8 & 0x7f, TWT = ip[0] >> 7 & 1, TWA = ip[0] & 0x7f;
+		u32 const XSEL = ip[1] >> 15 & 1, YSEL = ip[1] >> 13 & 3, IRA = ip[1] >> 6 & 0x3f, IWT = ip[1] >> 5 & 1, IWA = ip[1] & 0x1f;
+		u32 const TABLE = ip[2] >> 15 & 1, MWT = ip[2] >> 14 & 1, MRD = ip[2] >> 13 & 1, EWT = ip[2] >> 12 & 1, EWA = ip[2] >> 8 & 0xf;
+		u32 const ADRL = ip[2] >> 7 & 1, FRCL = ip[2] >> 6 & 1, SHIFT = ip[2] >> 4 & 3, YRL = ip[2] >> 3 & 1;
+		u32 const NEGB = ip[2] >> 2 & 1, ZERO = ip[2] >> 1 & 1, BSEL = ip[2] & 1;
+		u32 const NOFL = ip[3] >> 8 & 1, COEFI = ip[3] >> 9 & 0x3f, MASA = ip[3] >> 2 & 0x1f, ADREB = ip[3] >> 1 & 1, NXADR = ip[3] & 1;
+
+		if (IRA <= 0x1f) c.inputs = sext(MEMS[IRA], 24);
+		else if (IRA <= 0x2f) c.inputs = sext(MIXS[IRA - 0x20] << 4, 24);
+		else if (IRA <= 0x31) c.inputs = sext(EXTS[IRA - 0x30] << 8, 24);
+		const s32 in = c.inputs, acc = c.acc;
+		s32 b = 0;
+		if (!ZERO)
+		{
+			b = BSEL ? acc : sext(TEMP[(TRA + DEC) & 0x7f], 24);
+			if (NEGB) b = -b;
+		}
+		const s32 x = XSEL ? in : sext(TEMP[(TRA + DEC) & 0x7f], 24);
+		const s32 y = YSEL == 0 ? c.frc : YSEL == 1 ? COEF[COEFI] >> 3 : YSEL == 2 ? (c.yreg >> 11) & 0x1fff : (c.yreg >> 4) & 0x0fff;
+		if (YRL) c.yreg = in;
+		const s32 shifted = SHIFT == 0 ? std::clamp<s32>(acc, -0x800000, 0x7fffff)
+		                  : SHIFT == 1 ? std::clamp<s32>(acc * 2, -0x800000, 0x7fffff)
+		                  : SHIFT == 2 ? sext(acc * 2, 24) : sext(acc, 24);
+		c.acc = sext(s32((s64(x) * s64(sext(y, 13))) >> 12) + b, 26);
+		if (TWT) TEMP[(TWA + DEC) & 0x7f] = shifted;
+		if (FRCL) c.frc = SHIFT == 3 ? shifted & 0x0fff : (shifted >> 11) & 0x1fff;
+		if (EWT) EFREG[EWA] = s16(shifted >> 8);
+		if (IWT) MEMS[IWA] = c.read;
+		access();
+		u32 addr = (u32(MADRS[MASA]) + NXADR + (ADREB ? u32(sext(s32(c.adrs), 12)) : 0)) & 0xffff;
+		if (!TABLE) addr = (addr + DEC) & (RBL - 1);
+		c.addr = (addr + (RBP << 12)) & 0x7ffff;   // (every step's, so a write left waiting goes to the next one's)
+		if (MRD) c.reading = NOFL ? 2 : 1;
+		if (MWT) { c.writing = true; c.value = NOFL ? u16(shifted >> 8) : PACK(shifted); }
+		if (ADRL) c.adrs = SHIFT == 3 ? (shifted >> 12) & 0xfff : u32(in >> 16) & 0xfff;
+	}
+	--DEC;
+	std::fill(std::begin(MIXS), std::end(MIXS), 0);
 }

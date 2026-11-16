@@ -32,9 +32,23 @@ struct SCSPDSP
 	bool Stopped;
 	int LastStep;
 
+	// Not MAME's: the step as the hardware is understood to run it (StepHW, in scspdsp.cpp: saturn-recomp's, MIT),
+	// on with STV_SCSP_DSP_HW=1. Its registers, which last from one step to the next and from sample to sample
+	struct hw_regs {
+		s32 acc, frc, yreg;   // acc: the shifter's input, 26 bits
+		u32 adrs;
+		s32 inputs;           // (IRA 0x32-0x3F leave it as it was)
+		s32 read;             // the last value read from sound RAM, for IWT
+		u32 addr;             // the word of sound RAM the step before asked for
+		u8 reading;           // 1: a float to unpack, 2: NOFL
+		bool writing;
+		u16 value;
+	} HW;
+
 	void Init();
 	void SetSample(s32 sample, s32 SEL, s32 MXL);
 	void Step();
+	void StepHW();
 	void Start();
 };
 
