@@ -890,8 +890,23 @@ bool gpu_renderer::compose_smooth(double g, const std::vector<const frame_packet
 	if (!vp) for (const frame_packet *q : recent) if (q && (!vp || q->frame < vp->frame)) vp = q;
 	if (!vp) return false;
 	I.last = timing{};
-	I.blend(prev.c, cur.c, t, info);
-	if (info) { info->from = prev.start; info->to = cur.start; info->t = t; info->vdp2_frame = vp->frame; }
+	smooth_info bi;
+	I.blend(prev.c, cur.c, t, &bi);
+	if (info) { info->from = prev.start; info->to = cur.start; info->t = t; info->vdp2_frame = vp->frame; info->blended = bi.blended; info->total = bi.total; }
+	// the floor (the rotation planes) and the backdrop (the NBGs' scroll and zoom) moved with the 3D: blended between the
+	// packets of the two updates' moments (prev.start and cur.start: their own pictures), as far as the 3D is, unless the
+	// 3D jumped (a cut). VDP2's packet otherwise changes only every `period` pictures (VF Remix writes them at its 30
+	// updates a second), and the floor and backdrop stood still under the fighters for a picture, then jumped
+	// (docs/step4-picture.md)
+	const frame_packet *ra = nullptr, *rb = nullptr;
+	if (t > 0 && t < 1 && bi.total && bi.blended * 2 >= bi.total)
+		for (const frame_packet *q : recent)
+		{
+			if (q && q->frame == prev.start) ra = q;
+			if (q && q->frame == cur.start) rb = q;
+		}
+	if (ra && rb) { I.v2.mix_from = ra; I.v2.mix_to = rb; I.v2.mix_t = t; }
+	if (info) info->rotation = ra && rb;
 
 	// cur's lists as blended, drawn into a framebuffer of their own
 	I.v1.set_widen(cur.c.wl, cur.c.wr, cur.c.edge);
@@ -901,7 +916,9 @@ bool gpu_renderer::compose_smooth(double g, const std::vector<const frame_packet
 	for (size_t i = 0; i < I.sevents.size(); i++)
 		if (I.v1.build(I.sevents[i], I.quirks, I.slists[i], &cur.c.draws[i])) drawn.push_back(i);
 	I.v1.set_widen(I.widen_l, I.widen_r, I.widen_edge);
-	if (!I.compose_setup(*vp)) return false;
+	const bool set_up = I.compose_setup(*vp);
+	I.v2.mix_from = I.v2.mix_to = nullptr;
+	if (!set_up) return false;
 	if (!I.sfb.b || I.sfb.size < I.fb_cells * 4)
 	{
 		if (I.sfb.b) { SDL_ReleaseGPUBuffer(I.dev, I.sfb.b); I.sfb = impl::buf{}; }

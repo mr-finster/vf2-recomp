@@ -537,13 +537,46 @@ struct gpu_vdp2::frame
 		}
 	}
 
-	// vdp2_draw: rotation_table
+	// smooth motion: the rotation parameter tables of two packets (gpu_vdp2::mix_from, mix_to) and how far between them
+	const frame_packet *rot_from = nullptr, *rot_to = nullptr;
+	double rot_t = 0;
+
+	// vdp2_draw: rotation_table (the packet's own, or, in smooth motion, blended between two packets')
 	rot_table rotation_table(int rp) const
 	{
-		uint32_t a = ((uint32_t(R(0x0bc) & 7) << 16) | R(0x0be)) << 1;
+		const rot_table own = rotation_table(regs, vram, 0x100000, rp);
+		if (!rot_from || !rot_to || !(rot_t > 0 && rot_t < 1)) return own;
+		const uint16_t *ra = rot_from->vdp2_regs.data(), *rb = rot_to->vdp2_regs.data();
+		// (the same rotation set-up both times: table address, rotation mode, coefficient and parameter read controls)
+		for (int r : { 0x0b0, 0x0b2, 0x0b4, 0x0b6, 0x0bc, 0x0be })
+			if (ra[r >> 1] != R(r) || rb[r >> 1] != R(r)) return own;
+		const rot_table a = rotation_table(ra, rot_from->vdp2_vram.data(), rot_from->vdp2_vram.size(), rp);
+		const rot_table b = rotation_table(rb, rot_to->vdp2_vram.data(), rot_to->vdp2_vram.size(), rp);
+		// (a turn of more than about 14 degrees in one game update: a cut, not motion)
+		for (auto m : { &rot_table::A, &rot_table::B, &rot_table::C, &rot_table::D, &rot_table::E, &rot_table::F })
+			if (std::abs(int64_t(a.*m) - int64_t(b.*m)) > 0x4000) return own;
+		auto mix = [&](int64_t x, int64_t y) { return x + std::llround(double(y - x) * rot_t); };
+		rot_table t = a;
+		static constexpr int32_t rot_table::*fields[] = { &rot_table::xst, &rot_table::yst, &rot_table::zst, &rot_table::dxst,
+			&rot_table::dyst, &rot_table::dx, &rot_table::dy, &rot_table::A, &rot_table::B, &rot_table::C, &rot_table::D,
+			&rot_table::E, &rot_table::F, &rot_table::px, &rot_table::py, &rot_table::pz, &rot_table::cx, &rot_table::cy,
+			&rot_table::cz, &rot_table::mx, &rot_table::my, &rot_table::kx, &rot_table::ky, &rot_table::dkast, &rot_table::dkax };
+		for (auto f : fields) t.*f = int32_t(mix(a.*f, b.*f));
+		t.kast = uint32_t(mix(a.kast, b.kast)) & 0xffffffc0;
+		return t;
+	}
+	rot_table rotation_table(const uint16_t *rg, const uint8_t *vm, size_t vsize, int rp) const
+	{
+		auto RR = [&](int byte) { return rg[(byte >> 1) & 0xff]; };
+		uint32_t a = ((uint32_t(RR(0x0bc) & 7) << 16) | RR(0x0be)) << 1;
 		if (rp == 1) a &= ~0x80u; else a |= 0x80;
 		const uint32_t d = a / 4;
-		auto v = [&](int i) { return vram32(d + uint32_t(i)); };
+		auto v = [&](int i) -> uint32_t {
+			const size_t b = ((size_t(d) + size_t(i)) * 4) & 0xffffc;
+			if (b + 4 > vsize) return 0;
+			const uint8_t *m = vm + b;
+			return uint32_t(m[0]) << 24 | uint32_t(m[1]) << 16 | uint32_t(m[2]) << 8 | m[3];
+		};
 		auto sx = [](uint32_t val, uint32_t keep, uint32_t sign, uint32_t ext) { return int32_t((val & keep) | ((val & sign) ? ext : 0)); };
 		rot_table t;
 		t.xst = sx(v(0), 0x1fffffc0, 0x10000000, 0xe0000000);
@@ -572,7 +605,7 @@ struct gpu_vdp2::frame
 		t.kast = v(21) & 0xffffffc0;
 		t.dkast = sx(v(22), 0x03ffffc0, 0x02000000, 0xfc000000);
 		t.dkax = sx(v(23), 0x03ffffc0, 0x02000000, 0xfc000000);
-		const uint16_t ktctl = R(0x0b4), rprctl = R(0x0b2);
+		const uint16_t ktctl = RR(0x0b4), rprctl = RR(0x0b2);
 		const int sh = rp == 1 ? 0 : 8;
 		if (!((ktctl >> (sh + 5)) & 3))
 		{
@@ -811,6 +844,74 @@ struct gpu_vdp2::frame
 
 namespace {
 
+// Smooth motion (gpu_vdp2::mix_from, mix_to, mix_t): NBG0-3's scroll, and NBG0/1's zoom, in regs (the packet's own)
+// taken t of the way from a's to b's, as VF1 Recomp moves its sky (model1_interp.cpp: smooth_sky_shift). A layer keeps
+// the packet's own values when the three packets set the layers up differently (on/off, character and map set-up,
+// plane size, zoom and line scroll controls), when it uses line or cell scroll (their tables are in VRAM), or when a
+// step is a jump rather than a move: more than a quarter of the map's repeat after taking the short way round (VF
+// Remix's panorama repeats every 1024 dots, wrapping from -1024 to 0, and its camera swoops step up to 107 dots an
+// update; a quarter is 256), or a zoom change of more than a quarter
+void mix_nbg_scroll(uint16_t *regs, const frame_packet &a, const frame_packet &b, double t)
+{
+	const uint16_t *ra = a.vdp2_regs.data(), *rb = b.vdp2_regs.data();
+	auto R = [&](const uint16_t *r, int byte) { return r[(byte >> 1) & 0xff]; };
+	for (int byte : { 0x020, 0x028, 0x02a, 0x03a, 0x03c, 0x040, 0x042, 0x044, 0x046, 0x048, 0x04a, 0x04c, 0x04e, 0x098, 0x09a })
+		if (R(ra, byte) != R(regs, byte) || R(rb, byte) != R(regs, byte)) return;
+	const uint16_t bgon = R(regs, 0x020), plsz = R(regs, 0x03a), scrctl = R(regs, 0x09a);
+	// b - a in 1/256 dots, the short way round when the map repeats every `period` dots; false for a jump
+	auto step = [&](int64_t va, int64_t vb, int period, int64_t &d) {
+		d = vb - va;
+		const int64_t w = int64_t(period) * 256;
+		d -= w * int64_t(std::floor(double(d) / double(w) + 0.5));
+		return std::llabs(d) * 4 <= w;
+	};
+	auto mixed = [&](int64_t va, int64_t d) { return va + int64_t(std::llround(double(d) * t)); };
+	for (int k = 0; k < 4; k++)
+	{
+		if (!((bgon >> k) & 1) || (k == 0 && (bgon & 0x20))) continue;
+		if (k < 2 && ((scrctl >> ((k & 1) * 8)) & 0x0f)) continue;   // (line scroll, line zoom, vertical cell scroll)
+		// the map's repeat: a plane is 512 or 1024 dots each way, the map 2 x 2 planes; one plane when its maps match
+		const int ps = (plsz >> (k * 2)) & 3;
+		const int pw = 512 << (ps == 1 || ps == 3), ph = 512 << (ps == 2 || ps == 3);
+		const uint16_t ab = R(regs, 0x040 + k * 4), cd = R(regs, 0x042 + k * 4);
+		const int mA = ab & 0x3f, mB = (ab >> 8) & 0x3f, mC = cd & 0x3f, mD = (cd >> 8) & 0x3f;
+		const int repx = (mA == mB && mC == mD) ? pw : pw * 2, repy = (mA == mC && mB == mD) ? ph : ph * 2;
+		if (k < 2)
+		{
+			const int base = 0x070 + k * 0x10;
+			auto pos = [&](const uint16_t *r, int at) { return int64_t(int16_t(R(r, at))) * 256 + (R(r, at + 2) >> 8); };
+			auto zoom = [&](const uint16_t *r, int at) { return int64_t(R(r, at) & 7) << 8 | (R(r, at + 2) >> 8); };
+			int64_t dx, dy;
+			if (!step(pos(ra, base), pos(rb, base), repx, dx) || !step(pos(ra, base + 4), pos(rb, base + 4), repy, dy)) continue;
+			const int64_t zxa = zoom(ra, base + 8), zxb = zoom(rb, base + 8), zya = zoom(ra, base + 0xc), zyb = zoom(rb, base + 0xc);
+			if (std::llabs(zxb - zxa) > 64 || std::llabs(zyb - zya) > 64) continue;
+			auto put_pos = [&](int at, int64_t v) {
+				const int64_t whole = v >= 0 ? v / 256 : -((-v + 255) / 256);
+				regs[at >> 1] = uint16_t(whole);
+				regs[(at + 2) >> 1] = uint16_t((uint16_t(v - whole * 256) << 8) | (regs[(at + 2) >> 1] & 0xff));
+			};
+			auto put_zoom = [&](int at, int64_t z) {
+				regs[at >> 1] = uint16_t((regs[at >> 1] & ~7u) | uint16_t((z >> 8) & 7));
+				regs[(at + 2) >> 1] = uint16_t((uint16_t(z & 0xff) << 8) | (regs[(at + 2) >> 1] & 0xff));
+			};
+			put_pos(base, mixed(pos(ra, base), dx));
+			put_pos(base + 4, mixed(pos(ra, base + 4), dy));
+			put_zoom(base + 8, mixed(zxa, zxb - zxa));
+			put_zoom(base + 0xc, mixed(zya, zyb - zya));
+		}
+		else
+		{
+			// (NBG2 and NBG3: whole dots only)
+			const int bx = k == 2 ? 0x090 : 0x094;
+			int64_t dx, dy;
+			const int64_t xa = int64_t(int16_t(R(ra, bx))) * 256, ya = int64_t(int16_t(R(ra, bx + 2))) * 256;
+			if (!step(xa, int64_t(int16_t(R(rb, bx))) * 256, repx, dx) || !step(ya, int64_t(int16_t(R(rb, bx + 2))) * 256, repy, dy)) continue;
+			regs[bx >> 1] = uint16_t(int16_t(std::llround(double(mixed(xa, dx)) / 256)));
+			regs[(bx + 2) >> 1] = uint16_t(int16_t(std::llround(double(mixed(ya, dy)) / 256)));
+		}
+	}
+}
+
 // the wings' own texture (vdp2_draw: lattice, value_noise, wing_factor), the same arithmetic on the same compiler
 float lattice(int x, int y, uint32_t seed)
 {
@@ -890,10 +991,15 @@ bool gpu_vdp2::setup(const frame_packet &p, int n, const mame_quirks &q, frame_d
 	std::memcpy(m_cram.data(), p.vdp2_cram.data(), cn);
 	std::fill(m_cram.begin() + long(cn), m_cram.end(), 0);
 
+	std::copy_n(p.vdp2_regs.data(), 0x100, m_regs.data());
+	if (mix_from && mix_to && mix_t > 0 && mix_t < 1 && mix_from->vdp2_regs.size() >= 0x100 && mix_to->vdp2_regs.size() >= 0x100)
+		mix_nbg_scroll(m_regs.data(), *mix_from, *mix_to, mix_t);
+
 	frame f(q);
-	f.regs = p.vdp2_regs.data();
+	f.regs = m_regs.data();
 	f.vram = m_vram.data();
 	f.cram = m_cram.data();
+	f.rot_from = mix_from; f.rot_to = mix_to; f.rot_t = mix_t;
 	f.n = n;
 	f.hw_mix = !q.painter_order;
 	const int fb_which = p.vdp1_display & 1;
@@ -930,7 +1036,7 @@ bool gpu_vdp2::setup(const frame_packet &p, int n, const mame_quirks &q, frame_d
 	out.data.resize(data_words);
 	std::memcpy(out.data.data(), m_vram.data(), 0x80000);
 	std::memcpy(out.data.data() + data_cram, m_cram.data(), 0x1000);
-	for (int i = 0; i < 0x100; i++) out.data[data_regs + uint32_t(i)] = p.vdp2_regs[size_t(i)];
+	for (int i = 0; i < 0x100; i++) out.data[data_regs + uint32_t(i)] = m_regs[size_t(i)];
 	f.palette(out.pens);
 
 	// windows, back screen and line colour, per native line

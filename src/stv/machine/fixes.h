@@ -6,6 +6,10 @@
 // queue being run, that palette goes to address 0 instead of colour RAM, and the fighter is drawn with whatever
 // colours are left there (in the first attract demo, the BIOS's: a pale lavender fighter until frame 2023). The fix
 // moves the flag to a long nobody else uses.
+//
+// VF Remix: the slave sets the polygon sort's depth window from the fighters' depths while the master may be borrowing
+// a fighter's position or the shared matrix stack; the window then misses a fighter, who isn't drawn for one update.
+// The fix reads the position the master keeps and the camera itself.
 #pragma once
 #include "patches.h"
 #include "stv.h"

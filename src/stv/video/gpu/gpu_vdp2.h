@@ -43,6 +43,13 @@ public:
 	int wing_variant = 2;                     // the wings beside full-screen kept panels (vdp2_draw.cpp): -1 off
 	bool sharp = false;                       // anti-aliased nearest (its footprints worked out for the rotation planes)
 	bool backdrop_smooth = false;             // the background filter: Smooth (gpu_renderer::set_backdrop_filter)
+	// smooth motion's in-between pictures, as VF1 Recomp moves its sky by the blended scroll (model1_interp.cpp:
+	// smooth_sky_shift): taken mix_t (0-1) of the way from mix_from's values to mix_to's, the rotation planes' parameter
+	// tables (matrix, screen start and steps, viewpoint, centre, shift, scaling, coefficient start) and NBG0-3's scroll
+	// (and NBG0/1's zoom), each only when both packets have the packet's own set-up for it and the step is a move, not
+	// a jump; null (the default): the packet's own values
+	const frame_packet *mix_from = nullptr, *mix_to = nullptr;
+	double mix_t = 0;
 
 	std::vector<std::string> unported;
 	void note(const std::string &what);
@@ -62,6 +69,7 @@ private:
 	uint32_t m_plane_words = 0;
 	std::vector<uint8_t> m_vram = std::vector<uint8_t>(0x100000), m_cram = std::vector<uint8_t>(0x1000);
 	std::vector<uint8_t> m_prev_vram = std::vector<uint8_t>(0x100000);
+	std::vector<uint16_t> m_regs = std::vector<uint16_t>(0x100);   // the packet's registers (the NBGs' scroll blended in smooth motion)
 	// the wings' procedural texture for the current picture shape, and what it was made for (vdp2_draw's m_wing_tex)
 	std::vector<float> m_wing_tex;
 	std::vector<int> m_wing_key;

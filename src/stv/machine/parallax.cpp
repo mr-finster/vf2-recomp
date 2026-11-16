@@ -109,6 +109,7 @@ struct remix_state
 	uint16_t prev = 0;
 	int32_t sum = 0;
 	uint32_t ours = 0;               // what we last put in the register
+	int since = 0;                   // frame updates since then
 };
 
 void vfremix(patch_set &s)
@@ -120,7 +121,18 @@ void vfremix(patch_set &s)
 		// only with the game's routine loaded (its 112 bytes, as the game has them)
 		if (crc32_of(b.wram_h.data() + 0x0282ac, 0x70) != 0x69550b61u) { st->have = false; return; }
 		const uint32_t reg = reg32(b, 0x080);
-		if (reg != rd32(b.wram_h, 0x060ff510)) return;   // not the routine's (or already ours: kept until it writes again)
+		if (reg != rd32(b.wram_h, 0x060ff510))   // not the routine's
+		{
+			// Already ours: kept until the routine writes again. Or the master CPU's copy of its register table
+			// (0x20 bytes from 0x060763D0 to 0x25F80080, code at 0x0600A2D6; NBG1's scroll is 0 there), which the
+			// routine undoes at its next step: with board timing it comes every 2-5 frames in some fights. Ours goes
+			// back in, or the scenery jumps to scroll 0 for a frame. Only that copy's value, and only within 30 frame
+			// updates of our last write (half a second; past that the routine has stopped, as at a scene change):
+			// the game's other writes (a scroll of a pixel a frame early in attract, say) are left as the game made them.
+			if (st->have && ++st->since <= 30 && reg != st->ours && reg == rd32(b.wram_h, 0x060763d0)) set_reg32(b, 0x080, st->ours);
+			return;
+		}
+		st->since = 0;
 		const uint16_t yaw = uint16_t(rd32(b.wram_h, 0x0609ef20));
 		const int16_t step = int16_t(uint16_t(st->prev - yaw));
 		st->prev = yaw;
@@ -151,6 +163,8 @@ struct kids_state
 	bool have = false;
 	uint16_t prev = 0;
 	int32_t sum0 = 0, sum1 = 0;
+	uint32_t game70 = 0, game80 = 0;   // NBG0's and NBG1's horizontal scrolls as the game last set them
+	uint32_t ours70 = 0, ours80 = 0;   // and as we put them in their place
 };
 
 void vfkids(patch_set &s)
@@ -181,8 +195,23 @@ void vfkids(patch_set &s)
 	s.each_frame.push_back([st, C, ours](board &b) {
 		// only with our code in place (so never before the game is loaded, nor after it is replaced)
 		if (!std::equal(ours.begin(), ours.end(), b.wram_h.begin() + 0x033aa2)) { st->have = false; return; }
+		// What the scroll registers hold. The game sends them with the rest of its register copy (0x060FFBC0) by DMA
+		// at VBLANK, but not at every frame: when it runs late, a frame can go by with no DMA (the registers still
+		// hold what we wrote), or with its copy sent again although its routine didn't run (the registers hold the
+		// game's own scroll again). Ours must stay in place in both cases, or the picture jumps to the game's
+		// panorama for a frame (docs/parallax.md).
+		const uint32_t r70 = reg32(b, 0x070), r80 = reg32(b, 0x080);
+		if (st->have && r70 == st->ours70 && r80 == st->ours80) return;   // nothing sent since our write: the yaw waits for the game's copy
 		const uint32_t v = rd32(b.wram_h, slot);
-		if (v & 1) return;                            // the routine didn't run since the last frame
+		if (v & 1)                                    // the routine didn't run since the last frame
+		{
+			if (st->have)
+			{
+				if (r70 == st->game70) set_reg32(b, 0x070, st->ours70);   // the game's copy sent again
+				if (r80 == st->game80) set_reg32(b, 0x080, st->ours80);
+			}
+			return;
+		}
 		wr32(b.wram_h, slot, 1);
 		const int32_t game1 = int32_t(v), game0 = int32_t(uint32_t(v) << 1);   // the game's -(yaw << 9), -(yaw << 10)
 		const uint16_t yaw = uint16_t((0u - uint32_t(game1)) >> 9);
@@ -204,10 +233,14 @@ void vfkids(patch_set &s)
 			st->sum0 = int32_t(uint32_t(st->sum0) + uint32_t(int64_t(step) * k0));
 			st->sum1 = int32_t(uint32_t(st->sum1) + uint32_t(int64_t(step) * k1));
 		}
-		set_reg32(b, 0x070, reg32(b, 0x070) - uint32_t(game0) + uint32_t(out0));
+		st->game70 = r70;
+		st->game80 = r80;
+		st->ours70 = st->game70 - uint32_t(game0) + uint32_t(out0);
 		const uint8_t stage = b.wram_h[0x0e0003];
-		if (stage == 2 || stage == 13 || stage == 14) set_reg32(b, 0x080, reg32(b, 0x080) - uint32_t(game0) + uint32_t(out0));
-		else set_reg32(b, 0x080, reg32(b, 0x080) - uint32_t(game1) + uint32_t(out1));
+		if (stage == 2 || stage == 13 || stage == 14) st->ours80 = st->game80 - uint32_t(game0) + uint32_t(out0);
+		else st->ours80 = st->game80 - uint32_t(game1) + uint32_t(out1);
+		set_reg32(b, 0x070, st->ours70);
+		set_reg32(b, 0x080, st->ours80);
 	});
 }
 
