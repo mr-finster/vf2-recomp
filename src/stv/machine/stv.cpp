@@ -93,17 +93,28 @@ void board::note(const char *dev, uint32_t a, bool w, int c)
 void board::start()
 {
 	if (const char *e = getenv("STV_REC")) rec_wanted = rec_wanted || atoi(e) != 0;
+	if (rec_wanted && getenv("STV_INTERP")) {   // (as VF2_INTERP and VF3_INTERP: the interpreter, whatever the host asked)
+		rec_wanted = false;
+		fprintf(stderr, "SH-2s on the interpreter (STV_INTERP)\n");
+	}
 	if (rec_wanted && !rec) {
-		std::string why;
-		const auto t0 = std::chrono::steady_clock::now();
-		if (sh2rec::self_check(why)) {
+		// the start-up self-check, once a process: a host makes a board again at a power cycle and to write its
+		// settings into the NVRAM, and the check's answer can't change in between
+		struct check { bool ok; std::string why; double ms; };
+		static const check sc = [] {
+			check c;
+			const auto t0 = std::chrono::steady_clock::now();
+			c.ok = sh2rec::self_check(c.why);
+			c.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+			if (c.ok) fprintf(stderr, "SH-2 recompiler: start-up self-check passed (%.0f ms)\n", c.ms);
+			return c;
+		}();
+		if (sc.ok) {
 			rec = std::make_unique<sh2rec::Rec>();
 			rec->report = true;
 			cpu[0]->m_rec = cpu[1]->m_rec = rec.get();
-			fprintf(stderr, "SH-2 recompiler on: start-up self-check passed (%.0f ms)\n",
-					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 		} else
-			fprintf(stderr, "SH-2 recompiler: the start-up self-check failed (%s): running the game on the slower interpreter instead\n", why.c_str());
+			fprintf(stderr, "SH-2 recompiler: the start-up self-check failed (%s): running it on the slower interpreter instead\n", sc.why.c_str());
 	}
 	// the sound manager's periodic update, made before the devices start (running_machine::start)
 	sound_update_timer = sched.timer_alloc([this](int32_t) { scsp.update_stream(); }, "sound_manager update");
@@ -743,7 +754,7 @@ void board::rec_frame()
 				(unsigned long long)frame);
 	else {
 		rec_failed = true;
-		fprintf(stderr, "SH-2 recompiler: couldn't make native code (no executable memory?): running the game on the slower interpreter instead\n");
+		fprintf(stderr, "SH-2 recompiler: couldn't recompile the game (no executable memory?): running it on the slower interpreter instead\n");
 	}
 }
 

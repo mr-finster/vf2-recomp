@@ -131,11 +131,13 @@ struct board
 	// tools: each write to the SCSP's registers (cpu 0/1 = an SH-2, 2 = the 68000; word offset, data, mask)
 	std::function<void(int, uint32_t, uint16_t, uint16_t)> scsp_watch;       // at VBLANK-in, before the SCU hears of it (the reference's stvlog::end_frame)
 
-	// The SH-2 recompiler (src/sh2/sh2_rec.h, docs/step5-recomp.md): made at start() when STV_REC=1, else null and the
-	// interpreter runs as it always has. Both CPUs share it. rec_frame() at each VBLANK-in makes the native code once the
-	// boot has copied the program in, checks it against WRAM-H, and makes it again when the program has changed.
+	// The SH-2 recompiler (src/sh2/sh2_rec.h, docs/step5-recomp.md): made at start() when rec_wanted (the apps set it)
+	// or STV_REC=1 (the tools), never with STV_INTERP=1, and only if its start-up self-check passes (once a process);
+	// else null and the interpreter runs as it always has. Both CPUs share it. rec_frame() at each VBLANK-in makes the
+	// native code once the boot has copied the program in, checks it against WRAM-H, and makes it again when the
+	// program has changed.
 	std::unique_ptr<sh2rec::Rec> rec;
-	bool rec_wanted = false;              // STV_REC=1 (or set before start())
+	bool rec_wanted = false;              // set before start() (the apps), or STV_REC=1; STV_INTERP=1 overrides both
 	void rec_frame();
 	uint64_t rec_hash = 0;                // the program's bytes at the last VBLANK-in (made once they stay the same)
 	bool rec_failed = false;
