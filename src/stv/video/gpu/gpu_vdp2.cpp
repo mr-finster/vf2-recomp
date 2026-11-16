@@ -99,6 +99,7 @@ struct rot_layer
 	bool skip = false;
 	int fallback = -1;
 	window_ctl roz_win, rp_win;
+	bool mixed = false;   // smooth motion: its table blended between two packets (gpu_vdp2::mix_from, mix_to), its coefficients too
 };
 
 } // namespace
@@ -541,9 +542,11 @@ struct gpu_vdp2::frame
 	const frame_packet *rot_from = nullptr, *rot_to = nullptr;
 	double rot_t = 0;
 
-	// vdp2_draw: rotation_table (the packet's own, or, in smooth motion, blended between two packets')
-	rot_table rotation_table(int rp) const
+	// vdp2_draw: rotation_table (the packet's own, or, in smooth motion, blended between two packets': mixed, and then
+	// the coefficient table's entries are blended too, see coeff)
+	rot_table rotation_table(int rp, bool &mixed) const
 	{
+		mixed = false;
 		const rot_table own = rotation_table(regs, vram, 0x100000, rp);
 		if (!rot_from || !rot_to || !(rot_t > 0 && rot_t < 1)) return own;
 		const uint16_t *ra = rot_from->vdp2_regs.data(), *rb = rot_to->vdp2_regs.data();
@@ -555,6 +558,13 @@ struct gpu_vdp2::frame
 		// (a turn of more than about 14 degrees in one game update: a cut, not motion)
 		for (auto m : { &rot_table::A, &rot_table::B, &rot_table::C, &rot_table::D, &rot_table::E, &rot_table::F })
 			if (std::abs(int64_t(a.*m) - int64_t(b.*m)) > 0x4000) return own;
+		// with a coefficient table, the same table lines read both times, one value a line, from VRAM: its entries are
+		// blended line by line (coeff); a matrix blended under one packet's coefficients put the far floor in the wrong
+		// place, its lines past the horizon inside the plane (docs/step4-picture.md)
+		const int sh = rp == 1 ? 0 : 8;
+		if ((R(0x0b4) >> sh) & 1)
+			if (a.kast != b.kast || a.dkast != b.dkast || a.dkax != b.dkax || own.kast != a.kast || own.dkast != a.dkast ||
+					own.dkax != 0 || ((R(0x00e) >> 15) & 1)) return own;
 		auto mix = [&](int64_t x, int64_t y) { return x + std::llround(double(y - x) * rot_t); };
 		rot_table t = a;
 		static constexpr int32_t rot_table::*fields[] = { &rot_table::xst, &rot_table::yst, &rot_table::zst, &rot_table::dxst,
@@ -563,6 +573,7 @@ struct gpu_vdp2::frame
 			&rot_table::cz, &rot_table::mx, &rot_table::my, &rot_table::kx, &rot_table::ky, &rot_table::dkast, &rot_table::dkax };
 		for (auto f : fields) t.*f = int32_t(mix(a.*f, b.*f));
 		t.kast = uint32_t(mix(a.kast, b.kast)) & 0xffffffc0;
+		mixed = true;
 		return t;
 	}
 	rot_table rotation_table(const uint16_t *rg, const uint8_t *vm, size_t vsize, int rp) const
@@ -632,7 +643,7 @@ struct gpu_vdp2::frame
 			r.L.map_offset[i * 2 + 1] = uint16_t(((w >> 8) & 0x3f) | mp << 6);
 		}
 		r.L.map_count = 16;
-		r.t = rotation_table(rp);
+		r.t = rotation_table(rp, r.mixed);
 		r.roz_win = window_of(R(0x0d4), hw_mix);
 		r.rp_win = window_of(R(0x0d6), hw_mix);
 		r.L.plane_size = rp == 1 ? (R(0x03a) >> 8) & 3 : (R(0x03a) >> 12) & 3;
@@ -701,6 +712,33 @@ struct gpu_vdp2::frame
 		return r;
 	}
 
+	// a coefficient table entry as packet p has it (VRAM only), false when its line is off
+	static bool coeff_entry(const frame_packet &p, const rot_layer &r, uint32_t idx, int32_t &v)
+	{
+		auto rd = [&](uint32_t a) -> uint32_t {
+			a &= 0x7fffc;
+			if (a + 4 > p.vdp2_vram.size()) return 0x80000000u;
+			const uint8_t *m = p.vdp2_vram.data() + a;
+			return uint32_t(m[0]) << 24 | uint32_t(m[1]) << 16 | uint32_t(m[2]) << 8 | m[3];
+		};
+		if (r.coeff_size == 0)
+		{
+			uint32_t c = rd(r.coeff_offset + idx * 4);
+			const bool msb = c & 0x80000000;
+			if (c & 0x00800000) c |= 0xff000000; else c &= 0x007fffff;
+			v = int32_t(c);
+			return !msb;
+		}
+		const uint32_t a = r.coeff_offset + idx * 2;
+		uint32_t c = rd(a);
+		if ((a & 2) == 0) c >>= 16;
+		c &= 0xffff;
+		const bool msb = c & 0x8000;
+		if (c & 0x4000) c |= 0xffff8000; else c &= 0x3fff;
+		v = int32_t(c << 6);
+		return !msb;
+	}
+
 	// vdp2_draw: coeff, set_coeff
 	bool coeff(const rot_layer &r, uint32_t pos, bool interp, int32_t &val) const
 	{
@@ -723,6 +761,13 @@ struct gpu_vdp2::frame
 				msb = c & 0x8000;
 				if (c & 0x4000) c |= 0xffff8000; else c &= 0x3fff;
 				v = int32_t(c << 6);
+			}
+			// smooth motion: the entry blended between the two packets' (whether the line shows: this packet's)
+			if (r.mixed && !msb && rot_from && rot_to)
+			{
+				int32_t va, vb;
+				if (coeff_entry(*rot_from, r, idx, va) && coeff_entry(*rot_to, r, idx, vb))
+					v = int32_t(va + std::llround(double(int64_t(vb) - va) * rot_t));
 			}
 			return !msb;
 		};
