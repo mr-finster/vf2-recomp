@@ -131,6 +131,7 @@ struct gpu_renderer::impl
 	std::vector<gpu_vdp1::list> slists;
 	std::vector<list_bufs> slb;
 	std::vector<vdp1_event> sevents;
+	const content *sown = nullptr;   // (the content sevents were copied from: their commands' own 3D)
 
 	// per packet (kept to reuse their memory)
 	std::vector<gpu_vdp1::list> lists;
@@ -619,38 +620,126 @@ struct gpu_renderer::impl
 				if (k.valid && k.id) { auto [it, fresh] = before.emplace(k.id, &k); if (!fresh) it->second = nullptr; }
 		for (auto &e : cur.draws) for (auto &k : e.cmds3d) if (k.valid && k.id) count[k.id]++;
 		sevents.assign(cur.draws.begin(), cur.draws.end());
-		uint32_t total = 0, found = 0;
+		sown = &cur;
+		uint32_t total = 0, found = 0, far = 0;
 		for (auto &e : sevents)
 			for (auto &k : e.cmds3d)
 				if (k.valid)
 				{
 					total++;
 					auto it = k.id ? before.find(k.id) : before.end();
-					if (it != before.end() && it->second && count[k.id] == 1) found++;
+					if (it != before.end() && it->second && count[k.id] == 1)
+					{
+						found++;
+						const vdp1_cmd3d &a = *it->second;
+						for (int j = 0; j < 4; j++)
+							if (std::fabs(k.x[j] - a.x[j]) > 64 || std::fabs(k.y[j] - a.y[j]) > 64) { far++; break; }
+					}
 				}
 		if (info) { info->total = total; info->blended = 0; }
-		// (a scene change: most of it new)
-		if (t >= 1 || found * 2 < total) return;
+		if (t >= 1) return;
+		// t 0: prev's own lists, as they were drawn (each picture of a 60 Hz game on a 60 Hz screen; every other one at
+		// 120 Hz). Cur's moved all the way back drew what only cur has (a polygon turned toward the camera since) and
+		// left out what only prev had (turned away since)
+		if (t <= 0)
+		{
+			sevents.assign(prev.draws.begin(), prev.draws.end());
+			sown = &prev;
+			if (info) info->blended = found;
+			return;
+		}
+		// (a scene change: most of it new; or a jump: an eighth of what is matched moving over 64 dots, a fighter
+		// thrown or turned round in one update, VF Remix 27-42% of its polygons in those against at most 9% in the
+		// fastest blows, VF Kids 18-31% against 10%: blended, the polygons that jumped and those that didn't tore the
+		// model apart. Cur's own picture instead)
+		if (found * 2 < total || far * 8 > found) return;
 		uint32_t blended = 0;
+		// each blended corner's move (where cur has it, to where it is drawn), for the commands that can't be blended
+		struct moved { float x, y, dx, dy, wr; };
+		std::vector<moved> moves;
+		std::vector<uint8_t> done;   // (per command of sevents, in order: blended)
+		// The corners each update's polygons share (the same point to the bit: the same vertex of the model), and which
+		// polygons share them. A polygon whose id names another polygon in prev (VF Remix's ids count a face's draws in
+		// a pass: one draw more or fewer, and a hand's polygon is named by the other hand's; about one a picture) blends
+		// across the gap between them, a chip flying between two limbs. Told by its corners: one it shares with others
+		// in cur is, in prev, shared with none of them. Moved with the polygons round it instead (below)
+		auto pt = [](float x, float y) { uint32_t a, b; std::memcpy(&a, &x, 4); std::memcpy(&b, &y, 4); return uint64_t(a) << 32 | b; };
+		std::unordered_map<uint64_t, std::vector<uint32_t>> share_prev, share_cur;
+		for (auto &e : prev.draws) for (auto &k : e.cmds3d) if (k.valid && k.id) for (int j = 0; j < 4; j++) share_prev[pt(k.x[j], k.y[j])].push_back(k.id);
+		for (auto &e : cur.draws) for (auto &k : e.cmds3d) if (k.valid && k.id) for (int j = 0; j < 4; j++) share_cur[pt(k.x[j], k.y[j])].push_back(k.id);
+		auto same_polygon = [&](const vdp1_cmd3d &a, const vdp1_cmd3d &k) {
+			for (int j = 0; j < 4; j++)
+			{
+				auto pa = share_prev.find(pt(a.x[j], a.y[j])), pc = share_cur.find(pt(k.x[j], k.y[j]));
+				if (pa == share_prev.end() || pc == share_cur.end()) continue;
+				bool others_a = false, others_c = false, common = false;
+				for (uint32_t i : pa->second) if (i != k.id) others_a = true;
+				for (uint32_t i : pc->second)
+					if (i != k.id)
+					{
+						others_c = true;
+						if (std::find(pa->second.begin(), pa->second.end(), i) != pa->second.end()) common = true;
+					}
+				if (others_a && others_c && !common) return false;
+			}
+			return true;
+		};
 		for (auto &e : sevents)
 			for (auto &k : e.cmds3d)
 			{
+				done.push_back(0);
 				if (!k.valid || !k.id || count[k.id] != 1) continue;
 				auto it = before.find(k.id);
 				if (it == before.end() || !it->second) continue;
 				const vdp1_cmd3d &a = *it->second;
 				bool near = true;   // (a corner jumping more than 64 dots: a cut, not motion)
 				for (int j = 0; j < 4; j++) near = near && std::fabs(k.x[j] - a.x[j]) <= 64 && std::fabs(k.y[j] - a.y[j]) <= 64;
-				if (!near) continue;
+				if (!near || !same_polygon(a, k)) continue;
 				const float f = float(t);
 				for (int j = 0; j < 4; j++)
 				{
-					k.x[j] = a.x[j] + (k.x[j] - a.x[j]) * f;
-					k.y[j] = a.y[j] + (k.y[j] - a.y[j]) * f;
-					k.w[j] = a.w[j] + (k.w[j] - a.w[j]) * f;
+					const float x = a.x[j] + (k.x[j] - a.x[j]) * f, y = a.y[j] + (k.y[j] - a.y[j]) * f, w = a.w[j] + (k.w[j] - a.w[j]) * f;
+					moves.push_back(moved{ k.x[j], k.y[j], x - k.x[j], y - k.y[j], k.w[j] > 0 ? w / k.w[j] : 1.0f });
+					k.x[j] = x; k.y[j] = y; k.w[j] = w;
 				}
+				done.back() = 1;
 				blended++;
 			}
+		// The rest of cur's 3D (a polygon the previous update didn't draw: turned toward the camera since; its id not
+		// one-to-one or naming another polygon; a corner jumping) moved with the blended polygons it is joined to: drawn
+		// where cur has it, it stood a whole update's motion ahead of its model, a sliver or a chip floating off it (VF
+		// Remix's 30 Hz fights: dozens each in-between, the edge strips of arms, backs and legs). A corner it shares
+		// with blended polygons (the same point to the bit) takes their move, its other corners the mean of those. One
+		// joined to none is a model of its own (a hand the game swapped for a fist): left where cur has it, as moving it
+		// with whatever is nearest on the screen moved it with what is in front of it or behind it
+		if (!moves.empty())
+		{
+			std::unordered_map<uint64_t, const moved *> at;
+			for (const moved &m : moves) at.emplace(pt(m.x, m.y), &m);
+			size_t di = 0;
+			for (auto &e : sevents)
+				for (auto &k : e.cmds3d)
+				{
+					if (done[di++] || !k.valid) continue;
+					const moved *mv[4] = {};
+					int n = 0;
+					float sx = 0, sy = 0, sw = 0;
+					for (int j = 0; j < 4; j++)
+					{
+						auto it = at.find(pt(k.x[j], k.y[j]));
+						if (it == at.end()) continue;
+						mv[j] = it->second;
+						n++; sx += mv[j]->dx; sy += mv[j]->dy; sw += mv[j]->wr;
+					}
+					if (!n) continue;
+					const moved mean{ 0, 0, sx / n, sy / n, sw / n };
+					for (int j = 0; j < 4; j++)
+					{
+						const moved &m = mv[j] ? *mv[j] : mean;
+						k.x[j] += m.dx; k.y[j] += m.dy; k.w[j] *= m.wr;
+					}
+				}
+		}
 		if (info) info->blended = blended;
 	}
 };
@@ -909,12 +998,12 @@ bool gpu_renderer::compose_smooth(double g, const std::vector<const frame_packet
 	if (info) info->rotation = ra && rb;
 
 	// cur's lists as blended, drawn into a framebuffer of their own
-	I.v1.set_widen(cur.c.wl, cur.c.wr, cur.c.edge);
+	I.v1.set_widen(I.sown->wl, I.sown->wr, I.sown->edge);
 	if (I.slists.size() < I.sevents.size()) I.slists.resize(I.sevents.size());
 	if (I.slb.size() < I.sevents.size()) I.slb.resize(I.sevents.size());
 	std::vector<size_t> drawn;
 	for (size_t i = 0; i < I.sevents.size(); i++)
-		if (I.v1.build(I.sevents[i], I.quirks, I.slists[i], &cur.c.draws[i])) drawn.push_back(i);
+		if (I.v1.build(I.sevents[i], I.quirks, I.slists[i], &I.sown->draws[i])) drawn.push_back(i);
 	I.v1.set_widen(I.widen_l, I.widen_r, I.widen_edge);
 	const bool set_up = I.compose_setup(*vp);
 	I.v2.mix_from = I.v2.mix_to = nullptr;
@@ -934,7 +1023,7 @@ bool gpu_renderer::compose_smooth(double g, const std::vector<const frame_packet
 	if (!cb) return false;
 	I.clear_aux(cb);
 	if (I.sfb_clear) { I.whole_fb_pass(cb, I.fbs(2), 2); I.sserial = 1; I.sfb_clear = false; }
-	I.erase_pass(cb, I.fbs(2), cur.c.erase);
+	I.erase_pass(cb, I.fbs(2), I.sown->base ? I.sown->erase : cur.c.erase);
 	for (size_t i : drawn) I.draw_list(cb, I.slists[i], I.slb[i], I.fbs(2), I.sserial);
 	if (I.wait) I.last.cpu_ms = ms_since(t0);
 	I.compose_pass(cb, I.fbs(2), t0);

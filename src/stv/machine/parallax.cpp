@@ -27,7 +27,11 @@
 // The game's RAM is left as it was, except one long VF Kids never uses (below).
 #include "parallax.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
 #include <map>
 #include <memory>
 #include <string>
@@ -94,6 +98,141 @@ void wr32(std::vector<uint8_t> &m, uint32_t a, uint32_t v) { a &= 0xffffc; m[a] 
 uint32_t reg32(const board &b, int o) { return uint32_t(b.vdp2_regs[size_t(o / 2)]) << 16 | b.vdp2_regs[size_t(o / 2 + 1)]; }
 void set_reg32(board &b, int o, uint32_t v) { b.vdp2_regs[size_t(o / 2)] = uint16_t(v >> 16); b.vdp2_regs[size_t(o / 2 + 1)] = uint16_t(v); }
 bool is_cut(int16_t step) { return step >= 2048 || step <= -2048; }
+
+// The floor (RBG0, rotation parameter A with its coefficient table) as the VDP2 registers and VRAM have it now:
+// the plane point an output dot shows (vdp2_draw's rot_begin and coefficient read, in floating point), and the
+// floor's turn between two frames, h: where the floor at the horizon (infinitely far) moved on screen, in output
+// dots, from two lines' motion (a line's point moves h + c / k, k its coefficient: tools/parallax.cpp).
+struct floor_view
+{
+	double xst = 0, yst = 0, zst = 0, dxst = 0, dyst = 0, dx = 0, dy = 0, M[6] = {}, px = 0, py = 0, pz = 0, cx = 0, cy = 0, cz = 0;
+	double mx = 0, my = 0, kx = 1, ky = 1, kast = 0, dkast = 0;
+	bool ok = false, use_k = false;
+	int kmode = 0, ksize = 0, vs = 0, hs = 0, height = 224;
+	uint32_t kbase = 0;
+	std::vector<double> k;      // each line's coefficient (NaN: the line is off)
+
+	static double sx(uint32_t v, uint32_t keep, uint32_t sign, uint32_t ext) { return double(int32_t((v & keep) | ((v & sign) ? ext : 0))) / 65536.0; }
+	explicit floor_view(const board &b)
+	{
+		auto R = [&](int o) { return b.vdp2_regs[size_t(o / 2)]; };
+		auto v32 = [&](uint32_t a) { a &= 0x7fffc; return uint32_t(b.vdp2_vram[a]) << 24 | uint32_t(b.vdp2_vram[a + 1]) << 16 | uint32_t(b.vdp2_vram[a + 2]) << 8 | b.vdp2_vram[a + 3]; };
+		if (!(R(0x020) & 0x10)) return;   // RBG0 on (rotation parameter A: the floor, whatever window picks B)
+		const uint16_t tvmd = R(0x000);
+		vs = ((tvmd >> 6) & 3) == 3 ? 1 : 0;
+		hs = (tvmd & 2) ? 1 : 0;
+		height = (((tvmd >> 4) & 1) ? 240 : 224) << vs;
+		const uint32_t ta = ((((uint32_t(R(0x0bc) & 7) << 16) | R(0x0be)) << 1) & ~0x80u);
+		auto v = [&](int j) { return v32(ta + uint32_t(j) * 4); };
+		xst = sx(v(0), 0x1fffffc0, 0x10000000, 0xe0000000); yst = sx(v(1), 0x1fffffc0, 0x10000000, 0xe0000000);
+		zst = sx(v(2), 0x1fffffc0, 0x10000000, 0xe0000000);
+		dxst = sx(v(3), 0x0007ffc0, 0x00040000, 0xfff80000); dyst = sx(v(4), 0x0007ffc0, 0x00040000, 0xfff80000);
+		dx = sx(v(5), 0x0007ffc0, 0x00040000, 0xfff80000); dy = sx(v(6), 0x0007ffc0, 0x00040000, 0xfff80000);
+		for (int j = 0; j < 6; j++) M[j] = sx(v(7 + j), 0x000fffc0, 0x00080000, 0xfff00000);
+		auto s14 = [](uint32_t x) { return double(int16_t(uint16_t(x << 2)) >> 2); };
+		px = s14(v(13) >> 16); py = s14(v(13) & 0xffff); pz = s14(v(14) >> 16);
+		cx = s14(v(15) >> 16); cy = s14(v(15) & 0xffff); cz = s14(v(16) >> 16);
+		mx = sx(v(17), 0x3fffffc0, 0x20000000, 0xc0000000); my = sx(v(18), 0x3fffffc0, 0x20000000, 0xc0000000);
+		kx = sx(v(19), 0x00ffffff, 0x00800000, 0xff000000); ky = sx(v(20), 0x00ffffff, 0x00800000, 0xff000000);
+		kast = double(v(21) & 0xffffffc0) / 65536.0; dkast = sx(v(22), 0x03ffffc0, 0x02000000, 0xfc000000);
+		const uint16_t ktctl = R(0x0b4), ktaof = R(0x0b6);
+		use_k = ktctl & 1;
+		kmode = (ktctl >> 2) & 3;
+		ksize = (ktctl >> 1) & 1;
+		kbase = ksize == 0 ? (ktaof & 3) * 0x40000 : (ktaof & 7) * 0x20000;
+		k.assign(size_t(height), std::nan(""));
+		for (int line = 0; line < height; line++)
+		{
+			if (!use_k) { k[size_t(line)] = 1; continue; }
+			const uint32_t idx = uint32_t(int64_t((kast + dkast * double(line >> vs)) * 65536.0) >> 16);
+			if (ksize == 0)
+			{
+				const uint32_t c = v32(kbase + idx * 4);
+				if (!(c >> 31)) k[size_t(line)] = double(int32_t((c & 0x00ffffff) | ((c & 0x00800000) ? 0xff000000 : 0))) / 65536.0;
+			}
+			else
+			{
+				const uint32_t a = kbase + idx * 2;
+				uint32_t c = v32(a & ~3u);
+				c = (a & 2) ? (c & 0xffff) : (c >> 16);
+				if (!(c & 0x8000)) k[size_t(line)] = double(int16_t(uint16_t(c << 1)) >> 1) / 1024.0;
+			}
+		}
+		ok = true;
+	}
+	bool point(double x, int line, double &X, double &Y) const
+	{
+		if (line < 0 || line >= height || std::isnan(k[size_t(line)])) return false;
+		const double vv = double(line >> vs);
+		const double ax = xst + dxst * vv - px, ay = yst + dyst * vv - py, az = zst - pz;
+		const double xsp = M[0] * ax + M[1] * ay + M[2] * az, ysp = M[3] * ax + M[4] * ay + M[5] * az;
+		double kxx = kx, kyy = ky;
+		if (use_k) { const double c = k[size_t(line)]; if (kmode == 0) kxx = kyy = c; else if (kmode == 1) kxx = c; else if (kmode == 2) kyy = c; }
+		const double xp = M[0] * (px - cx) + M[1] * (py - cy) + M[2] * (pz - cz) + cx + mx;
+		const double yp = M[3] * (px - cx) + M[4] * (py - cy) + M[5] * (pz - cz) + cy + my;
+		const double h = x / double(1 << hs);
+		X = kxx * (xsp + (M[0] * dx + M[1] * dy) * h) + xp;
+		Y = kyy * (ysp + (M[3] * dx + M[4] * dy) * h) + yp;
+		return true;
+	}
+	// where plane point (X, Y) is on screen, among lines y0..y1: the dot (fractional) and line nearest it
+	bool find(double X, double Y, int y0, int y1, double &bx, int &by) const
+	{
+		double best = 1e30;
+		for (int y = std::max(y0, 0); y <= std::min(y1, height - 1); y++)
+		{
+			double X0, Y0, X1, Y1;
+			if (!point(0, y, X0, Y0) || !point(1000, y, X1, Y1)) continue;
+			const double ux = (X1 - X0) / 1000, uy = (Y1 - Y0) / 1000, uu = ux * ux + uy * uy;
+			if (uu <= 0) continue;
+			const double t = ((X - X0) * ux + (Y - Y0) * uy) / uu;
+			const double ex = X0 + ux * t - X, ey = Y0 + uy * t - Y, e = ex * ex + ey * ey;
+			if (e < best) { best = e; bx = t; by = y; }
+		}
+		return best < 1e29;
+	}
+	// the floor's first line on (the horizon side), or -1
+	int first_line() const
+	{
+		for (int y = 0; y < int(k.size()); y++) if (!std::isnan(k[size_t(y)]) && k[size_t(y)] > 0) return y;
+		return -1;
+	}
+};
+
+// the floor's turn from view a to view b (output dots; false when it can't be told, as at a cut)
+bool floor_turn(const floor_view &a, const floor_view &b, double &h)
+{
+	if (!a.ok || !b.ok || a.height != b.height) return false;
+	const int top = a.first_line();
+	if (top < 0) return false;
+	const int span = a.height - top;
+	const int l1 = top + span / 6, l2 = top + span * 3 / 4;   // a far line and a near one
+	const double x0 = 176.0 * (1 << a.hs);                   // the middle of the screen
+	double X1, Y1, X2, Y2, b1, b2;
+	int y1, y2;
+	if (!a.point(x0, l1, X1, Y1) || !a.point(x0, l2, X2, Y2)) return false;
+	if (!b.find(X1, Y1, l1 - 40, l1 + 40, b1, y1) || !b.find(X2, Y2, l2 - 40, l2 + 40, b2, y2)) return false;
+	const double k1 = a.use_k ? a.k[size_t(l1)] : 1, k2 = a.use_k ? a.k[size_t(l2)] : 1;
+	if (!(k1 > 0) || !(k2 > 0) || std::fabs(1 / k1 - 1 / k2) < 1e-9) return false;
+	const double f1 = b1 - x0, f2 = b2 - x0;
+	const double c = (f1 - f2) / (1 / k1 - 1 / k2);
+	h = f1 - c / k1;
+	return std::isfinite(h);
+}
+
+// The floor's rotation parameter table A (24 longs) as VRAM has it now: compared from frame to frame, it tells whether
+// the game moved its floor (it writes the table when it runs, not when it runs late)
+std::array<uint32_t, 24> floor_table(const board &b)
+{
+	std::array<uint32_t, 24> t{};
+	const uint32_t ta = ((((uint32_t(b.vdp2_regs[0x0bc / 2] & 7) << 16) | b.vdp2_regs[0x0be / 2]) << 1) & ~0x80u);
+	for (size_t j = 0; j < t.size(); j++)
+	{
+		const uint32_t a = (ta + uint32_t(j) * 4) & 0x7fffc;
+		t[j] = uint32_t(b.vdp2_vram[a]) << 24 | uint32_t(b.vdp2_vram[a + 1]) << 16 | uint32_t(b.vdp2_vram[a + 2]) << 8 | b.vdp2_vram[a + 3];
+	}
+	return t;
+}
 
 // VF Remix. The focal length is the floor's (rotation parameter A: screen distance Zst - Pz = -854.5 counter units,
 // one unit per two output dots across, tilted by the camera's pitch): 1,709 output dots per radian, the median over
@@ -246,11 +385,38 @@ void vfkids(patch_set &s)
 
 } // namespace
 
+namespace {
+
+// STV_PARALLAX_LOG=1 (tests): after the host step, a line per frame update on stderr: the VBLANK count, NBG0's and
+// NBG1's horizontal scroll registers (hex, 16.16), the floor's turn since the last frame update in output dots
+// ("-" when it can't be told), and 1 when the floor's rotation table changed since then. tools/parallax_check.py reads it: stalls (scenery still while the floor turns) and
+// jumps (scenery out and back).
+void add_log(patch_set &s)
+{
+	auto prev = std::make_shared<std::unique_ptr<floor_view>>();
+	auto table = std::make_shared<std::array<uint32_t, 24>>();
+	s.each_frame.push_back([prev, table](board &b) {
+		auto fv = std::make_unique<floor_view>(b);
+		double h = 0;
+		const bool ok = *prev && floor_turn(**prev, *fv, h);
+		*prev = std::move(fv);
+		const std::array<uint32_t, 24> t = floor_table(b);
+		const bool moved = t != *table;
+		*table = t;
+		char hs[32] = "-";
+		if (ok) std::snprintf(hs, sizeof hs, "%.3f", h);
+		std::fprintf(stderr, "PL %llu %08x %08x %s %d\n", (unsigned long long)b.frame, reg32(b, 0x070), reg32(b, 0x080), hs, int(moved));
+	});
+}
+
+} // namespace
+
 patch_set parallax_patches(game g)
 {
 	patch_set s;
 	if (g == game::vfremix) vfremix(s);
 	else vfkids(s);
+	if (std::getenv("STV_PARALLAX_LOG")) add_log(s);
 	return s;
 }
 
