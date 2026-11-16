@@ -118,9 +118,10 @@ struct gpu_renderer::impl
 	int widen_l = 0, widen_r = 0, widen_edge = 0;   // VDP1's widescreen widening for the packet being applied
 
 	// smooth motion: what each framebuffer holds (its erase and the lists drawn since, which can be drawn again), and
-	// the pictures VDP1 has shown, a game update each (a list showing the same 3D as the one before is the same update)
+	// the pictures VDP1 has shown, a game update each (a list showing the same 3D as the one before is the same update),
+	// with VDP2's registers at its start (the backdrop's scroll then: gpu_vdp2's mix_back)
 	struct content { bool base = false; v1erase erase{}; int wl = 0, wr = 0, edge = 0; std::vector<vdp1_event> draws; uint64_t id = 0; };
-	struct update { uint64_t start = 0; content c; };
+	struct update { uint64_t start = 0; content c; std::vector<uint16_t> regs; };
 	bool smooth = false;
 	content fbc[2];
 	uint64_t content_ids = 0, shown_id = 0;
@@ -607,8 +608,8 @@ struct gpu_renderer::impl
 		if (shown.id == shown_id) return;
 		shown_id = shown.id;
 		if (!updates.empty() && same_3d(updates.back().c, shown)) { updates.back().c = shown; return; }
-		updates.push_back(update{ p.frame, shown });
-		while (updates.size() > 4) updates.pop_front();
+		updates.push_back(update{ p.frame, shown, p.vdp2_regs });
+		while (updates.size() > 6) updates.pop_front();   // (two before the pair shown, up to two after it)
 	}
 	// cur's lists with their 3D moved back toward prev's, t of the way from prev to cur, matched by id (sevents)
 	void blend(const content &prev, const content &cur, double t, smooth_info *info)
@@ -732,6 +733,20 @@ struct gpu_renderer::impl
 						n++; sx += mv[j]->dx; sy += mv[j]->dy; sw += mv[j]->wr;
 					}
 					if (!n) continue;
+					// (one prev didn't draw that cur has edge-on, both its triangles under a quarter of a dot thick:
+					// a face just turned toward the camera, the dark inside of Akira's trouser hem in VF Remix. Its 3D
+					// can't draw it, so it's drawn as VDP1 does, a whole dot thick at rounded corners: in cur the cloth
+					// drawn after it hides it, a dot showing at most, but placed between the updates it stood out as a
+					// black line along the hem. Not drawn in the in-between: it was turned away or edge-on there)
+					if (k.id && before.find(k.id) == before.end())
+					{
+						auto thin = [&](int a, int b, int c) {
+							const float cr = std::fabs((k.x[b] - k.x[a]) * (k.y[c] - k.y[a]) - (k.y[b] - k.y[a]) * (k.x[c] - k.x[a]));
+							const float l = std::max({ std::hypot(k.x[b] - k.x[a], k.y[b] - k.y[a]), std::hypot(k.x[c] - k.x[b], k.y[c] - k.y[b]), std::hypot(k.x[a] - k.x[c], k.y[a] - k.y[c]) });
+							return l <= 0 || cr / l < 0.25f;
+						};
+						if (thin(0, 1, 2) && thin(0, 2, 3)) k.pad[0] = 1;
+					}
 					const moved mean{ 0, 0, sx / n, sy / n, sw / n };
 					for (int j = 0; j < 4; j++)
 					{
@@ -987,14 +1002,25 @@ bool gpu_renderer::compose_smooth(double g, const std::vector<const frame_packet
 	// 3D jumped (a cut). VDP2's packet otherwise changes only every `period` pictures (VF Remix writes them at its 30
 	// updates a second), and the floor and backdrop stood still under the fighters for a picture, then jumped
 	// (docs/step4-picture.md)
-	const frame_packet *ra = nullptr, *rb = nullptr;
+	// (and, for the backdrop that moves every other update, the two updates' starts before prev and the packets a frame
+	// after prev's and cur's: gpu_vdp2's mix_back and mix_after)
+	const frame_packet *ra = nullptr, *rb = nullptr, *qa = nullptr, *qb = nullptr;
 	if (t > 0 && t < 1 && bi.total && bi.blended * 2 >= bi.total)
 		for (const frame_packet *q : recent)
 		{
 			if (q && q->frame == prev.start) ra = q;
 			if (q && q->frame == cur.start) rb = q;
+			if (q && q->frame == prev.start + 1) qa = q;
+			if (q && q->frame == cur.start + 1) qb = q;
 		}
-	if (ra && rb) { I.v2.mix_from = ra; I.v2.mix_to = rb; I.v2.mix_t = t; }
+	if (ra && rb)
+	{
+		I.v2.mix_from = ra; I.v2.mix_to = rb; I.v2.mix_t = t;
+		auto regs = [](const std::vector<uint16_t> &r) { return r.size() >= 0x100 ? r.data() : nullptr; };
+		for (int j = 0; j < 2; j++) I.v2.mix_back[j] = k - 3 + j >= 0 ? regs(I.updates[size_t(k - 3 + j)].regs) : nullptr;
+		I.v2.mix_after[0] = qa ? regs(qa->vdp2_regs) : nullptr;
+		I.v2.mix_after[1] = qb ? regs(qb->vdp2_regs) : nullptr;
+	}
 	if (info) info->rotation = ra && rb;
 
 	// cur's lists as blended, drawn into a framebuffer of their own
@@ -1007,6 +1033,7 @@ bool gpu_renderer::compose_smooth(double g, const std::vector<const frame_packet
 	I.v1.set_widen(I.widen_l, I.widen_r, I.widen_edge);
 	const bool set_up = I.compose_setup(*vp);
 	I.v2.mix_from = I.v2.mix_to = nullptr;
+	I.v2.mix_back[0] = I.v2.mix_back[1] = I.v2.mix_after[0] = I.v2.mix_after[1] = nullptr;
 	if (!set_up) return false;
 	if (!I.sfb.b || I.sfb.size < I.fb_cells * 4)
 	{

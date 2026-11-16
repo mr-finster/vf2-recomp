@@ -3,6 +3,8 @@
 #include "gpu_vdp2.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace stv {
@@ -895,13 +897,30 @@ namespace {
 // plane size, zoom and line scroll controls), when it uses line or cell scroll (their tables are in VRAM), or when a
 // step is a jump rather than a move: more than a quarter of the map's repeat after taking the short way round (VF
 // Remix's panorama repeats every 1024 dots, wrapping from -1024 to 0, and its camera swoops step up to 107 dots an
-// update; a quarter is 256), or a zoom change of more than a quarter
-void mix_nbg_scroll(uint16_t *regs, const frame_packet &a, const frame_packet &b, double t)
+// update; a quarter is 256), or a zoom change of more than a quarter.
+// Evened (back: the registers at the starts of the two updates before a's, older first; after: a frame after a's and
+// b's moments, the step that follows each; null where not known): a scroll that steps, stands still for one update,
+// then steps on the same way (VF Kids' sky in a slow turn moves 0.14-0.21 map dots one frame and not the next; VF
+// Remix's yaw moves every other 30 Hz step in parts of fights) has the step after the hold spread over the hold and
+// itself, half each: that update's moment drawn half the step on. Only for small steps (4 map dots an update at most,
+// the two within 4 times of each other), never across a jump or another set-up, never a hold of two updates or more,
+// and from what is known one update ahead (the in-between is drawn an update behind), so a start, a stop or a cut is
+// drawn when the game has it. The moment is worked out from the same four values whether it ends one in-between
+// stretch or starts the next, so the backdrop doesn't jump between them
+void mix_nbg_scroll(uint16_t *regs, const frame_packet &a, const frame_packet &b, double t, const uint16_t *const back[2],
+		const uint16_t *const after[2])
 {
 	const uint16_t *ra = a.vdp2_regs.data(), *rb = b.vdp2_regs.data();
 	auto R = [&](const uint16_t *r, int byte) { return r[(byte >> 1) & 0xff]; };
-	for (int byte : { 0x020, 0x028, 0x02a, 0x03a, 0x03c, 0x040, 0x042, 0x044, 0x046, 0x048, 0x04a, 0x04c, 0x04e, 0x098, 0x09a })
-		if (R(ra, byte) != R(regs, byte) || R(rb, byte) != R(regs, byte)) return;
+	static const int setup_regs[] = { 0x020, 0x028, 0x02a, 0x03a, 0x03c, 0x040, 0x042, 0x044, 0x046, 0x048, 0x04a, 0x04c, 0x04e, 0x098, 0x09a };
+	auto same_setup = [&](const uint16_t *r) {
+		for (int byte : setup_regs) if (R(r, byte) != R(regs, byte)) return false;
+		return true;
+	};
+	if (!same_setup(ra) || !same_setup(rb)) return;
+	// the evening's values: [0] [1] the updates before a, [2] a, [3] a frame after a, [4] b, [5] a frame after b
+	const uint16_t *rv[6] = { back ? back[0] : nullptr, back ? back[1] : nullptr, ra, after ? after[0] : nullptr, rb, after ? after[1] : nullptr };
+	for (const uint16_t *&r : rv) if (r && !same_setup(r)) r = nullptr;
 	const uint16_t bgon = R(regs, 0x020), plsz = R(regs, 0x03a), scrctl = R(regs, 0x09a);
 	// b - a in 1/256 dots, the short way round when the map repeats every `period` dots; false for a jump
 	auto step = [&](int64_t va, int64_t vb, int period, int64_t &d) {
@@ -911,6 +930,21 @@ void mix_nbg_scroll(uint16_t *regs, const frame_packet &a, const frame_packet &b
 		return std::llabs(d) * 4 <= w;
 	};
 	auto mixed = [&](int64_t va, int64_t d) { return va + int64_t(std::llround(double(d) * t)); };
+	// how far a moment is moved on (1/256 dots): half the step after it when it ends a lone hold (r0 -> r1 a step,
+	// r1 -> r2 none, r2 -> r3 a step the same way)
+	auto even_at = [&](const uint16_t *r0, const uint16_t *r1, const uint16_t *r2, const uint16_t *r3, auto val, int period) -> int64_t {
+		if (!r0 || !r1 || !r2 || !r3) return 0;
+		int64_t e0, e1, e2;
+		if (!step(val(r0), val(r1), period, e0) || !step(val(r1), val(r2), period, e1) || !step(val(r2), val(r3), period, e2)) return 0;
+		const int64_t m0 = std::llabs(e0), m2 = std::llabs(e2);
+		if (e1 || !e0 || !e2 || (e0 < 0) != (e2 < 0) || m0 > 4 * 256 || m2 > 4 * 256 || m0 > 4 * m2 || m2 > 4 * m0) return 0;
+		return e2 / 2;
+	};
+	// a's and b's moments evened, and the value t of the way between them (d: b - a)
+	auto evened = [&](auto val, int period, int64_t d) {
+		const int64_t c0 = even_at(rv[0], rv[1], rv[2], rv[3], val, period), c1 = even_at(rv[1], rv[2], rv[4], rv[5], val, period);
+		return mixed(val(ra) + c0, d + c1 - c0);
+	};
 	for (int k = 0; k < 4; k++)
 	{
 		if (!((bgon >> k) & 1) || (k == 0 && (bgon & 0x20))) continue;
@@ -939,8 +973,8 @@ void mix_nbg_scroll(uint16_t *regs, const frame_packet &a, const frame_packet &b
 				regs[at >> 1] = uint16_t((regs[at >> 1] & ~7u) | uint16_t((z >> 8) & 7));
 				regs[(at + 2) >> 1] = uint16_t((uint16_t(z & 0xff) << 8) | (regs[(at + 2) >> 1] & 0xff));
 			};
-			put_pos(base, mixed(pos(ra, base), dx));
-			put_pos(base + 4, mixed(pos(ra, base + 4), dy));
+			put_pos(base, evened([&](const uint16_t *r) { return pos(r, base); }, repx, dx));
+			put_pos(base + 4, evened([&](const uint16_t *r) { return pos(r, base + 4); }, repy, dy));
 			put_zoom(base + 8, mixed(zxa, zxb - zxa));
 			put_zoom(base + 0xc, mixed(zya, zyb - zya));
 		}
@@ -951,8 +985,9 @@ void mix_nbg_scroll(uint16_t *regs, const frame_packet &a, const frame_packet &b
 			int64_t dx, dy;
 			const int64_t xa = int64_t(int16_t(R(ra, bx))) * 256, ya = int64_t(int16_t(R(ra, bx + 2))) * 256;
 			if (!step(xa, int64_t(int16_t(R(rb, bx))) * 256, repx, dx) || !step(ya, int64_t(int16_t(R(rb, bx + 2))) * 256, repy, dy)) continue;
-			regs[bx >> 1] = uint16_t(int16_t(std::llround(double(mixed(xa, dx)) / 256)));
-			regs[(bx + 2) >> 1] = uint16_t(int16_t(std::llround(double(mixed(ya, dy)) / 256)));
+			auto whole = [&](int at) { return [&R, at](const uint16_t *r) { return int64_t(int16_t(R(r, at))) * 256; }; };
+			regs[bx >> 1] = uint16_t(int16_t(std::llround(double(evened(whole(bx), repx, dx)) / 256)));
+			regs[(bx + 2) >> 1] = uint16_t(int16_t(std::llround(double(evened(whole(bx + 2), repy, dy)) / 256)));
 		}
 	}
 }
@@ -1038,7 +1073,18 @@ bool gpu_vdp2::setup(const frame_packet &p, int n, const mame_quirks &q, frame_d
 
 	std::copy_n(p.vdp2_regs.data(), 0x100, m_regs.data());
 	if (mix_from && mix_to && mix_t > 0 && mix_t < 1 && mix_from->vdp2_regs.size() >= 0x100 && mix_to->vdp2_regs.size() >= 0x100)
-		mix_nbg_scroll(m_regs.data(), *mix_from, *mix_to, mix_t);
+		mix_nbg_scroll(m_regs.data(), *mix_from, *mix_to, mix_t, mix_back, mix_after);
+	// STV_SMOOTH_SCROLL_LOG=1 (tests): a line a picture on stderr, NBG0's and NBG1's scroll as drawn (map dots), with
+	// the packet and, in smooth motion's in-betweens, the two updates' packets and how far between them
+	static const bool scroll_log = std::getenv("STV_SMOOTH_SCROLL_LOG") != nullptr;
+	if (scroll_log)
+	{
+		auto at = [&](int byte) { return double(int16_t(m_regs[size_t(byte >> 1)])) + double(m_regs[size_t((byte + 2) >> 1)] >> 8) / 256; };
+		const bool mixed = mix_from && mix_to && mix_t > 0 && mix_t < 1;
+		std::fprintf(stderr, "SS %llu %lld %lld %.3f %.5f %.5f %.5f %.5f\n", (unsigned long long)p.frame,
+				mixed ? (long long)mix_from->frame : -1LL, mixed ? (long long)mix_to->frame : -1LL, mixed ? mix_t : 0.0,
+				at(0x070), at(0x074), at(0x080), at(0x084));
+	}
 
 	frame f(q);
 	f.regs = m_regs.data();

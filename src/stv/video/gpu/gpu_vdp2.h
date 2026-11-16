@@ -50,6 +50,10 @@ public:
 	// a jump; null (the default): the packet's own values
 	const frame_packet *mix_from = nullptr, *mix_to = nullptr;
 	double mix_t = 0;
+	// and, so that a backdrop moving on every other update moves evenly (gpu_vdp2.cpp: mix_nbg_scroll), the registers
+	// at the starts of the two updates before mix_from's (older first), and of the packets a frame after mix_from's and
+	// mix_to's (VDP2 as the step after each moment was set); null where not known
+	const uint16_t *mix_back[2] = {}, *mix_after[2] = {};
 
 	std::vector<std::string> unported;
 	void note(const std::string &what);
