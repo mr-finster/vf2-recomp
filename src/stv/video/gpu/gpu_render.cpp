@@ -119,13 +119,14 @@ struct gpu_renderer::impl
 
 	// smooth motion: what each framebuffer holds (its erase and the lists drawn since, which can be drawn again), and
 	// the pictures VDP1 has shown, a game update each (a list showing the same 3D as the one before is the same update),
-	// with VDP2's registers at its start (the backdrop's scroll then: gpu_vdp2's mix_back)
+	// and the backdrop's glide carried from picture to picture (gpu_vdp2's scroll_glide)
 	struct content { bool base = false; v1erase erase{}; int wl = 0, wr = 0, edge = 0; std::vector<vdp1_event> draws; uint64_t id = 0; };
-	struct update { uint64_t start = 0; content c; std::vector<uint16_t> regs; };
+	struct update { uint64_t start = 0; content c; };
 	bool smooth = false;
 	content fbc[2];
 	uint64_t content_ids = 0, shown_id = 0;
 	std::deque<update> updates;
+	gpu_vdp2::scroll_glide glide;
 	buf sfb;                                  // the in-between pictures' framebuffer
 	uint32_t sserial = 1;
 	bool sfb_clear = true;
@@ -280,6 +281,7 @@ struct gpu_renderer::impl
 		// (smooth motion's kept lists were for the old scale)
 		fbc[0] = fbc[1] = content{};
 		updates.clear();
+		glide.clear();
 		sfb_clear = true;
 		return true;
 	}
@@ -608,8 +610,8 @@ struct gpu_renderer::impl
 		if (shown.id == shown_id) return;
 		shown_id = shown.id;
 		if (!updates.empty() && same_3d(updates.back().c, shown)) { updates.back().c = shown; return; }
-		updates.push_back(update{ p.frame, shown, p.vdp2_regs });
-		while (updates.size() > 6) updates.pop_front();   // (two before the pair shown, up to two after it)
+		updates.push_back(update{ p.frame, shown });
+		while (updates.size() > 4) updates.pop_front();
 	}
 	// cur's lists with their 3D moved back toward prev's, t of the way from prev to cur, matched by id (sevents)
 	void blend(const content &prev, const content &cur, double t, smooth_info *info)
@@ -965,6 +967,7 @@ void gpu_renderer::set_smooth(bool on)
 {
 	m->smooth = on;
 	m->updates.clear();
+	m->glide.clear();
 	m->shown_id = 0;
 }
 bool gpu_renderer::smooth() const { return m->smooth; }
@@ -1002,26 +1005,18 @@ bool gpu_renderer::compose_smooth(double g, const std::vector<const frame_packet
 	// 3D jumped (a cut). VDP2's packet otherwise changes only every `period` pictures (VF Remix writes them at its 30
 	// updates a second), and the floor and backdrop stood still under the fighters for a picture, then jumped
 	// (docs/step4-picture.md)
-	// (and, for the backdrop that moves every other update, the two updates' starts before prev and the packets a frame
-	// after prev's and cur's: gpu_vdp2's mix_back and mix_after)
-	const frame_packet *ra = nullptr, *rb = nullptr, *qa = nullptr, *qb = nullptr;
-	if (t > 0 && t < 1 && bi.total && bi.blended * 2 >= bi.total)
+	// (and the backdrop's glide, gpu_vdp2's scroll_glide: at t 0 and 1 too, the two updates' own moments, so that a layer
+	// drawn behind the game's value in its glide isn't drawn at it for those pictures)
+	const frame_packet *ra = nullptr, *rb = nullptr;
+	if (bi.total && bi.blended * 2 >= bi.total)
 		for (const frame_packet *q : recent)
 		{
 			if (q && q->frame == prev.start) ra = q;
 			if (q && q->frame == cur.start) rb = q;
-			if (q && q->frame == prev.start + 1) qa = q;
-			if (q && q->frame == cur.start + 1) qb = q;
 		}
-	if (ra && rb)
-	{
-		I.v2.mix_from = ra; I.v2.mix_to = rb; I.v2.mix_t = t;
-		auto regs = [](const std::vector<uint16_t> &r) { return r.size() >= 0x100 ? r.data() : nullptr; };
-		for (int j = 0; j < 2; j++) I.v2.mix_back[j] = k - 3 + j >= 0 ? regs(I.updates[size_t(k - 3 + j)].regs) : nullptr;
-		I.v2.mix_after[0] = qa ? regs(qa->vdp2_regs) : nullptr;
-		I.v2.mix_after[1] = qb ? regs(qb->vdp2_regs) : nullptr;
-	}
-	if (info) info->rotation = ra && rb;
+	if (ra && rb && t > 0 && t < 1) { I.v2.mix_from = ra; I.v2.mix_to = rb; I.v2.mix_t = t; }
+	if (ra && rb) { I.v2.glide_from = ra; I.v2.glide_to = rb; I.v2.glide_t = t; I.v2.glide = &I.glide; }
+	if (info) info->rotation = ra && rb && t > 0 && t < 1;
 
 	// cur's lists as blended, drawn into a framebuffer of their own
 	I.v1.set_widen(I.sown->wl, I.sown->wr, I.sown->edge);
@@ -1033,7 +1028,8 @@ bool gpu_renderer::compose_smooth(double g, const std::vector<const frame_packet
 	I.v1.set_widen(I.widen_l, I.widen_r, I.widen_edge);
 	const bool set_up = I.compose_setup(*vp);
 	I.v2.mix_from = I.v2.mix_to = nullptr;
-	I.v2.mix_back[0] = I.v2.mix_back[1] = I.v2.mix_after[0] = I.v2.mix_after[1] = nullptr;
+	I.v2.glide_from = I.v2.glide_to = nullptr;
+	I.v2.glide = nullptr;
 	if (!set_up) return false;
 	if (!I.sfb.b || I.sfb.size < I.fb_cells * 4)
 	{
