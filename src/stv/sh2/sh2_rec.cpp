@@ -122,6 +122,271 @@ std::vector<uint32_t> analyse(const uint8_t *ram, const uint32_t *seeds, size_t 
 	return out;
 }
 
+// ---- wait loops (Rec::Spin) ----
+
+namespace {
+
+uint32_t be32(const uint8_t *p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
+
+// The round from h through the instructions to `end` (exclusive), as values: what each register holds at the round's
+// end and what it stores, in terms of things that are the same every round (constants, the round's start values of
+// registers it never writes, memory it never stores to) and the counters it steps. False if any of it could differ
+// from round to round, or reads or writes anything but WRAM-H (and the SH7604's FTCSR, below).
+struct RoundEval
+{
+	// INV: a register's value at the round's start, never written in the round; CONST c; INVL: the same every
+	// round; VAR: memory at a fixed offset `a` as the round found it, plus d. `ta`: the fixed offset a value was made
+	// from (~0: none), so that one found at the end to be a counter's can't have decided anything
+	enum K { INV, CONST, INVL, VAR };
+	struct V { K k = INV; uint32_t c = 0; uint32_t a = 0; int32_t d = 0; uint32_t ta = ~0u; };
+	const uint8_t *ram;
+	const std::vector<uint8_t> &codemap;
+	Rec::Spin &sp;
+	V r[16];
+	uint32_t written = 0;              // registers the round writes
+	std::vector<uint32_t> used;        // fixed offsets whose values decided T, or a store's value or address
+	bool mixed = false;                // a value made from two fixed offsets (not followed: no)
+	struct St { uint32_t a; uint8_t size; V v; bool counter; };
+	std::vector<St> stores;
+
+	static bool wram(uint32_t a, int size) { return (a & (0xDE000000u | uint32_t(size - 1))) == 0x06000000u; }
+	bool code(uint32_t off, int size) const
+	{
+		for (int i = 0; i < size; i += 2) if (codemap[((off + uint32_t(i)) & (Rec::SIZE - 1)) >> 1]) return true;
+		return false;
+	}
+	bool read_ok(int n) const { return !(r[n].k == INV && (written >> n & 1)); }   // (else carried from the round before)
+	static uint32_t taint(const V &v) { return v.k == VAR ? v.a : v.ta; }
+	uint32_t join(uint32_t x, uint32_t y) { if (x != ~0u && y != ~0u && x != y) mixed = true; return x != ~0u ? x : y; }
+	void use(uint32_t t) { if (t != ~0u) used.push_back(t); }
+	bool fixed(uint32_t a, int size, uint32_t &v)   // a PC-relative constant (data: checked again when the skip is made)
+	{
+		const uint32_t off = a - Rec::BASE;
+		if (off + uint32_t(size) > Rec::SIZE || code(off, size)) return false;
+		const uint32_t raw = size == 4 ? be32(ram + off) : uint32_t(ram[off] << 8 | ram[off + 1]);
+		v = size == 4 ? raw : uint32_t(int32_t(int16_t(uint16_t(raw))));
+		sp.fixed.push_back({ a, uint8_t(size), raw });
+		return true;
+	}
+	static uint32_t sext(uint32_t v, int size) { return size == 4 ? v : size == 2 ? uint32_t(int32_t(int16_t(v))) : uint32_t(int32_t(int8_t(v))); }
+	// a load: from a fixed address, or from registers the round never writes (checked when the skip is made)
+	bool load(int base_reg, int index_reg, int32_t disp, int size, V &out)
+	{
+		const V &base = r[base_reg];
+		if (index_reg >= 0) {
+			const V &index = r[index_reg];
+			if (base.k == CONST && index.k == CONST) return load_at(base.c + index.c + uint32_t(disp), size, out);
+			if (base.k == INV && index.k == INV && index_reg == 0) { sp.loads.push_back({ int8_t(base_reg), 0, disp, uint8_t(size) }); out = { INVL }; return true; }
+			return false;
+		}
+		if (base.k == CONST) return load_at(base.c + uint32_t(disp), size, out);
+		if (base.k == INV) { sp.loads.push_back({ int8_t(base_reg), -1, disp, uint8_t(size) }); out = { INVL }; return true; }
+		return false;
+	}
+	bool load_at(uint32_t a, int size, V &out)
+	{
+		// The SH7604's FTCSR (the slave's wait for the master's SINIT): its reads have no effect, and it changes only
+		// when the other CPU writes SINIT or a timer fires, both between slices
+		if (a == 0xFFFFFE11u && size == 1) { out = { INVL }; return true; }
+		if (!wram(a, size)) return false;
+		const uint32_t off = a & (Rec::SIZE - 1);
+		for (const St &s : stores)
+			if (s.a < off + uint32_t(size) && off < s.a + s.size) {
+				if (s.a != off || s.size != size || s.counter || s.v.k == VAR) return false;
+				out = s.v;   // (stored earlier this round)
+				if (out.k == CONST) out.c = sext(out.c, size);
+				else if (out.k == INV) out = { INVL, 0, 0, 0, s.v.ta };
+				return true;
+			}
+		out = { VAR, 0, off, 0 };   // (as the round found it: settled at the end)
+		return true;
+	}
+	bool store(int addr_reg, int val_reg, int size)
+	{
+		const V &addr = r[addr_reg], &v = r[val_reg];
+		if (addr.k != CONST || !wram(addr.c, size)) return false;
+		const uint32_t off = addr.c & (Rec::SIZE - 1);
+		if (code(off, size)) return false;
+		for (const St &s : stores) if (s.a < off + uint32_t(size) && off < s.a + s.size) return false;
+		const bool counter = v.k == VAR && v.a == off && size == 4 && v.d != 0;   // (a counter: its own long, plus a step)
+		if (!counter) use(taint(v));
+		use(addr.ta);
+		stores.push_back({ off, uint8_t(size), v, counter });
+		return true;
+	}
+
+	bool run(uint32_t h, uint32_t end)
+	{
+		for (uint32_t o = h; o < end; o += 2) {   // the registers the round writes
+			const uint16_t op = uint16_t(ram[o] << 8 | ram[o + 1]);
+			const int n = (op >> 8) & 15;
+			switch (op >> 12) {
+			case 0x0: if ((op & 15) >= 0xc && (op & 15) <= 0xe) written |= 1u << n; break;
+			case 0x2: if ((op & 15) == 9) written |= 1u << n; break;
+			case 0x5: case 0x7: case 0x9: case 0xd: case 0xe: written |= 1u << n; break;
+			case 0x6: written |= 1u << n; break;
+			case 0x8: if (n == 4 || n == 5) written |= 1; break;
+			case 0xc: if (n == 4 || n == 5 || n == 6 || n == 9) written |= 1; break;
+			}
+		}
+		for (uint32_t o = h; o < end; o += 2) {
+			if (!codemap[o >> 1]) return false;
+			const uint32_t a = Rec::BASE + o;
+			const uint16_t op = uint16_t(ram[o] << 8 | ram[o + 1]);
+			const int n = (op >> 8) & 15, m = (op >> 4) & 15;
+			auto rd = [&](int x) { return read_ok(x); };
+			auto un = [&](int dst, int src, auto f) {   // dst = f(src)
+				if (!rd(src)) return false;
+				const V v = r[src];
+				if (v.k == CONST) r[dst] = { CONST, f(v.c), 0, 0, v.ta };
+				else r[dst] = { INVL, 0, 0, 0, taint(v) };
+				return true;
+			};
+			auto cmp = [&](int x, int y) {
+				if (!rd(x) || !rd(y)) return false;
+				use(taint(r[x]));
+				use(taint(r[y]));
+				return true;
+			};
+			bool ok = true;
+			switch (op >> 12) {
+			case 0x0:
+				if (op == 0x0009) break;   // NOP
+				if ((op & 15) >= 0xc && (op & 15) <= 0xe) {   // MOV.x @(R0,Rm),Rn
+					V out;
+					ok = rd(0) && rd(m) && load(m, 0, 0, (op & 15) == 0xc ? 1 : (op & 15) == 0xd ? 2 : 4, out);
+					if (ok) r[n] = out;
+				} else ok = false;
+				break;
+			case 0x2:
+				if ((op & 15) <= 2) ok = rd(n) && rd(m) && store(n, m, 1 << (op & 15));   // MOV.x Rm,@Rn
+				else if ((op & 15) == 8) ok = cmp(n, m);                                    // TST Rm,Rn
+				else if ((op & 15) == 9) {                                                  // AND Rm,Rn
+					ok = rd(n) && rd(m);
+					if (ok) {
+						const uint32_t t = join(taint(r[n]), taint(r[m]));
+						r[n] = (r[n].k == CONST && r[m].k == CONST) ? V{ CONST, r[n].c & r[m].c, 0, 0, t } : V{ INVL, 0, 0, 0, t };
+					}
+				} else ok = false;
+				break;
+			case 0x3:   // CMP/EQ, CMP/HS, CMP/GE, CMP/HI, CMP/GT
+				ok = ((op & 15) == 0 || (op & 15) == 2 || (op & 15) == 3 || (op & 15) == 6 || (op & 15) == 7) && cmp(n, m);
+				break;
+			case 0x4: ok = ((op & 0xff) == 0x11 || (op & 0xff) == 0x15) && cmp(n, n); break;   // CMP/PZ, CMP/PL
+			case 0x5: { V out; ok = rd(m) && load(m, -1, int32_t(op & 15) * 4, 4, out); if (ok) r[n] = out; break; }   // MOV.L @(disp,Rm),Rn
+			case 0x6:
+				if ((op & 15) <= 2) { V out; ok = rd(m) && load(m, -1, 0, 1 << (op & 15), out); if (ok) r[n] = out; }   // MOV.x @Rm,Rn
+				else if ((op & 15) == 3) { ok = rd(m); if (ok) r[n] = r[m].k == INV ? V{ INVL } : r[m]; }   // MOV Rm,Rn
+				else if ((op & 15) == 0xc) ok = un(n, m, [](uint32_t v) { return v & 0xff; });
+				else if ((op & 15) == 0xd) ok = un(n, m, [](uint32_t v) { return v & 0xffff; });
+				else if ((op & 15) == 0xe) ok = un(n, m, [](uint32_t v) { return uint32_t(int32_t(int8_t(v))); });
+				else if ((op & 15) == 0xf) ok = un(n, m, [](uint32_t v) { return uint32_t(int32_t(int16_t(v))); });
+				else ok = false;
+				break;
+			case 0x7: {   // ADD #imm,Rn
+				const int32_t i = int8_t(op & 0xff);
+				ok = rd(n);
+				if (ok) {
+					V &v = r[n];
+					if (v.k == CONST) v.c += uint32_t(i);
+					else if (v.k == VAR) v.d += i;
+					else v = { INVL, 0, 0, 0, v.ta };
+				}
+				break;
+			}
+			case 0x8:
+				if (n == 4 || n == 5) {   // MOV.B / MOV.W @(disp,Rm),R0
+					const int size = n == 4 ? 1 : 2;
+					V out;
+					ok = rd(m) && load(m, -1, int32_t(op & 15) * size, size, out);
+					if (ok) r[0] = out;
+				} else ok = n == 8 && cmp(0, 0);   // CMP/EQ #imm,R0
+				break;
+			case 0x9: { uint32_t v; ok = fixed(a + 4 + (op & 0xff) * 2, 2, v); if (ok) r[n] = { CONST, v }; break; }             // MOV.W @(disp,PC),Rn
+			case 0xd: { uint32_t v; ok = fixed(((a + 4) & ~3u) + (op & 0xff) * 4, 4, v); if (ok) r[n] = { CONST, v }; break; }   // MOV.L @(disp,PC),Rn
+			case 0xe: r[n] = { CONST, uint32_t(int32_t(int8_t(op & 0xff))) }; break;   // MOV #imm,Rn
+			case 0xc:
+				if (n == 4 || n == 5 || n == 6) {   // MOV.x @(disp,GBR),R0 (GBR: the round can't change it)
+					const int size = 1 << (n - 4);
+					sp.loads.push_back({ -1, -1, int32_t(op & 0xff) * size, uint8_t(size) });
+					r[0] = { INVL };
+				} else if (n == 8) ok = cmp(0, 0);                                                   // TST #imm,R0
+				else if (n == 9) ok = un(0, 0, [op](uint32_t v) { return v & (op & 0xffu); });      // AND #imm,R0
+				else ok = false;
+				break;
+			default: ok = false;
+			}
+			if (!ok || mixed) return false;
+		}
+		// the counters: nothing the round decides or keeps may come from one (each round's value differs); every
+		// other fixed address it reads holds the same all slice (stored the same each round, or not at all)
+		for (const St &s : stores) {
+			if (!s.counter) continue;
+			for (uint32_t t : used) if (t == s.a) return false;
+			for (const V &v : r) if (taint(v) == s.a) return false;
+			for (const St &o : stores) if (&o != &s && (taint(o.v) == s.a || o.v.ta == s.a)) return false;
+		}
+		for (const St &s : stores) {
+			sp.stored.push_back({ s.a, s.size });
+			if (s.counter) sp.counts.push_back({ Rec::BASE + s.a, s.v.d, s.size });
+		}
+		return true;
+	}
+};
+
+} // namespace
+
+// The wait loops among the compiled halfwords (Rec::Spin)
+static std::vector<Rec::Spin> find_spins(const uint8_t *ram, const std::vector<uint8_t> &codemap)
+{
+	std::vector<Rec::Spin> out;
+	const uint32_t SIZE = Rec::SIZE;
+	auto compiled = [&](uint32_t o) { return o + 2 <= SIZE && codemap[o >> 1]; };
+	auto op_of = [&](uint32_t o) { return op_at(ram, o); };
+	auto plain = [&](uint32_t o) { return flow(op_of(o)) == F_NONE; };
+	for (uint32_t b = 0; b + 4 <= SIZE; b += 2) {
+		if (!compiled(b)) continue;
+		const uint16_t bop = op_of(b);
+		const Flow bf = flow(bop);
+		const int32_t d8 = int32_t(int8_t(bop & 0xff)) * 2, d12 = int32_t(int16_t(uint16_t(bop << 4))) >> 3;
+		// rounds closed by a BT or BF back (taken: round again)
+		uint32_t h = 0, c = 0;
+		int cost = 0;
+		if ((bf == F_BT || bf == F_BF) && d8 < -4 && b + 4 + uint32_t(d8) < b) {
+			h = b + 4 + uint32_t(d8);
+			c = b;
+			if (b - h > 64) continue;
+			cost = int((b - h) / 2) + 3;   // one cycle each, the branch taken 3
+		}
+		// ... or by a BRA back with a NOP in its slot, from a BT or BF in the round that goes to it (taken: round again)
+		else if (bf == F_BRA && d12 < -4 && compiled(b + 2) && op_of(b + 2) == 0x0009) {
+			h = b + 4 + uint32_t(d12);
+			if (b - h > 96) continue;
+			uint32_t o = h;
+			while (o < b && compiled(o) && plain(o)) o += 2;
+			if (o >= b || !compiled(o)) continue;
+			const uint16_t cop = op_of(o);
+			const Flow cf = flow(cop);
+			if ((cf != F_BT && cf != F_BF) || o + 4 + uint32_t(int32_t(int8_t(cop & 0xff)) * 2) != b) continue;
+			c = o;
+			cost = int((c - h) / 2) + 3 + 2 + 1;   // one cycle each, the branch taken 3, the BRA 2, its slot 1
+		} else
+			continue;
+		bool ok = true;
+		for (uint32_t o = h; o < c && ok; o += 2) ok = compiled(o) && plain(o);
+		if (!ok) continue;
+		Rec::Spin sp;
+		sp.head = Rec::BASE + h;
+		sp.exit = Rec::BASE + c;
+		sp.skip = Rec::BASE + b;
+		sp.cost = cost;
+		RoundEval ev{ ram, codemap, sp };
+		if (!ev.run(h, c)) continue;
+		out.push_back(std::move(sp));
+	}
+	return out;
+}
+
 // ---- what the native code calls ----
 
 namespace {
@@ -141,6 +406,35 @@ void SLJIT_FUNC h_w8(cpu *c, sljit_u32 a, sljit_u32 v) { c->write_byte(a, uint8_
 void SLJIT_FUNC h_w16(cpu *c, sljit_u32 a, sljit_u32 v) { c->write_word(a, uint16_t(v)); }
 void SLJIT_FUNC h_w32(cpu *c, sljit_u32 a, sljit_u32 v) { c->write_long(a, v); }
 
+// A round loop's skip (see Rec::Spin), where the round closes, once a whole round has run in this entry: the loads
+// it made from registers all from WRAM-H and none where it stores, its PC-relative constants as they were, then all
+// the rounds but the last few, their counters stepped
+void SLJIT_FUNC h_spin(St *s, Rec::Spin *sp, Rec *r)
+{
+	if (r->stats_on) { r->spin_calls++; sp->calls++; }
+	const uint8_t *ram = r->ram;
+	for (const Rec::Spin::Fixed &f : sp->fixed) {
+		const uint32_t off = f.a - Rec::BASE;
+		const uint32_t v = f.size == 4 ? be32(ram + off) : uint32_t(ram[off] << 8 | ram[off + 1]);
+		if (v != f.v) return;
+	}
+	for (const Rec::Spin::Load &l : sp->loads) {
+		const uint32_t a = (l.base < 0 ? s->gbr : s->r[l.base]) + (l.index == 0 ? s->r[0] : 0) + uint32_t(l.disp);
+		if ((a & (0xDE000000u | uint32_t(l.size - 1))) != 0x06000000u) return;
+		const uint32_t off = a & (Rec::SIZE - 1);
+		for (auto &[so, ss] : sp->stored) if (so < off + l.size && off < so + ss) return;
+	}
+	const int ic = s->icount;
+	if (ic <= sp->cost) return;
+	const int k = (ic - 1) / sp->cost;
+	s->icount = ic - k * sp->cost;
+	for (const Rec::Spin::Count &n : sp->counts) {
+		uint8_t *p = r->ram + (n.a - Rec::BASE);
+		const uint32_t v = be32(p) + uint32_t(n.step) * uint32_t(k);
+		p[0] = uint8_t(v >> 24); p[1] = uint8_t(v >> 16); p[2] = uint8_t(v >> 8); p[3] = uint8_t(v);
+	}
+	if (r->stats_on) { r->spin_skips += uint64_t(k); r->spin_cycles += uint64_t(k) * uint64_t(sp->cost); sp->skipped += uint64_t(k); }
+}
 const bool ALL_CALLS = getenv("STV_REC_CALLS") != nullptr;   // testing: every instruction through the interpreter's loop body
 
 } // namespace
@@ -156,6 +450,7 @@ struct Gen
 	std::vector<sljit_jump *> to_ret, to_dispatch;
 	size_t natives = 0;
 	uint32_t next_emit = ~0u;   // the offset whose code comes right after this instruction's
+	std::map<uint32_t, Rec::Spin *> spin_head, spin_exit, spin_skip;   // (offsets: the wait loops' places)
 
 	static constexpr uint32_t BASE = Rec::BASE, SIZE = Rec::SIZE;
 	const sljit_sw o_r = offsetof(St, r), o_pc = offsetof(St, pc), o_pr = offsetof(St, pr), o_sr = offsetof(St, sr),
@@ -261,6 +556,37 @@ struct Gen
 		if (compiled(next - BASE)) goto_off(next - BASE);
 		else to_ret.push_back(sljit_emit_jump(C, SLJIT_JUMP));
 	}
+	// the wait loops (Rec::Spin)
+	void spin_call(Rec::Spin *sp, void *fn)
+	{
+		sljit_emit_op1(C, SLJIT_MOV, SLJIT_R0, 0, SLJIT_S0, 0);
+		sljit_emit_op1(C, SLJIT_MOV, SLJIT_R1, 0, SLJIT_IMM, sljit_sw(sp));
+		sljit_emit_op1(C, SLJIT_MOV, SLJIT_R2, 0, SLJIT_IMM, sljit_sw(&rec));
+		call(SLJIT_ARGS3V(P, P, P), fn);
+	}
+	void spin_skip_at(uint32_t o)   // a round loop's skip, if a whole round has run in this entry
+	{
+		auto it = spin_skip.find(o);
+		if (it == spin_skip.end()) return;
+		sljit_emit_op1(C, SLJIT_MOV, SLJIT_R0, 0, SLJIT_MEM0(), sljit_sw(&it->second->ran));
+		sljit_emit_op1(C, SLJIT_MOV, SLJIT_R1, 0, SLJIT_MEM0(), sljit_sw(&rec.gen));
+		sljit_jump *not_yet = sljit_emit_cmp(C, SLJIT_NOT_EQUAL, SLJIT_R0, 0, SLJIT_R1, 0);
+		spin_call(it->second, (void *)h_spin);
+		sljit_set_label(not_yet, sljit_emit_label(C));
+	}
+	void spin_left(uint32_t o)   // a round loop left (its BT or BF not taken): a way back in isn't a whole round
+	{
+		if (auto it = spin_exit.find(o); it != spin_exit.end())
+			sljit_emit_op1(C, SLJIT_MOV, SLJIT_MEM0(), sljit_sw(&it->second->ran), SLJIT_IMM, 0);
+	}
+	void spin_start(uint32_t o)   // a wait loop's first instruction: its round starts
+	{
+		auto it = spin_head.find(o);
+		if (it == spin_head.end()) return;
+		sljit_emit_op1(C, SLJIT_MOV, SLJIT_R0, 0, SLJIT_MEM0(), sljit_sw(&rec.gen));
+		sljit_emit_op1(C, SLJIT_MOV, SLJIT_MEM0(), sljit_sw(&it->second->ran), SLJIT_R0, 0);
+	}
+
 	void helper(uint32_t a, uint16_t op)
 	{
 		sljit_emit_op1(C, SLJIT_MOV, SLJIT_R0, 0, SLJIT_S1, 0);
@@ -667,12 +993,14 @@ struct Gen
 		case F_BT: case F_BF: {   // not delayed: taken, 2 more cycles
 			natives++;
 			sljit_jump *taken = t_is(f == F_BT);
+			spin_left(o);
 			cyc(1);
 			exit_jump(if_end(), a + 2);
 			go(a + 2, false);
 			sljit_set_label(taken, sljit_emit_label(C));
 			cyc(3);
 			exit_jump(if_end(), a + 4 + d8);
+			spin_skip_at(o);
 			go(a + 4 + d8);
 			return;
 		}
@@ -686,7 +1014,7 @@ struct Gen
 			pair(a, f, a + 4 + d8, false, 1);
 			return;
 		}
-		case F_BRA: natives++; pair(a, f, a + 4 + d12, false, 1); return;
+		case F_BRA: natives++; spin_skip_at(o); pair(a, f, a + 4 + d12, false, 1); return;
 		case F_BSR: natives++; sti(o_pr, a + 4); pair(a, f, a + 4 + d12, false, 1); return;
 		case F_JMP: natives++; ldr(SLJIT_S2, n); pair(a, f, 0, true, 0); return;
 		case F_JSR: natives++; sti(o_pr, a + 4); ldr(SLJIT_S2, n); pair(a, f, 0, true, 1); return;
@@ -720,6 +1048,7 @@ struct Gen
 			const uint32_t o = list[i];
 			next_emit = i + 1 < list.size() ? list[i + 1] : ~0u;
 			lab[o >> 1] = sljit_emit_label(C);
+			spin_start(o);
 			insn(o);
 		}
 		// the out-of-line pieces
@@ -768,6 +1097,13 @@ Rec::~Rec()
 				"%llu in a delay slot or with an interrupt check pending, %llu with no code (%zu WRAM-H addresses); made %llu times\n",
 				(unsigned long long)entries, (unsigned long long)steps_off, (unsigned long long)steps_delay, (unsigned long long)steps_unmapped,
 				unmapped.size(), (unsigned long long)builds);
+	if (report && stats_on && builds) {
+		fprintf(stderr, "SH-2 recompiler: %zu wait loops; %llu rounds of them skipped (%llu cycles) in %llu calls\n", spins.size(),
+				(unsigned long long)spin_skips, (unsigned long long)spin_cycles, (unsigned long long)spin_calls);
+		for (const Spin &sp : spins)
+			if (sp.calls) fprintf(stderr, "  %08X-%08X, %d cycles a round: %llu calls, %llu rounds skipped\n", sp.head, sp.skip, sp.cost,
+					(unsigned long long)sp.calls, (unsigned long long)sp.skipped);
+	}
 	if (report && stats_on && !unmapped_n.empty()) {   // the WRAM-H addresses the interpreter ran most for want of code
 		std::vector<std::pair<uint32_t, uint32_t>> v;
 		for (uint32_t h = 0; h < unmapped_n.size(); h++) if (unmapped_n[h]) v.push_back({ unmapped_n[h], BASE + h * 2 });
@@ -789,10 +1125,18 @@ bool Rec::build(uint8_t *r, const uint32_t *map, size_t count, Stats *stats)
 	codemap.assign(SIZE / 2 + 2, 0);
 	for (uint32_t o : l) codemap[o >> 1] = 1;
 	Gen g(*this, r);
+	// the wait loops (moved into `spins` below: the native code holds their addresses); STV_REC_NO_WAIT=1: none
+	std::vector<Spin> new_spins = getenv("STV_REC_NO_WAIT") ? std::vector<Spin>() : find_spins(r, codemap);
+	for (Spin &sp : new_spins) {
+		g.spin_head[sp.head - BASE] = &sp;
+		g.spin_skip[sp.skip - BASE] = &sp;
+		g.spin_exit[sp.exit - BASE] = &sp;
+	}
 	if (!g.build(l)) {
 		codemap = std::move(old_map);
 		return false;
 	}
+	spins = std::move(new_spins);
 	if (code) sljit_free_code(code, nullptr);
 	code = g.result;
 	entry = reinterpret_cast<void (*)(void *, void *, uintptr_t)>(code);
@@ -885,6 +1229,7 @@ void Rec::execute(sh2::cpu &c)
 		}
 		if (l) {
 			entries++;
+			gen++;
 			entry(&s, &c, l);
 		} else
 			c.step();
