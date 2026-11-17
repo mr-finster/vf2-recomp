@@ -475,6 +475,7 @@ private:
 			// (and with them, smooth motion's floor from the frames the 3D was drawn in, not shown in: VF Remix's ring top
 			// stays on its own sides between updates; above 1x. gpu_render.h, set_floor_with_3d)
 			m_gpu->set_floor_with_3d(m_pic.use_3d);
+			m_gpu->set_floor_plane(m_pic.use_3d);   // (the floor as one plane, its sand averaged: gpu_render.h, set_floor_plane)
 			if (m_gpu->smooth() != m_pic.smooth) {
 				m_gpu->set_smooth(m_pic.smooth);
 				m_recent.clear();

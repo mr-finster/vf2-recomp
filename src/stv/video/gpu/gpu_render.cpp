@@ -846,6 +846,7 @@ void gpu_renderer::reset()
 	gpu_vdp2 fresh;   // (cached planes forgotten; the picture's shape and choices kept)
 	fresh.aspect = m->v2.aspect; fresh.fb_cap = m->v2.fb_cap; fresh.hud_layers = m->v2.hud_layers; fresh.wing_variant = m->v2.wing_variant;
 	fresh.sharp = m->v2.sharp; fresh.backdrop_smooth = m->v2.backdrop_smooth; fresh.smooth_shadows = m->v2.smooth_shadows;
+	fresh.floor_plane = m->v2.floor_plane;
 	m->v2 = std::move(fresh);
 	m->scale_to(m->pending_scale);
 	m->fb_clear = true;
@@ -877,6 +878,8 @@ bool gpu_renderer::smooth_shadows() const { return m->v2.smooth_shadows; }
 void gpu_renderer::set_hide_thrown(bool on) { m->hide_thrown = on; m->v1.set_hide_thrown(on); }
 bool gpu_renderer::hide_thrown() const { return m->hide_thrown; }
 void gpu_renderer::set_floor_with_3d(bool on) { m->floor_with_3d = on; }
+void gpu_renderer::set_floor_plane(bool on) { m->v2.floor_plane = on; }
+bool gpu_renderer::floor_plane() const { return m->v2.floor_plane; }
 bool gpu_renderer::floor_with_3d() const { return m->floor_with_3d; }
 bool gpu_renderer::backdrop_filter() const { return m->v2.backdrop_smooth; }
 bool gpu_renderer::use_3d() const { return m->v1.use_3d(); }
