@@ -141,6 +141,7 @@ struct board
 	void rec_frame();
 	uint64_t rec_hash = 0;                // the program's bytes at the last VBLANK-in (made once they stay the same)
 	bool rec_failed = false;
+	bool rec_game = false;                // the native code was made from the game's program (else the BIOS's boot)
 
 	// stand-ins: what touched them first
 	struct first_use { std::string device; uint32_t addr; bool write; int cpu; uint32_t pc; };
