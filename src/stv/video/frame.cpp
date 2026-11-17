@@ -1,5 +1,6 @@
 // See frame.h. A plain little-endian dump, for tools only (not a save state).
 #include "frame.h"
+#include <cmath>
 #include <cstdio>
 
 namespace stv {
@@ -74,6 +75,32 @@ bool load_packet(frame_packet &p, const std::string &path)
 	}
 	std::fclose(f);
 	return i.ok;
+}
+
+void p3d_offsets(const vdp1_event &e, double &ox, double &oy)
+{
+	ox = oy = 0.5;
+	if (!e.vram || e.cmds3d.size() != e.cmds.size()) return;
+	const std::vector<uint8_t> &v = *e.vram;
+	auto rd = [&](uint32_t a) { return int16_t(uint16_t(v[a & 0x7ffff] << 8 | v[(a + 1) & 0x7ffff])); };
+	double sx = 0, sy = 0;
+	long count = 0;
+	for (size_t i = 0; i < e.cmds.size(); i++)
+	{
+		const vdp1_cmd3d &k = e.cmds3d[i];
+		if (!k.valid) continue;
+		const uint32_t a = e.cmds[i].addr;
+		const int type = rd(a) & 0xf;
+		if (type < 2 || type > 4) continue;
+		for (int j = 0; j < 4; j++)
+		{
+			const double dx = rd(a + 0x0c + uint32_t(j) * 4) - double(k.x[j]), dy = rd(a + 0x0e + uint32_t(j) * 4) - double(k.y[j]);
+			if (std::fabs(dx) < 2.5 && std::fabs(dy) < 2.5) { sx += dx; sy += dy; count++; }
+		}
+	}
+	if (count < 16) return;
+	ox = std::round(2 * (sx / double(count) + 0.5)) / 2;
+	oy = std::round(2 * (sy / double(count) + 0.5)) / 2;
 }
 
 } // namespace stv

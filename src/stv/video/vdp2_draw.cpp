@@ -2378,8 +2378,11 @@ bool snap_ring_edges(const frame_packet &p, const mame_quirks &q, frame_packet &
 	{
 		const vdp1_event &e = p.vdp1[s.ev];
 		const vdp1_cmd3d &k = e.cmds3d[s.cmd];
-		const double lx = e.cmds[s.cmd].local_x, ly = e.cmds[s.cmd].local_y;
-		// each corner where Crisp draws its edge (a corner's pixel centre, pushed out half a dot: the corner itself)
+		// each corner where Crisp draws its edge (a corner's pixel centre, pushed out half a dot: the corner moved by
+		// the draw's offsets less half a dot, frame.h p3d_offsets; VF Remix's half a line down, a dot left)
+		double ox, oy;
+		p3d_offsets(e, ox, oy);
+		const double lx = e.cmds[s.cmd].local_x + ox - 0.5, ly = e.cmds[s.cmd].local_y + oy - 0.5;
 		double t[4];
 		for (int j = 0; j < 4; j++) t[j] = nearest(k.x[j] + lx, k.y[j] + ly);
 		// the edge (two neighbouring corners) both near the outline, the nearer of them
