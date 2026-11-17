@@ -716,6 +716,7 @@ struct gpu_vdp1::builder
 		else
 			for (int i = 0; i < 4; i++) { p[i].x = s13(words[i * 2]) + lx; p[i].y = s13(words[i * 2 + 1]) + ly; }
 		if (bpp8) hm &= ~V1H_HALF_FG;
+		if (o.m_soft_shadow && n > 1 && bpp8 && (type == 2 || type == 3) && soft_shadow(h.cm, w, ht, h.tex_base)) h.flags |= V1F_SOFT_SHADOW;
 		if (k3)
 		{
 			v1prim h3 = h;
@@ -725,6 +726,31 @@ struct gpu_vdp1::builder
 		h.flags |= V1F_TEXTURED | V1F_OPAQUE | V1F_AA;
 		quad_prim(h, p, true, w, ht, dir);
 		store(V1K_HWQUAD);
+	}
+
+	// Shadows Smooth (gpu_shared.h): a distorted sprite drawn plain (replace, no mesh, MSB on or Gouraud) in a 16-colour
+	// bank whose texels are see-through (0, SPD clear) or one other colour, both there: the games' shadow discs
+	bool soft_shadow(int cm, int w, int ht, int32_t base) const
+	{
+		if (cm != 0 || (c.pmod & 0x8147) != 0 || w <= 0 || ht <= 0) return false;
+		const bool ecd = c.pmod & 0x80;
+		uint32_t colour = 0;
+		bool clear = false;
+		const int stride = w >> 2;
+		for (int v = 0; v < ht; v++)
+			for (int u = 0; u < w; u += 4)
+			{
+				const uint16_t word = vram_word(base + v * stride + (u >> 2));
+				for (int i = 0; i < 4; i++)
+				{
+					const uint32_t t = (word >> ((3 - i) * 4)) & 0xf;
+					if (t == 0) { clear = true; continue; }
+					if (t == 0xf && !ecd) return false;   // an end code
+					if (colour && t != colour) return false;
+					colour = t;
+				}
+			}
+		return clear && colour;
 	}
 
 	void quad_prim(v1prim &h, hwv p[4], bool textured, int w, int ht, int dir)
@@ -1047,11 +1073,15 @@ struct gpu_vdp1::builder
 	void groups()
 	{
 		group g;
-		bool open = false;
+		bool open = false, solid = false;   // solid: the open group has a primitive that isn't a Shadows Smooth disc
 		for (uint32_t i = 0; i < L.prims.size(); i++)
 		{
 			const v1prim &p = L.prims[i];
 			const bool r = reads(p);
+			// Shadows Smooth: a disc reads whether a pixel was drawn before it (gpu_shared.h), so a run of discs after
+			// other primitives starts a dispatch of its own (the games draw them first: usually none)
+			const bool soft = p.flags & V1F_SOFT_SHADOW;
+			if (soft && open && solid) { L.groups.push_back(g); open = false; }
 			// hardware lines with a Gouraud brush overwrite their own pixels with new colours: in order
 			const bool ordered = L.hw && p.kind == V1K_HWLINE && p.brush > 1 && (p.hmode & V1H_GOURAUD);
 			if (r || ordered)
@@ -1066,7 +1096,8 @@ struct gpu_vdp1::builder
 				continue;
 			}
 			if (open && g.units + p.units > 0xfff0) { L.groups.push_back(g); open = false; }
-			if (!open) { g = group{}; g.prim0 = i; g.unit0 = p.unit0; g.thread0 = p.thread0; open = true; }
+			if (!open) { g = group{}; g.prim0 = i; g.unit0 = p.unit0; g.thread0 = p.thread0; open = true; solid = false; }
+			solid = solid || !soft;
 			g.prim1 = i + 1;
 			g.units += p.units;
 			g.threads += threads_of(p);

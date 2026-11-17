@@ -71,6 +71,7 @@ const uint dot_clear = 1u << 31;
 
 const int blend_none = 0, blend_alpha = 1, blend_add = 2;
 const int f_cce = 1, f_coe = 2, f_cosel = 4, f_shaden = 8, f_doshad = 16, f_selfshad = 32, f_isrgb = 64, f_lce = 128, f_layercce = 256;
+const int f_softshad = 512;   // (Shadows Smooth: a marked black dot, a shadow whatever SDCTL says)
 
 bool quirk(uint q) { return (F.quirks & q) != 0u; }
 // v / n and v % n for v >= 0 and the scale n (1-8): one branch for the whole dispatch, a constant divisor in each
@@ -940,6 +941,9 @@ hdot sprite_hdot(uint src, out bool swbit)
 	if (cce_layer) h.flags |= f_layercce;
 	bool tp = false, sd = false;
 	int pr = 0, cc = 0;
+	// Shadows Smooth (gpu_shared.h): VDP1's mark, bit 8 of an 8-bit framebuffer's word
+	const bool marked = F.spr.soft_shadow != 0 && (src & 0x100u) != 0u;
+	if (F.spr.soft_shadow != 0) src &= 0xffu;
 	if (F.spr.color_mode != 0 && (src & 0x8000u) != 0u)
 	{
 		h.rgb = from555(src);
@@ -958,6 +962,7 @@ hdot sprite_hdot(uint src, out bool swbit)
 		h.rgb = pen(pn);
 		if (cce_layer && cond == 3 && pen_msb(pn) != 0u) h.flags |= f_cce;
 		if (d.nshad) h.flags |= f_doshad;
+		else if (marked && !tp && h.rgb == 0u) h.flags |= f_doshad | f_softshad;
 		else if (winen) { if (type >= 2 && type <= 7) tp = (src & 0x7fffu) == 0u; }
 		else if (sd)
 		{
@@ -1044,8 +1049,10 @@ uint mix(int f, int fy, hdot lay[6], bool sw)
 	int at = 0;
 	hdot top = cand[at++];
 	bool doshad = false;
+	bool softshad = false;
 	if ((top.flags & f_doshad) != 0)
 	{
+		softshad = (top.flags & f_softshad) != 0;
 		if (at < nc) top = cand[at++];
 		doshad = true;
 	}
@@ -1078,7 +1085,7 @@ uint mix(int f, int fy, hdot lay[6], bool sw)
 		}
 	}
 	if ((top.flags & f_coe) != 0) out_c = offset(out_c, (top.flags & f_cosel) != 0 ? 1 : 0);
-	if ((doshad && (top.flags & f_shaden) != 0) || (top.flags & f_selfshad) != 0) out_c = halve(out_c);
+	if ((doshad && ((top.flags & f_shaden) != 0 || softshad)) || (top.flags & f_selfshad) != 0) out_c = halve(out_c);
 	return out_c;
 }
 
