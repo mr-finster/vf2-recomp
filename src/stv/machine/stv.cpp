@@ -708,6 +708,8 @@ void board::capture(frame_packet &p, uint64_t frame_updates)
 	p.vdp1_double_interlace = uint8_t(v1.fb_double_interlace());
 	p.vdp1_tvmr = v1.regs[0];
 	p.vdp1_fbcr = v1.regs[1];
+	// the game's stage (read only): VF Remix's byte 0x0609EA91 (docs/lighting.md), VF Kids' 0x060E0003 (parallax.cpp)
+	p.stage = wram_h[which_game == game::vfremix ? 0x9ea91 : 0xe0003];
 	p.vdp1 = std::move(v1.events);
 	v1.events.clear();
 }

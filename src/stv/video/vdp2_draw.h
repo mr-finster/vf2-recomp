@@ -25,12 +25,31 @@
 #include "mame_quirks.h"
 #include <cstdint>
 #include <string>
+#include <memory>
 #include <vector>
 
 namespace stv {
 
 class vdp1_draw;
 class workers;
+
+// Where the rotation layer (RBG0, either parameter) shows, at a fine position of a picture at scale n: for snapping
+// VDP1's ring-edge strips onto the floor's own edge (ring_snap.cpp). Windows and the sprite window are not applied.
+// x, y in the arcade's dots and lines (VDP1's coordinates), fractions allowed (to 1/n)
+struct rbg_probe
+{
+	virtual ~rbg_probe() = default;
+	virtual bool shows(double x, double y) = 0;
+};
+std::unique_ptr<rbg_probe> make_rbg_probe(const frame_packet &p, const mame_quirks &q, int n);
+
+// VF Remix's ring-edge strips (VDP1 distorted sprites with PMOD 0x10C0, with their 3D) snapped onto the floor's own
+// edge (RBG0's outline in the packet the list is drawn in): the strip's edge nearest the outline, both its corners
+// within 1.5 lines of it up or down, moves there; its other edge, along the floor's own band, stays (VDP1's
+// coordinates, the 3D's corners only). The game places the two up to a line apart (Jeffry's ring 0.6 to 1.0
+// lines above, Sarah's 0.7), which shows as a step at 4K. out: p with the corners moved; false when nothing moved
+// (out untouched). Above 1x with the 3D only (gpu_renderer::set_floor_plane)
+bool snap_ring_edges(const frame_packet &p, const mame_quirks &q, frame_packet &out);
 
 class vdp2_draw
 {
@@ -50,6 +69,7 @@ public:
 	void note(const std::string &what);
 
 private:
+	friend struct rbg_probe_impl;
 	struct frame;
 	std::vector<uint8_t> m_vram = std::vector<uint8_t>(0x100000), m_cram = std::vector<uint8_t>(0x1000);
 	// the pre-drawn rotation planes (parameters A and B), and what MAME's cache of them keys on (see mame_quirks:

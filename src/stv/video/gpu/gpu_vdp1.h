@@ -19,6 +19,9 @@
 // VDP1 draws edge pixels whole) taking its texel and Gouraud colour perspective-correctly from one of its two
 // triangles; the pixel itself as its path writes it (colour modes, transparency, mesh, shadow, half-transparency,
 // clips). End codes cut a texture row where VDP1 would stop the line, found by a pass of their own.
+//
+// Lighting (set_light): each lit 3D command's brightness at its corners, from the normals its 3D gives, carried across
+// it as one more plane and written beside the pixel (gpu_shared.h, V1F_LIT); VDP2 multiplies the dot's colour by it.
 #pragma once
 #include "../frame.h"
 #include "../mame_quirks.h"
@@ -82,6 +85,21 @@ public:
 	void set_smooth_shadows(bool on) { m_soft_shadow = on; }
 	// a distorted sprite or polygon with one corner thrown far off the other three left out (gpu_render.h, set_hide_thrown)
 	void set_hide_thrown(bool on) { m_hide_thrown = on; }
+	// Lighting (gpu_render.h, set_lighting): the light the lists built next are lit by. mode 0 off, 1 hard edge (a
+	// polygon's own normal, one shade), 2 soft (normals averaged over the corners polygons share, blended across). L:
+	// toward the light in the 3D's view space (x right, y up, z into the screen), its length kept (a pulse); a face's
+	// brightness is ambient + diffuse * max(0, N.L), at most cap. The projection: a view point (x, y, z) is at screen
+	// (cx + x * focal / (sx * z), cy - y * focal / z) in the commands' own coordinates (VF Remix's: docs/vertex3d.md).
+	// Lit: the hardware's path above 1x, an 8-bit framebuffer, 3D commands drawn from their 3D (not Gouraud, MSB on,
+	// meshes, Shadows Smooth's discs or the stage's own models: vdp1_cmd3d::scenery)
+	struct light
+	{
+		int mode = 0;
+		float L[3] = {}, ambient = 0, diffuse = 0, cap = 0;
+		float cx = 351, cy = 27, sx = 0.5f, focal = 849.4911f;
+	};
+	void set_light(const light &l) { m_light = l; }
+	const light &lighting() const { return m_light; }
 	// one draw event of a packet as primitives; false: nothing to draw. as_3d: the event e's 3D was blended from (smooth
 	// motion): its own 3D is what is checked against the command words, e's is drawn
 	bool build(const vdp1_event &e, const mame_quirks &q, list &out, const vdp1_event *as_3d = nullptr);
@@ -100,6 +118,7 @@ private:
 	int m_scale = 1;
 	int m_cap = 0, m_wide_l = 0, m_wide_r = 0, m_edge_x = 0;
 	bool m_3d = false, m_sharp = false, m_edge = false, m_soft_shadow = false, m_hide_thrown = false;
+	light m_light;
 	std::vector<shade_line> m_shade;          // MAME's per-line Gouraud table, as each command's shading sets it (the
 	                                          // drawing's steps along it are the GPU's: its own copy of the table)
 };

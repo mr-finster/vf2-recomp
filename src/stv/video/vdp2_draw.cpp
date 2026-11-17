@@ -2238,3 +2238,170 @@ void vdp2_draw::compose(const frame_packet &p, const vdp1_draw &v1, workers &poo
 }
 
 } // namespace stv
+// ---------------------------------------------------------------------------------------------------------------- rbg_probe
+
+namespace stv {
+
+struct rbg_probe_impl : rbg_probe
+{
+	vdp2_draw owner;
+	std::unique_ptr<vdp2_draw::frame> f;
+	std::vector<vdp2_draw::frame::rot_layer> rot;
+	struct line { int fy = -1; std::vector<vdp2_draw::frame::rot_state> st; };
+	line cached;
+	bool shows(double x, double y) override
+	{
+		vdp2_draw::frame &fr = *f;
+		const int fx = int(std::floor(x * fr.n)), fy = int(std::floor(y * fr.n));
+		if (fy < 0 || fy >= fr.height * fr.n) return false;
+		if (cached.fy != fy)
+		{
+			cached.fy = fy;
+			cached.st.clear();
+			for (const auto &r : rot) cached.st.push_back(fr.rot_begin(r, fy));
+		}
+		for (size_t i = 0; i < rot.size(); i++)
+		{
+			const auto &r = rot[i];
+			if (r.skip || !r.rotated) continue;
+			uint32_t pix = 0;
+			int got = fr.rot_sample(r, cached.st[i], fx, pix);
+			if (got == vdp2_draw::frame::rot_coeff_off && r.fallback >= 0)
+				got = fr.rot_sample(rot[size_t(r.fallback)], cached.st[size_t(r.fallback)], fx, pix);
+			if (got == vdp2_draw::frame::rot_dot) return true;
+		}
+		return false;
+	}
+	static std::unique_ptr<rbg_probe> make(const frame_packet &p, const mame_quirks &q, int n);
+};
+
+std::unique_ptr<rbg_probe> make_rbg_probe(const frame_packet &p, const mame_quirks &q, int n) { return rbg_probe_impl::make(p, q, n); }
+
+std::unique_ptr<rbg_probe> rbg_probe_impl::make(const frame_packet &p, const mame_quirks &q, int n)
+{
+	if (p.vdp2_regs.size() < 0x100) return nullptr;
+	auto pr = std::make_unique<rbg_probe_impl>();
+	vdp2_draw &o = pr->owner;
+	o.quirks = q;
+	o.quirks.roz_plane_cache = false;   // (dots read from the map as they are wanted)
+	const size_t vn = std::min(p.vdp2_vram.size(), size_t(0x80000));
+	std::memcpy(o.m_vram.data(), p.vdp2_vram.data(), vn);
+	const size_t cn = std::min(p.vdp2_cram.size(), o.m_cram.size());
+	std::memcpy(o.m_cram.data(), p.vdp2_cram.data(), cn);
+	pr->f = std::make_unique<vdp2_draw::frame>(o);
+	vdp2_draw::frame &f = *pr->f;
+	f.regs = p.vdp2_regs.data();
+	f.vram = o.m_vram.data();
+	f.cram = o.m_cram.data();
+	f.n = std::max(1, n);
+	f.hw_mix = !q.painter_order;
+	const uint16_t tvmd = f.R(0x000);
+	f.lsmd = (tvmd >> 6) & 3;
+	f.hres = tvmd & 7;
+	static const int hw[4] = { 320, 352, 640, 704 }, vh[4] = { 224, 240, 256, 256 };
+	f.width = hw[f.hres & 3];
+	f.height = vh[((tvmd >> 4) & 3) & 1];
+	if ((f.lsmd & 3) == 3) f.height *= 2;
+	if (f.hres & 4) return nullptr;
+	f.W = f.width * f.n;
+	f.palette();
+	// RBG0 as compose sets it up (vdp2_draw_RBG0), its parameters in drawing order
+	tile_layer r0;
+	const uint16_t bgon = f.R(0x020), chctb = f.R(0x02a), pncr = f.R(0x038);
+	r0.name = 0x80;
+	r0.enabled = bgon & 0x10;
+	r0.opaque = bgon & 0x1000;
+	r0.depth = (chctb >> 12) & 7;
+	r0.tile_size = (chctb >> 8) & 1;
+	r0.bitmap = (chctb >> 9) & 1;
+	r0.pnd = pncr >> 15;
+	r0.cnsm = (pncr >> 14) & 1;
+	r0.splt = (pncr >> 5) & 7;
+	r0.spcn = pncr & 0x1f;
+	r0.caos = f.R(0x0e6) & 7;
+	f.mixer_setup(r0, 4, f.R(0x0fc) & 7, f.R(0x10c) & 0x1f, pncr);
+	if (!r0.enabled || r0.bitmap || r0.depth >= 3) return nullptr;
+	auto &rot = pr->rot;
+	switch (f.R(0x0b0) & 3)
+	{
+	case 0: rot.push_back(f.rotation(r0, 1, false)); break;
+	case 1: rot.push_back(f.rotation(r0, 2, false)); break;
+	case 2:
+		rot.push_back(f.rotation(r0, 2, false));
+		rot.push_back(f.rotation(r0, 1, false));
+		if (!q.roz_coefficient_quirks) { rot[0].skip = true; rot[1].fallback = 0; }
+		break;
+	case 3: rot.push_back(f.rotation(r0, 2, true)); rot.push_back(f.rotation(r0, 1, true)); break;
+	}
+	for (auto &r : rot)
+	{
+		if (!r.rotated) continue;
+		if (r.prx <= 0 || r.pry <= 0 || size_t(r.prx) * size_t(r.pry) > (size_t(4096) * 4096)) { r.rotated = false; continue; }
+		r.unfaded = r.L;
+		r.unfaded.fade = 0;
+	}
+	return pr;
+}
+
+bool snap_ring_edges(const frame_packet &p, const mame_quirks &q, frame_packet &out)
+{
+	// the strips first (most lists have none: no probe made)
+	struct strip { size_t ev, cmd; };
+	std::vector<strip> found;
+	for (size_t ei = 0; ei < p.vdp1.size(); ei++)
+	{
+		const vdp1_event &e = p.vdp1[ei];
+		if (e.kind != vdp1_event::draw || !e.vram || e.cmds3d.size() != e.cmds.size()) continue;
+		const std::vector<uint8_t> &v = *e.vram;
+		auto rd = [&](uint32_t a) { return uint16_t(v[a & 0x7ffff] << 8 | v[(a + 1) & 0x7ffff]); };
+		for (size_t c = 0; c < e.cmds.size(); c++)
+			if (e.cmds3d[c].valid && (rd(e.cmds[c].addr) & 0xf) == 2 && rd(e.cmds[c].addr + 4) == 0x10c0) found.push_back(strip{ ei, c });
+	}
+	if (found.empty()) return false;
+	auto pr = make_rbg_probe(p, q, 16);
+	if (!pr) return false;
+	const double reach = 1.5, step = 1.0 / 16;
+	// the outline nearest (x, y) up or down the column: the signed distance to where the floor starts or stops
+	// showing, or NaN past reach
+	auto nearest = [&](double x, double y) {
+		const bool s0 = pr->shows(x, y);
+		for (int d = 1; d <= int(reach / step); d++)
+			for (int sg = 1; sg >= -1; sg -= 2)
+			{
+				const double yy = y + sg * d * step;
+				if (pr->shows(x, yy) != s0) return sg > 0 ? (d - 0.5) * step : -(d - 0.5) * step;
+			}
+		return std::nan("");
+	};
+	bool moved = false;
+	for (const strip &s : found)
+	{
+		const vdp1_event &e = p.vdp1[s.ev];
+		const vdp1_cmd3d &k = e.cmds3d[s.cmd];
+		const double lx = e.cmds[s.cmd].local_x, ly = e.cmds[s.cmd].local_y;
+		// each corner where Crisp draws its edge (a corner's pixel centre, pushed out half a dot: the corner itself)
+		double t[4];
+		for (int j = 0; j < 4; j++) t[j] = nearest(k.x[j] + lx, k.y[j] + ly);
+		// the edge (two neighbouring corners) both near the outline, the nearer of them
+		int best = -1;
+		double bm = 1e9;
+		for (int j = 0; j < 4; j++)
+		{
+			const int j2 = (j + 1) & 3;
+			if (std::isnan(t[j]) || std::isnan(t[j2])) continue;
+			const double m = std::max(std::fabs(t[j]), std::fabs(t[j2]));
+			if (m < bm) { bm = m; best = j; }
+		}
+		if (best < 0 || bm < step) continue;
+		const int a = best, b = (best + 1) & 3, c = (best + 2) & 3, d = (best + 3) & 3;
+		double dy[4];
+		dy[a] = t[a]; dy[b] = t[b];
+		dy[c] = dy[d] = 0;   // (its other edge stays: it lies along the floor's own band, as the game has it)
+		if (!moved) { out = p; moved = true; }
+		vdp1_cmd3d &o = out.vdp1[s.ev].cmds3d[s.cmd];
+		for (int j = 0; j < 4; j++) o.y[j] = float(o.y[j] + dy[j]);
+	}
+	return moved;
+}
+
+} // namespace stv

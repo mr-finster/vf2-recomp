@@ -705,7 +705,10 @@ int rot_fetch(int ri, int px, int py, out uint pix)
 // 6x, 13 a native line), so one dot a line picked rows of the texture that changed as the camera moved: the floor
 // crawled in streaks. Its footprint is the step to the next fine line and to the next dot (the plane's coordinates
 // there); up to 6 by 4 samples spread evenly over it, each bilinear, the dots that show averaged (the centre's flags
-// kept)
+// kept, or the first that shows when the centre doesn't). Its outline too: rot_cov, the share of the footprint that
+// shows, which the mixer blends the floor by over what is under it (compose_mix), so the floor's edge against the
+// backdrop is the plane's own straight edge, smoothed, not the fine dots' steps along it
+float rot_cov = 1.0;
 int rot_box(int ri, int f, int fy, int x, int yv, inout uint pix)
 {
 	int xd, yd, xr, yr;
@@ -716,6 +719,8 @@ int rot_box(int ri, int f, int fy, int x, int yv, inout uint pix)
 	const float lv = length(dv), lu = length(du);
 	const int nv = clamp(int(ceil(lv)), 1, 6), nu = clamp(int(ceil(lu)), 1, 4);
 	float r = 0.0, g = 0.0, b = 0.0, k = 0.0;
+	uint fl = pix & 0xff000000u;
+	bool centre = (pix & 0xffffffu) != 0u || (pix & 0xff000000u) != 0u, have = false;
 	for (int j = 0; j < nv; j++)
 		for (int i = 0; i < nu; i++)
 		{
@@ -732,21 +737,36 @@ int rot_box(int ri, int f, int fy, int x, int yv, inout uint pix)
 				if (w <= 0.0) continue;
 				uint c;
 				if (rot_fetch(ri, (bx >> 16) + ox, (by >> 16) + oy, c) != rot_dot) continue;
+				if (!have && !centre) fl = c & 0xff000000u;
+				have = true;
 				r += float((c >> 16) & 0xffu) * w; g += float((c >> 8) & 0xffu) * w; b += float(c & 0xffu) * w; k += w;
 			}
 		}
 	if (k <= 0.0) return -1;
-	pix = (pix & 0xff000000u) | uint(clamp(r / k + 0.5, 0.0, 255.0)) << 16 | uint(clamp(g / k + 0.5, 0.0, 255.0)) << 8 | uint(clamp(b / k + 0.5, 0.0, 255.0));
+	rot_cov = clamp(k / float(nv * nu), 0.0, 1.0);
+	pix = fl | uint(clamp(r / k + 0.5, 0.0, 255.0)) << 16 | uint(clamp(g / k + 0.5, 0.0, 255.0)) << 8 | uint(clamp(b / k + 0.5, 0.0, 255.0));
 	return rot_dot;
 }
 int rot_sample(int ri, int f, int fy, out uint pix)
 {
 	pix = 0u;
+	rot_cov = 1.0;
 	int x, yv;
 	const int st = rot_xy(ri, f, fy, x, yv);
 	if (st != rot_dot) return st;
 	const int got = rot_fetch(ri, x >> 16, yv >> 16, pix);
-	if (got == rot_dot && F.rot[ri].ss != 0 && F.n > 1 && rot_box(ri, f, fy, x, yv, pix) == rot_dot) return got;
+	if (F.rot[ri].ss != 0 && F.n > 1)
+	{
+		// (the box's dot, from the samples that show, and their share rot_cov: also where the centre is off the plane)
+		uint b = got == rot_dot ? pix : 0u;
+		if (rot_box(ri, f, fy, x, yv, b) == rot_dot)
+		{
+			pix = b;
+			return rot_dot;
+		}
+		rot_cov = 1.0;
+		return got;
+	}
 	if (got != rot_dot || (F.sharp & 1) == 0 || F.n == 1) return got;
 	// anti-aliased nearest: the footprint, the line's (worked out at its middle dot, once a frame)
 	if (F.rot[ri].fp <= 0) return got;
@@ -788,6 +808,7 @@ bool rot_mask(int ri, int f, int fy, bool sw)
 bool rot_pixel(int ri, int f, int fy, bool sw, out uint pix)
 {
 	pix = 0u;
+	rot_cov = 1.0;
 	if (F.rot[ri].skip != 0) return false;
 	if (F.rot[ri].rotated == 0)
 	{
@@ -808,7 +829,15 @@ bool rot_pixel(int ri, int f, int fy, bool sw, out uint pix)
 // ---------------------------------------------------------------------------------------------------------------- sprites
 
 // the displayed VDP1 framebuffer's word at fine (f, fy) (vdp2_draw: sprite_fb_line, sprite_fb_x; vdp1_draw: line)
-uint sprite_src(int f, int fy) { return fb[sprite_cell(f, fy)] & 0xffffu; }
+// (Lighting's brightness taken off: bits 9-15 of an 8-bit framebuffer's word, gpu_shared.h)
+uint sprite_src(int f, int fy) { const uint w = fb[sprite_cell(f, fy)] & 0xffffu; return F.spr.lit != 0 ? w & 0x1ffu : w; }
+// Lighting: a colour times l / 64 (l 1-127), each channel at most 255
+uint lit_rgb(uint c, uint l)
+{
+	const uint r = min(255u, (((c >> 16) & 0xffu) * l + 32u) >> 6), g = min(255u, (((c >> 8) & 0xffu) * l + 32u) >> 6);
+	const uint b = min(255u, ((c & 0xffu) * l + 32u) >> 6);
+	return r << 16 | g << 8 | b;
+}
 
 struct sprite_dot { int pr, cc; uint dc; bool nshad, sd; };
 sprite_dot decode_sprite(int type, uint src)
@@ -981,6 +1010,9 @@ hdot sprite_hdot(uint src, out bool swbit)
 	if (cce_layer) h.flags |= f_layercce;
 	bool tp = false, sd = false;
 	int pr = 0, cc = 0;
+	// Lighting (gpu_shared.h): the dot's brightness, bits 9-15 of an 8-bit framebuffer's word
+	uint lit = 0u;
+	if (F.spr.lit != 0) { lit = (src >> 9) & 0x7fu; src &= 0x1ffu; }
 	// Shadows Smooth (gpu_shared.h): VDP1's mark, bit 8 of an 8-bit framebuffer's word
 	const bool marked = F.spr.soft_shadow != 0 && (src & 0x100u) != 0u;
 	if (F.spr.soft_shadow != 0) src &= 0xffu;
@@ -1000,6 +1032,7 @@ hdot sprite_hdot(uint src, out bool swbit)
 		pr = d.pr; cc = d.cc; sd = d.sd;
 		const uint pn = (uint(caos << 8) + d.dc) & 0x7ffu;
 		h.rgb = pen(pn);
+		if (lit != 0u && !tp) h.rgb = lit_rgb(h.rgb, lit);
 		if (cce_layer && cond == 3 && pen_msb(pn) != 0u) h.flags |= f_cce;
 		if (d.nshad) h.flags |= f_doshad;
 		else if (marked && !tp && h.rgb == 0u) h.flags |= f_doshad | f_softshad;
@@ -1157,17 +1190,23 @@ uint compose_mix(int f, int fy, out bool keep)
 #endif
 		if (w_any(F.spr.win) && !window(F.spr.win, F.spr.double_x != 0 ? nx(f) >> 1 : nx(f), F.spr.interlace_fb != 0 ? y >> 1 : y, sw)) lay[5].prio = 0;
 	}
+	// (the floor's edge, partly covering the dot: what is under it is wanted too: the rotation planes' dot as it was
+	// before this one's, another parameter's or none, and every NBG, even one the floor would hide)
+	float cov = 1.0;
+	hdot under = lay[4];
 	for (int ri = 0; ri < F.nrot && (F.debug & 2) == 0; ri++)
 	{
 		uint pix;
-		if (rot_pixel(ri, f, fy, sw, pix)) lay[4] = make_dot(4 + ri, pix);
+		if (rot_pixel(ri, f, fy, sw, pix)) { under = lay[4]; lay[4] = make_dot(4 + ri, pix); cov = rot_cov; }
 	}
+	const bool part = lay[4].prio != 0 && cov < 0.999;
 	// the NBGs, except one that can't show: below a dot already found that shows alone (not blended with what is
 	// under it, nor a shadow over it), whatever its own dot's priority bit
 	int found = 0;
 	bool alone = true;
 	for (int l = 4; l < 6; l++)
 		if (lay[l].prio != 0 && lay[l].prio * 8 + l > found) { found = lay[l].prio * 8 + l; alone = (lay[l].flags & (f_cce | f_doshad)) == 0; }
+	if (part) alone = false;   // (all of them: what is under the floor's edge shows through it)
 	for (int k = 3; k >= 0; k--)
 	{
 		if (LY(k).enabled == 0 || (k == 0 && F.rbg1 != 0) || (F.debug & 1) != 0) continue;
@@ -1192,7 +1231,15 @@ uint compose_mix(int f, int fy, out bool keep)
 	}
 	keep = bl >= 0 && bl < 4 && LY(3 - bl).hud != 0;
 	if (bl != 5) post_ask = 0u;
-	return mix(f, fy, lay, sw);
+	if (!part) return mix(f, fy, lay, sw);
+	// the floor's edge: the dot as mixed with the floor, and without it, by the share of the dot the floor covers
+	const uint a = mix(f, fy, lay, sw);
+	lay[4] = under;
+	const uint u = mix(f, fy, lay, sw);
+	uint o = 0u;
+	for (int sh = 0; sh < 24; sh += 8)
+		o |= uint(clamp(float((u >> sh) & 0xffu) + (float((a >> sh) & 0xffu) - float((u >> sh) & 0xffu)) * cov + 0.5, 0.0, 255.0)) << sh;
+	return (a & 0xff000000u) | o;
 }
 // a sprite dot shows at picture dot f (it keeps the composed colour in a wing), and the sprite window bit there
 bool mix_sprite_at(int f, int fy, out bool sw)

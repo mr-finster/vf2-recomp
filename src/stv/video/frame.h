@@ -31,7 +31,10 @@ struct vdp1_cmd3d
 	                                                     // before local coordinates are added), not rounded
 	float w[4] = {};                                     // 1 / depth at each corner (any scale the same within a frame; > 0)
 	uint8_t valid = 0;                                   // 0: nothing known, draw as VDP1 does
-	uint8_t pad[3] = {};                                 // (pad[0]: set only in smooth motion's in-between copies: not drawn)
+	uint8_t pad[1] = {};                                 // (pad[0]: set only in smooth motion's in-between copies: not drawn)
+	uint8_t scenery = 0;                                 // 1: one of the stage's own models (VF Remix's ring edge), not a
+	                                                     // fighter's (Lighting lights the fighters only)
+	uint8_t spare = 0;
 	uint32_t id = 0;                                     // which polygon of which model, the same from frame to frame where
 	                                                     // the game's tables allow (0: unknown), for blending between frames
 };
@@ -59,6 +62,9 @@ struct frame_packet
 	uint8_t vdp1_display = 0;                            // which VDP1 framebuffer VDP2 shows
 	uint8_t vdp1_fb_mode = 0, vdp1_double_interlace = 0; // VDP1's framebuffer mode now
 	uint16_t vdp1_tvmr = 0, vdp1_fbcr = 0;
+	int16_t stage = -1;                                  // the game's stage at the update (VF Remix: byte 0x0609EA91,
+	                                                     // VF Kids: 0x060E0003), for display choices made by stage (the
+	                                                     // host's Lighting); -1 not known (packets from before STF3)
 	std::vector<vdp1_event> vdp1;                        // VDP1 operations since the previous packet, in order
 };
 

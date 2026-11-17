@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <unordered_map>
 #include <utility>
 
 namespace stv {
@@ -654,9 +655,11 @@ struct gpu_vdp1::builder
 		}
 		const int32_t lx = k.local_x, ly = k.local_y;
 		uint16_t words[8] = { c.xa, c.ya, c.xb, c.yb, c.xc, c.yc, c.xd, c.yd };
-		// smooth motion's in-between: a command its 3D can't draw (a sliver, edge-on) drawn as VDP1 does at its blended
-		// corners, rounded as the game rounds them; at its own corners it stood a whole update's motion off its model
-		if (k3 && k3_moved && type >= 2)
+		// a command its 3D can't draw (a sliver, edge-on) drawn as VDP1 does at its 3D's corners rounded to the pixels the
+		// 3D's neighbours cover; at its own corners (the game's rounding: x up to 2 dots left, y up to 1 down) it stood
+		// off its model, a line poking out of a face (VF Remix's noses: docs/lighting.md), and in smooth motion's
+		// in-betweens a whole update's motion off it
+		if (k3 && type >= 2)
 			for (int i = 0; i < 4; i++)
 			{
 				const double fx = double(k3->x[i]), fy = double(k3->y[i]);
@@ -686,6 +689,7 @@ struct gpu_vdp1::builder
 			{
 				quad_prim(h, p, false, 0, 0, 0);
 				h.flags |= V1F_AA;
+				if (k3) lit_flat(h, hm);
 				store(V1K_HWQUAD);
 				return;
 			}
@@ -755,6 +759,7 @@ struct gpu_vdp1::builder
 		}
 		h.flags |= V1F_TEXTURED | V1F_OPAQUE | V1F_AA;
 		quad_prim(h, p, true, w, ht, dir);
+		if (k3) lit_flat(h, hm);
 		store(V1K_HWQUAD);
 	}
 
@@ -804,6 +809,118 @@ struct gpu_vdp1::builder
 
 	// ---------------------------------------------------------------- 3D (vdp1_cmd3d)
 
+	// ---------------------------------------------------------------- Lighting (gpu_vdp1.h, set_light)
+
+	std::vector<float> lum;                   // each command's brightness at its corners A-D (64 = 1.0; 0: unlit)
+	size_t cmd_i = 0;                         // the command being drawn
+
+	// Model 1's lighting (VF1 Recomp, model1_video.cpp: lum_of), the light fixed for the list: each command's corners
+	// lit by its face's normal (hard edge), or by the normals of the faces meeting there (soft), the normal turned
+	// toward the eye (the game draws the faces it sees). The view points come back from the projection; any scale of
+	// depth gives the same normals. Soft: the faces whose corner is at the same point (within 0.6 native dots across and
+	// 2% in depth: a model's parts, head and neck, upper arm and forearm, meet at points close but not the same) and
+	// whose normal is within 75 degrees of the face's own (a crease beyond that keeps its edge) are summed, each by its
+	// area; without the parts' points merged their seams showed as steps of brightness across faces and shoulders
+	void light_list(const vdp1_event &e)
+	{
+		const light &G = o.m_light;
+		const size_t nc = e.cmds.size();
+		lum.assign(nc * 4, 0.0f);
+		struct v3 { double x = 0, y = 0, z = 0; };
+		auto dot = [](v3 a, v3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+		auto unit = [&](v3 a) { const double l = std::sqrt(dot(a, a)); if (l > 0) { a.x /= l; a.y /= l; a.z /= l; } return a; };
+		std::vector<v3> face(nc), dir(nc);
+		std::vector<uint8_t> lit(nc, 0);
+		struct corner { uint32_t i; float x, y, w; };
+		std::vector<corner> corners;
+		for (size_t i = 0; i < nc; i++)
+		{
+			const vdp1_cmd3d &k = e.cmds3d[i];
+			if (!k.valid || k.scenery || k.pad[0]) continue;
+			const uint16_t ctrl = be16(vram, e.cmds[i].addr), pmod = be16(vram, e.cmds[i].addr + 4);
+			const int type = ctrl & 0xf;
+			if (type < 2 || type > 4 || (pmod & 0x8104)) continue;   // (not drawn from its 3D lit: Gouraud, MSB on, mesh)
+			v3 P[4];
+			bool good = true;
+			for (int j = 0; j < 4 && good; j++)
+			{
+				good = k.w[j] > 0 && std::isfinite(k.w[j]) && std::isfinite(k.x[j]) && std::isfinite(k.y[j]);
+				const double z = 1.0 / double(k.w[j]);
+				P[j] = { (double(k.x[j]) - G.cx) * G.sx * z / G.focal, (G.cy - double(k.y[j])) * z / G.focal, z };
+			}
+			if (!good) continue;
+			v3 n, c;   // (Newell's normal: any four corners, a triangle's D on its C; its length twice the area)
+			for (int j = 0; j < 4; j++)
+			{
+				const v3 a = P[j], b = P[(j + 1) & 3];
+				n.x += (a.y - b.y) * (a.z + b.z); n.y += (a.z - b.z) * (a.x + b.x); n.z += (a.x - b.x) * (a.y + b.y);
+				c.x += a.x; c.y += a.y; c.z += a.z;
+			}
+			if (!(dot(n, n) > 0)) continue;
+			if (dot(n, c) > 0) { n.x = -n.x; n.y = -n.y; n.z = -n.z; }
+			face[i] = n;
+			dir[i] = unit(n);
+			lit[i] = 1;
+			if (G.mode >= 2)
+				for (int j = 0; j < 4; j++) corners.push_back({ uint32_t(i), k.x[j], k.y[j], k.w[j] });
+		}
+		// soft: the corners sorted by cells of 0.6 native dots, each looked for in its cell and the eight around it
+		auto cell = [](int64_t gx, int64_t gy) { return uint64_t(uint32_t(int32_t(gx))) << 32 | uint32_t(int32_t(gy)); };
+		auto cell_of = [&](float x, float y) { return cell(int64_t(std::floor(x / 0.6f)), int64_t(std::floor(y / 0.6f))); };
+		std::vector<std::pair<uint64_t, uint32_t>> cells(corners.size());
+		for (uint32_t m = 0; m < corners.size(); m++) cells[m] = { cell_of(corners[m].x, corners[m].y), m };
+		std::sort(cells.begin(), cells.end());
+		const double crease = std::cos(75.0 * 3.14159265358979 / 180.0);
+		auto smooth = [&](size_t i, int j) {
+			const vdp1_cmd3d &k = e.cmds3d[i];
+			const float x = k.x[j], y = k.y[j], w = k.w[j];
+			const int64_t cx = int64_t(std::floor(x / 0.6f)), cy = int64_t(std::floor(y / 0.6f));
+			v3 sum;
+			uint32_t seen[32];   // (each face once: a triangle's C and D are the same point)
+			int ns = 0;
+			for (int64_t gx = cx - 1; gx <= cx + 1; gx++)
+				for (int64_t gy = cy - 1; gy <= cy + 1; gy++)
+				{
+					const uint64_t c = cell(gx, gy);
+					for (auto it = std::lower_bound(cells.begin(), cells.end(), std::make_pair(c, 0u)); it != cells.end() && it->first == c; ++it)
+					{
+						const corner &q = corners[it->second];
+						if (std::fabs(q.x - x) > 0.6f || std::fabs(q.y - y) > 0.6f || std::fabs(q.w - w) > 0.02f * w) continue;
+						if (dot(dir[q.i], dir[i]) < crease || std::find(seen, seen + ns, q.i) != seen + ns) continue;
+						if (ns < 32) seen[ns++] = q.i;
+						sum.x += face[q.i].x; sum.y += face[q.i].y; sum.z += face[q.i].z;
+					}
+				}
+			return sum;
+		};
+		const v3 L = { G.L[0], G.L[1], G.L[2] };
+		for (size_t i = 0; i < nc; i++)
+			if (lit[i])
+				for (int j = 0; j < 4; j++)
+				{
+					const v3 n = G.mode >= 2 ? smooth(i, j) : face[i];
+					const double b = std::min<double>(G.cap, G.ambient + G.diffuse * std::max(0.0, dot(unit(n), L)));
+					lum[i * 4 + size_t(j)] = float(std::clamp(b * 64.0, 1.0, 127.0));
+				}
+	}
+	// the command's corners' brightness, when it is lit as this primitive (h: hw_command's)
+	const float *lit_corners(const v1prim &h, uint32_t hm) const
+	{
+		if (lum.empty() || !bpp8 || (hm & (V1H_GOURAUD | V1H_MSB_ON | V1H_MESH)) || (h.flags & V1F_SOFT_SHADOW)) return nullptr;
+		const float *l = &lum[cmd_i * 4];
+		return l[0] > 0 ? l : nullptr;
+	}
+
+	// a lit command its 3D can't draw (a sliver, edge-on: drawn as VDP1 does) lit all over by its corners' mean, so it
+	// isn't the one unlit line in a lit model
+	void lit_flat(v1prim &h, uint32_t hm) const
+	{
+		const float *l = lit_corners(h, hm);
+		if (!l) return;
+		h.flags |= V1F_LIT;
+		h.pad1 = uint32_t(std::clamp(std::lround((l[0] + l[1] + l[2] + l[3]) / 4), 1l, 127l));
+	}
+
 	const vdp1_cmd3d *k3 = nullptr;           // the command's 3D, when it is to be drawn from it
 	bool k3_moved = false;                    // k3 is smooth motion's (blended): not where the command's own corners are
 	double p3_off = 0.5;                      // a corner at x is the pixel whose centre is x + p3_off: 0.5 when the game
@@ -812,7 +929,9 @@ struct gpu_vdp1::builder
 	// the command from its 3D as one primitive (h: its pixel state, from either path). tw, th: its texture (0: none);
 	// gd: its Gouraud colours (null: none); [cx0, cx1] x [cy0, cy1]: the fine pixels it may write. False when it can't
 	// be (not convex, a sliver, bad numbers): then it is drawn as VDP1 does.
-	bool p3d(v1prim &h, int lx, int ly, int tw, int th, int dir, const uint16_t *gd, int cx0, int cx1, int cy0, int cy1)
+	// lit: the corners' brightness (Lighting), carried as the first Gouraud plane (gd null)
+	bool p3d(v1prim &h, int lx, int ly, int tw, int th, int dir, const uint16_t *gd, int cx0, int cx1, int cy0, int cy1,
+		const float *lit = nullptr)
 	{
 		const vdp1_cmd3d &k = *k3;
 		const double fn = n, d = 0.5 * fn;
@@ -844,6 +963,25 @@ struct gpu_vdp1::builder
 		};
 		const bool thin0 = thin(0, 1, 2), thin1 = thin(0, 2, 3);
 		if (thin0 && thin1) return false;
+		// Its edges are pushed out half a native pixel, so a sharp corner's point goes out by d / sin(half its angle):
+		// a sliver's 2-degree corner by 28 native pixels, a long wisp off a face (VF Remix's chins, noses, fists:
+		// docs/lighting.md). The two edges at a corner sharper than 60 degrees are pushed less, 2 sin(half its angle) of
+		// the push, so that no point goes out more than a native pixel (twice the push); the other edges as before
+		double push[4] = { 1, 1, 1, 1 };   // (each edge's share of the push: edge i from corner i to i + 1)
+		for (int i = 0; i < 4; i++)
+		{
+			int a = (i + 3) & 3, b = (i + 1) & 3;
+			auto same = [&](int j, int k) { return std::fabs(X[j] - X[k]) < 1e-9 && std::fabs(Y[j] - Y[k]) < 1e-9; };
+			if (same(a, i)) a = (a + 3) & 3;   // (a triangle: its corner met twice)
+			if (same(b, i)) b = (b + 1) & 3;
+			if (same(a, i) || same(b, i) || a == b) continue;
+			const double ax = X[a] - X[i], ay = Y[a] - Y[i], bx = X[b] - X[i], by = Y[b] - Y[i];
+			const double c = (ax * bx + ay * by) / (std::hypot(ax, ay) * std::hypot(bx, by));
+			const double k = std::min(1.0, 2 * std::sqrt(std::max(0.0, (1 - std::clamp(c, -1.0, 1.0)) / 2)));   // 2 sin(angle / 2)
+			push[i] = std::min(push[i], k);              // (the edge leaving the corner)
+			push[(i + 3) & 3] = std::min(push[(i + 3) & 3], k);   // (and the one arriving: through a triangle's double
+			if (same((i + 3) & 3, i)) push[(i + 2) & 3] = std::min(push[(i + 2) & 3], k);   // corner, the one before)
+		}
 		// the rows and columns it may draw
 		double x0 = X[0], x1 = X[0], y0 = Y[0], y1 = Y[0];
 		for (int i = 1; i < 4; i++) { x0 = std::min(x0, X[i]); x1 = std::max(x1, X[i]); y0 = std::min(y0, Y[i]); y1 = std::max(y1, Y[i]); }
@@ -863,7 +1001,7 @@ struct gpu_vdp1::builder
 			if (len < 1e-9) { R.ex[i] = 0; R.ey[i] = 0; R.e0[i] = 1; continue; }
 			R.ex[i] = float(-s * ey / len);
 			R.ey[i] = float(s * ex / len);
-			R.e0[i] = float(s * (ey * X[i] - ex * Y[i]) / len + d);
+			R.e0[i] = float(s * (ey * X[i] - ex * Y[i]) / len + d * push[i]);
 		}
 		if (thin0) { R.dx = 0; R.dy = 0; R.d0 = -1; }
 		else if (thin1) { R.dx = 0; R.dy = 0; R.d0 = 1; }
@@ -885,6 +1023,8 @@ struct gpu_vdp1::builder
 		if (gd)
 			for (int i = 0; i < 4; i++)
 				for (int c = 0; c < 3; c++) G[c][i] = (gd[i] >> (5 * c)) & 0x1f;
+		else if (lit)
+			for (int i = 0; i < 4; i++) G[0][i] = lit[i];
 		static const int tri[2][3] = { { 0, 1, 2 }, { 0, 2, 3 } };
 		for (int t = 0; t < 2; t++)
 		{
@@ -961,7 +1101,9 @@ struct gpu_vdp1::builder
 		}
 		uint16_t gd[4];
 		if (hm & V1H_GOURAUD) for (int i = 0; i < 4; i++) gd[i] = vram_word(int32_t(c.grda) * 4 + i);
-		if (!p3d(h, lx, ly, textured ? w : 0, textured ? ht : 0, dir, (hm & V1H_GOURAUD) ? gd : nullptr, cx0, cx1, cy0, cy1)) return false;
+		const float *lit = lit_corners(h, hm);
+		if (!p3d(h, lx, ly, textured ? w : 0, textured ? ht : 0, dir, (hm & V1H_GOURAUD) ? gd : nullptr, cx0, cx1, cy0, cy1, lit)) return false;
+		if (lit) h.flags |= V1F_LIT;
 		h.hmode = hm;
 		for (int i = 0; i < 8; i++) h.clut[i] = uint32_t(clut[i * 2]) | uint32_t(clut[i * 2 + 1]) << 16;
 		h.w = w; h.ht = ht;
@@ -1024,9 +1166,12 @@ struct gpu_vdp1::builder
 		vram = e.vram->data();
 		const bool with_3d = o.m_3d && e.cmds3d.size() == e.cmds.size();
 		if (with_3d) p3d_offset(own);
+		lum.clear();
+		if (with_3d && o.m_light.mode > 0 && L.hw && n > 1 && bpp8) light_list(e);
 		for (size_t ci = 0; ci < e.cmds.size(); ci++)
 		{
 			const vdp1_cmd &k = e.cmds[ci];
+			cmd_i = ci;
 			command_at(k.addr);
 			local_x = k.local_x;
 			local_y = k.local_y;
