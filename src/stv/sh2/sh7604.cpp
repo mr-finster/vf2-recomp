@@ -153,24 +153,6 @@ const std::vector<sh7604::reg_handler> &sh7604::regmap()
 }
 
 namespace {
-// Which handler covers each byte of 0xFFFFFE00-0xFFFFFFFF, for reads and for writes (-1: none), built once: an
-// access then visits only the handlers it touches, in the map's order, as a scan of the whole map would.
-struct handler_index
-{
-	int16_t rd[512], wr[512];
-	explicit handler_index(const std::vector<sh7604::reg_handler> &map)
-	{
-		std::fill(std::begin(rd), std::end(rd), int16_t(-1));
-		std::fill(std::begin(wr), std::end(wr), int16_t(-1));
-		for (size_t i = 0; i < map.size(); i++)
-			for (uint32_t b = map[i].lo; b < map[i].lo + uint32_t(map[i].width); b++)
-			{
-				if (b < 0xfffffe00u) continue;
-				if (map[i].rd && rd[b - 0xfffffe00u] < 0) rd[b - 0xfffffe00u] = int16_t(i);
-				if (map[i].wr && wr[b - 0xfffffe00u] < 0) wr[b - 0xfffffe00u] = int16_t(i);
-			}
-	}
-};
 // the handlers an access [a, a + size) touches, in map order (at most 4)
 int touched(const int16_t *table, uint32_t a, int size, int16_t *out)
 {
@@ -186,6 +168,46 @@ int touched(const int16_t *table, uint32_t a, int size, int16_t *out)
 	std::sort(out, out + n);
 	return n;
 }
+// Which handler covers each byte of 0xFFFFFE00-0xFFFFFFFF, for reads and for writes (-1: none), built once: an
+// access then visits only the handlers it touches, in the map's order, as a scan of the whole map would.
+struct handler_index
+{
+	int16_t rd[512], wr[512];
+	// and for every access of 1, 2 or 4 bytes that fits below 0x1'0000'0000, its handlers worked out once (touched)
+	struct span { int8_t n = 0; int16_t h[4] = {}; };
+	span rspan[3][512], wspan[3][512];
+	explicit handler_index(const std::vector<sh7604::reg_handler> &map)
+	{
+		std::fill(std::begin(rd), std::end(rd), int16_t(-1));
+		std::fill(std::begin(wr), std::end(wr), int16_t(-1));
+		for (size_t i = 0; i < map.size(); i++)
+			for (uint32_t b = map[i].lo; b < map[i].lo + uint32_t(map[i].width); b++)
+			{
+				if (b < 0xfffffe00u) continue;
+				if (map[i].rd && rd[b - 0xfffffe00u] < 0) rd[b - 0xfffffe00u] = int16_t(i);
+				if (map[i].wr && wr[b - 0xfffffe00u] < 0) wr[b - 0xfffffe00u] = int16_t(i);
+			}
+		for (int z = 0; z < 3; z++)
+			for (uint32_t o = 0; o + (1u << z) <= 512; o++)
+			{
+				rspan[z][o].n = int8_t(touched(rd, 0xfffffe00u + o, 1 << z, rspan[z][o].h));
+				wspan[z][o].n = int8_t(touched(wr, 0xfffffe00u + o, 1 << z, wspan[z][o].h));
+			}
+	}
+	// the handlers for an access: from the spans, or worked out as before for one that doesn't fit
+	int get(bool write, uint32_t a, int size, int16_t *out) const
+	{
+		const uint32_t o = a - 0xfffffe00u;
+		const int z = size == 4 ? 2 : size == 2 ? 1 : 0;
+		if (size == (1 << z) && o + uint32_t(size) <= 512)
+		{
+			const span &s = (write ? wspan : rspan)[z][o];
+			for (int k = 0; k < s.n; k++) out[k] = s.h[k];
+			return s.n;
+		}
+		return touched(write ? wr : rd, a, size, out);
+	}
+};
 } // namespace
 
 uint32_t sh7604::internal_read(uint32_t a, int size)
@@ -194,7 +216,7 @@ uint32_t sh7604::internal_read(uint32_t a, int size)
 	const auto &map = regmap();
 	static const handler_index index(map);
 	int16_t hs[4];
-	const int n = touched(index.rd, a, size, hs);
+	const int n = index.get(false, a, size, hs);
 	for (int k = 0; k < n; k++)
 	{
 		const auto &h = map[size_t(hs[k])];
@@ -216,7 +238,7 @@ void sh7604::internal_write(uint32_t a, uint32_t data, int size)
 	const auto &map = regmap();
 	static const handler_index index(map);
 	int16_t hs[4];
-	const int n = touched(index.wr, a, size, hs);
+	const int n = index.get(true, a, size, hs);
 	for (int k = 0; k < n; k++)
 	{
 		const auto &h = map[size_t(hs[k])];
