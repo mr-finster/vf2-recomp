@@ -70,6 +70,13 @@ public:
 	// framebuffer only (gpu_shared.h, V1F_SOFT_SHADOW). Off, the default: Arcade, as the board draws them
 	void set_smooth_shadows(bool on);
 	bool smooth_shadows() const;
+	// Thrown corners hidden: a distorted sprite or polygon (2D, VDP1 command types 2-4) with one corner 512 native dots
+	// or more from the middle of the other three and 8 times or more as far as those lie apart is left out. The games'
+	// own projection throws a corner that has passed the camera across the screen now and then: VF Remix's ring-edge
+	// strip, a thin orange line across the sky for one update (frame 3383 of the 4K match, corner (841, -12) against
+	// three at x -589..-511). Off, the default: every command drawn, as the board does (docs/step4-picture.md)
+	void set_hide_thrown(bool on);
+	bool hide_thrown() const;
 
 	// stv::renderer::apply: replay p's VDP1 operations, then compose the picture VDP2 shows (compose = false: a
 	// player behind skips the composition). The GPU's work is submitted, not waited for (but see set_wait).
