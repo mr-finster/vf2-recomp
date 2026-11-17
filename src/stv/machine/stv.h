@@ -138,6 +138,7 @@ struct board
 	// program has changed.
 	std::unique_ptr<sh2rec::Rec> rec;
 	bool rec_wanted = false;              // set before start() (the apps), or STV_REC=1; STV_INTERP=1 overrides both
+	                                      // (it also makes the SCU DSP's native code, unless STV_SCUDSP_INTERP=1)
 	void rec_frame();
 	uint64_t rec_hash = 0;                // the program's bytes at the last VBLANK-in (made once they stay the same)
 	bool rec_failed = false;
