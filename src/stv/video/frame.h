@@ -71,4 +71,13 @@ struct frame_packet
 bool save_packet(const frame_packet &p, const std::string &path);
 bool load_packet(frame_packet &p, const std::string &path);
 
+// Where a draw's 3D sits against the pixels VDP1 fills (renderers drawing from vdp1_cmd3d): a corner at (x, y) of the
+// 3D is drawn as the pixel whose centre is (x + ox, y + oy), so that the 3D lands where VDP1 draws the command's own
+// corners, on average. Each axis from the mean of the words less the 3D over the draw's distorted sprites and polygons,
+// to half a pixel: + 0.5. A game that rounds its corners: 0.5; that truncates them: 0 (VF Kids, both). VF Remix's are
+// neither and not alike: its x words lie 0 to 2 dots left of its 3D (mean -1.0: -0.5), its y 0 to 1 line below (the
+// 3D rounded up, mean +0.5: 1.0); taken together (one offset, 0.5 both, as before) its 3D was drawn a dot right of
+// VDP1's and half a line up. Without corners to go by: 0.5, 0.5
+void p3d_offsets(const vdp1_event &e, double &ox, double &oy);
+
 } // namespace stv

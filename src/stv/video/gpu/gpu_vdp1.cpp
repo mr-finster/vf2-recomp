@@ -655,16 +655,24 @@ struct gpu_vdp1::builder
 		}
 		const int32_t lx = k.local_x, ly = k.local_y;
 		uint16_t words[8] = { c.xa, c.ya, c.xb, c.yb, c.xc, c.yc, c.xd, c.yd };
+		// a shadow disc (soft_shadow's test, below) is drawn as VDP1 draws it, at its own corners (smooth motion's
+		// in-betweens: its 3D's, rounded), not from its 3D: the games flatten a 32-dot disc to a line or three on the
+		// floor, which VDP1 draws as the whole disc's width (each texture row's dots in the few lines), solid up to the
+		// soles; from its 3D each dot took one texel, a thin lens tapering to nothing, the shadow's top rows wisps a
+		// line or more below the feet (VF Remix: the fighters looked to float above their shadows)
+		const bool disc = k3 && n > 1 && (type == 2 || type == 3) && h.cm == 0
+			&& soft_shadow(0, ((c.size >> 8) & 0x3f) * 8, c.size & 0xff, int32_t(c.srca) << 2);
 		// a command its 3D can't draw (a sliver, edge-on) drawn as VDP1 does at its 3D's corners rounded to the pixels the
 		// 3D's neighbours cover; at its own corners (the game's rounding: x up to 2 dots left, y up to 1 down) it stood
 		// off its model, a line poking out of a face (VF Remix's noses: docs/lighting.md), and in smooth motion's
 		// in-betweens a whole update's motion off it
-		if (k3 && type >= 2)
+		if (k3 && type >= 2 && !(disc && !k3_moved))
 			for (int i = 0; i < 4; i++)
 			{
 				const double fx = double(k3->x[i]), fy = double(k3->y[i]);
-				words[i * 2] = uint16_t(int16_t(p3_off > 0 ? std::lround(fx) : std::floor(fx)));
-				words[i * 2 + 1] = uint16_t(int16_t(p3_off > 0 ? std::lround(fy) : std::floor(fy)));
+				auto px = [&](double f, double off) { return n == 1 ? (off > 0 ? double(std::lround(f)) : std::floor(f)) : std::floor(f + off); };
+				words[i * 2] = uint16_t(int16_t(px(fx, p3_ox)));
+				words[i * 2 + 1] = uint16_t(int16_t(px(fy, p3_oy)));
 			}
 		hwv p[4];
 		if (m & 4)
@@ -750,8 +758,9 @@ struct gpu_vdp1::builder
 		else
 			for (int i = 0; i < 4; i++) { p[i].x = s13(words[i * 2]) + lx; p[i].y = s13(words[i * 2 + 1]) + ly; }
 		if (bpp8) hm &= ~V1H_HALF_FG;
-		if (o.m_soft_shadow && n > 1 && bpp8 && (type == 2 || type == 3) && soft_shadow(h.cm, w, ht, h.tex_base)) h.flags |= V1F_SOFT_SHADOW;
-		if (k3)
+		// (Shadows Smooth: a meshed disc, VF Remix's on Sarah's stage, halves the floor as the others do, not a checker of it)
+		if (o.m_soft_shadow && n > 1 && bpp8 && (type == 2 || type == 3) && soft_shadow(h.cm, w, ht, h.tex_base)) { h.flags |= V1F_SOFT_SHADOW; hm &= ~V1H_MESH; }
+		if (k3 && !disc)
 		{
 			v1prim h3 = h;
 			h3.flags |= V1F_OPAQUE;
@@ -763,11 +772,12 @@ struct gpu_vdp1::builder
 		store(V1K_HWQUAD);
 	}
 
-	// Shadows Smooth (gpu_shared.h): a distorted sprite drawn plain (replace, no mesh, MSB on or Gouraud) in a 16-colour
-	// bank whose texels are see-through (0, SPD clear) or one other colour, both there: the games' shadow discs
+	// Shadows Smooth (gpu_shared.h): a distorted sprite drawn plain (replace, no MSB on or Gouraud; meshed or not) in a
+	// 16-colour bank whose texels are see-through (0, SPD clear) or one other colour, both there: the games' shadow discs
+	// (VF Remix meshes them on Sarah's stage, pmod 0x0180: a checker of black, half the floor's dots)
 	bool soft_shadow(int cm, int w, int ht, int32_t base) const
 	{
-		if (cm != 0 || (c.pmod & 0x8147) != 0 || w <= 0 || ht <= 0) return false;
+		if (cm != 0 || (c.pmod & 0x8047) != 0 || w <= 0 || ht <= 0) return false;
 		const bool ecd = c.pmod & 0x80;
 		uint32_t colour = 0;
 		bool clear = false;
@@ -923,8 +933,8 @@ struct gpu_vdp1::builder
 
 	const vdp1_cmd3d *k3 = nullptr;           // the command's 3D, when it is to be drawn from it
 	bool k3_moved = false;                    // k3 is smooth motion's (blended): not where the command's own corners are
-	double p3_off = 0.5;                      // a corner at x is the pixel whose centre is x + p3_off: 0.5 when the game
-	                                          // rounds its corners to whole pixels, 0 when it truncates them
+	double p3_ox = 0.5, p3_oy = 0.5;          // a corner at (x, y) is the pixel whose centre is (x + p3_ox, y + p3_oy):
+	                                          // frame.h, p3d_offsets
 
 	// the command from its 3D as one primitive (h: its pixel state, from either path). tw, th: its texture (0: none);
 	// gd: its Gouraud colours (null: none); [cx0, cx1] x [cy0, cy1]: the fine pixels it may write. False when it can't
@@ -940,8 +950,8 @@ struct gpu_vdp1::builder
 		{
 			if (!(k.w[i] > 0) || !std::isfinite(k.w[i]) || !std::isfinite(k.x[i]) || !std::isfinite(k.y[i])) return false;
 			if (std::fabs(k.x[i]) > 8192 || std::fabs(k.y[i]) > 8192) return false;
-			X[i] = (double(k.x[i]) + lx + p3_off) * fn;
-			Y[i] = (double(k.y[i]) + ly + p3_off) * fn;
+			X[i] = (double(k.x[i]) + lx + p3_ox) * fn;
+			Y[i] = (double(k.y[i]) + ly + p3_oy) * fn;
 			IW[i] = k.w[i];
 		}
 		double area = 0;
@@ -1125,10 +1135,11 @@ struct gpu_vdp1::builder
 		return true;
 	}
 
-	// where the game's corners sit in their pixels: rounded (0.5) or truncated (0), from the list's distorted sprites and
-	// polygons, whose words are the corners as the game wrote them
+	// where the game's corners sit in their pixels, each axis (frame.h, p3d_offsets); at 1x as before (one offset for
+	// both: rounded 0.5 or truncated 0, from the mean of both axes' words less 3D)
 	void p3d_offset(const vdp1_event &e)
 	{
+		if (n > 1) { p3d_offsets(e, p3_ox, p3_oy); return; }
 		double sum = 0;
 		int count = 0;
 		for (size_t i = 0; i < e.cmds.size(); i++)
@@ -1145,7 +1156,7 @@ struct gpu_vdp1::builder
 				if (std::fabs(dx) < 2 && std::fabs(dy) < 2) { sum += dx + dy; count += 2; }
 			}
 		}
-		p3_off = count && sum / count < -0.25 ? 0.0 : 0.5;
+		p3_ox = p3_oy = count && sum / count < -0.25 ? 0.0 : 0.5;
 	}
 
 	// is the command's 3D what its own corners say (to a pixel or so)? (sprites: no corners to compare)
