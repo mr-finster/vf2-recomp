@@ -91,6 +91,36 @@ public:
 	// board's (gpu_vdp2.cpp, fit_floor)
 	void set_floor_plane(bool on);
 	bool floor_plane() const;
+	// Lighting, VF1 Recomp's Model 1 light on the fighters (VF Remix's Display > Lighting; docs/lighting.md): each 3D
+	// command drawn from its 3D (hardware path, above 1x, an 8-bit framebuffer; not the stage's own models, shadows,
+	// Gouraud or meshes) lit as Model 1 lights a polygon, brightness = ambient + diffuse * max(0, N.L), its texture's
+	// colours times that. Mode 0 off (the default: every dot as the board's), 1 hard edge (one shade a polygon, from its
+	// own normal, as Model 1), 2 soft (normals averaged over the corners polygons share, blended across). The light
+	// is the packet's stage's (frame_packet::stage); a world light is turned by the camera's turn, read from the floor
+	// (rotation parameter table A, while RBG0 shows); no floor or no stage of the set: `other`, fixed to the camera.
+	struct light_scene
+	{
+		bool world = false;                  // dir is the world's (turned with the camera), else the view's
+		float dir[3] = { -0.4f, 0.75f, -0.5f };   // toward the light. World: x, z along the floor's plane X, Y; y up.
+		                                     // View: x right, y up, z into the screen. Made unit length
+		float ambient = 0.75f, diffuse = 0.38f;
+		bool pulse = false;                  // VF1 Sarah's: the light's length 0.5 to 1.7 and back every 256 frames
+	};
+	struct light_set
+	{
+		std::vector<light_scene> stages;     // by frame_packet::stage
+		light_scene other;
+		float cap = 1.61f;                   // brightness at most (64ths kept: 127 / 64 is the most there is room for)
+		// the game's projection (gpu_vdp1::light): a view point (x, y, z) at (cx + x f / (sx z), cy - y f / z)
+		float cx = 351, cy = 27, sx = 0.5f, focal = 849.4911f;
+	};
+	static light_set vf_remix_lights();      // VF Remix's stages lit by VF1's matching stages (docs/lighting.md)
+	void set_lighting(int mode, const light_set &lights);
+	int lighting() const;
+	// the light a list drawn in packet p is lit by at game time g (frame numbers), in its 3D's view space, from its
+	// stage and the floor's turn (yaw: radians, the turn the floor's table gives, when `floor`); for tests and tools
+	struct light_now { bool floor = false; double yaw = 0; int scene = -1; float L[3] = {}; float ambient = 0, diffuse = 0; };
+	light_now light_at(const frame_packet &p, double g) const;
 
 	// stv::renderer::apply: replay p's VDP1 operations, then compose the picture VDP2 shows (compose = false: a
 	// player behind skips the composition). The GPU's work is submitted, not waited for (but see set_wait).

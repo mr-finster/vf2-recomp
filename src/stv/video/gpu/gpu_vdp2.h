@@ -44,6 +44,7 @@ public:
 	bool sharp = false;                       // anti-aliased nearest (its footprints worked out for the rotation planes)
 	bool backdrop_smooth = false;             // the background filter: Smooth (gpu_renderer::set_backdrop_filter)
 	bool smooth_shadows = false;              // Shadows: Smooth (gpu_renderer::set_smooth_shadows; gpu_shared.h)
+	bool lighting = false;                    // Lighting on: lit sprite dots (gpu_renderer::set_lighting; gpu_shared.h)
 	bool floor_plane = false;                 // the floor as one plane, above 1x (gpu_renderer::set_floor_plane; gpu_vdp2.cpp fit_floor)
 	// smooth motion's in-between pictures, as VF1 Recomp moves its sky by the blended scroll (model1_interp.cpp:
 	// smooth_sky_shift): taken mix_t (0-1) of the way from mix_from's values to mix_to's, the rotation planes' parameter

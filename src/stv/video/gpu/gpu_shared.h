@@ -54,6 +54,7 @@
 #define V1F_EDGE 0x0400u       // 3D, hardware path: its outer edges anti-aliased (aux word, below)
 #define V1F_SOFT_SHADOW 0x0800u // hardware path, 8-bit framebuffer: a shadow (a flat silhouette in one colour, below),
                                // its pixels marked with bit 8 of the framebuffer word, which an 8-bit pixel leaves free
+#define V1F_LIT 0x1000u        // 3D, hardware path, 8-bit framebuffer: lit (Lighting, below)
 
 // Shadows, Smooth (VF1 Recomp's Display > Shadows: Smooth, above 1x): VF Remix and VF Kids draw a fighter's shadow as
 // flattened discs on the floor, distorted sprites in a 16-colour bank whose texels are all see-through or one colour,
@@ -62,6 +63,12 @@
 // black: discs over discs are one word, so the floor is halved once, and a fighter drawn over them is left alone. A
 // disc the game draws after a fighter's polygon (now and then: one on a fighter's arm, black there in the arcade's
 // picture) leaves the pixels that polygon drew: such discs get a dispatch of their own, after it.
+
+// Lighting (gpu_render.h, set_lighting; above 1x): a lit 3D command (V1F_LIT) carries its brightness at its corners as
+// its first Gouraud plane (64 = 1.0), perspective-correct across it, and writes it with each pixel in bits 9-15 of the
+// (8-bit) framebuffer's word (1-127: up to 1.98). VDP2 multiplies the dot's colour by it before anything else is done
+// with the colour (colour calculation, shadows, the post pass's blends); 0, the word of anything else, leaves it be.
+// A lit command its 3D can't draw (a sliver: drawn as VDP1 does) carries one brightness for all of it in pad1.
 
 // A 3D primitive's pixel can ask VDP2 to blend it with the picture's neighbouring dots, after the composition (VDP1's
 // pixels are palette words: the colours are VDP2's): anti-aliased nearest ("sharp", V1F_SHARP: across a texel edge,
@@ -233,6 +240,8 @@ struct v2sprite
 	int fb_stride, fb_lines, fb_cap;      // the displayed framebuffer's fine line length and count; its margin (native)
 	int soft_shadow;                      // 1: Shadows Smooth (V1F_SOFT_SHADOW): bit 8 of the (8-bit) framebuffer's word
 	                                      // taken off the dot, and a marked black dot halves what is under it
+	int lit;                              // 1: Lighting (V1F_LIT): bits 9-15 of the (8-bit) framebuffer's word taken off
+	                                      // the dot, its colour multiplied by them / 64
 };
 
 struct v2frame

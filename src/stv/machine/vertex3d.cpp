@@ -40,6 +40,7 @@ struct poly
 	float x[4], y[4], w[4];
 	uint32_t id;
 	bool ok;                          // false: the game's code made this polygon but we couldn't follow it (refuse it)
+	bool scenery;                     // one of the stage's own models (VF Remix's third projection: the ring's edge)
 	uint64_t seq;                     // the publish it went out with
 };
 uint32_t mix(uint32_t a, uint32_t b, uint32_t c)
@@ -206,6 +207,7 @@ struct impl : vertex3d
 		for (int i = 0; i < 4; i++) k.c[i] = rd32(b.wram_h, entry + uint32_t(i) * 4);
 		p.id = next_id(which, face & 0xfffff);
 		p.ok = true;
+		p.scenery = quads;
 		const bool tri = !quads && r[12] != 0;
 		for (int i = 0; i < 4; i++)
 		{
@@ -316,6 +318,7 @@ struct impl : vertex3d
 			}
 			d.id = best->id;
 			d.valid = 1;
+			d.scenery = best->scenery ? 1 : 0;
 			if (type == 2) st.matched++;
 		}
 		st.host_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

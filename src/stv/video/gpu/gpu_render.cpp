@@ -7,6 +7,7 @@
 #include "gpu_vdp1.h"
 #include "gpu_vdp2.h"
 #include "../render.h"
+#include "../vdp2_draw.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <chrono>
@@ -61,7 +62,11 @@ struct gpu_renderer::impl
 	// the blends VDP1's 3D asks VDP2's post pass for (gpu_shared.h: anti-aliased nearest, edge anti-aliasing): an aux
 	// word beside each framebuffer word (2: the in-between pictures' framebuffer), as many as the framebuffer mode in
 	// use has (made when first needed, cleared when made); a small stand-in to bind when there are none
+	frame_packet snapped;                     // (apply: the packet with its ring-edge strips snapped, when they were)
 	bool sharp = false, edge_aa = false, aux_clear = false, hide_thrown = false, floor_with_3d = false;
+	// Lighting (set_lighting): the mode and the light of each stage
+	int light_mode = 0;
+	light_set lights;
 	buf aux[3], rw_dummy;
 	uint32_t aux_cells = 0;                   // the aux words each of aux[] has
 	buf pic_b;                                // the composed picture again, for the post pass
@@ -120,7 +125,9 @@ struct gpu_renderer::impl
 	// smooth motion: what each framebuffer holds (its erase and the lists drawn since, which can be drawn again), and
 	// the pictures VDP1 has shown, a game update each (a list showing the same 3D as the one before is the same update),
 	// and the backdrop's glide carried from picture to picture (gpu_vdp2's scroll_glide)
-	struct content { bool base = false; v1erase erase{}; int wl = 0, wr = 0, edge = 0; std::vector<vdp1_event> draws; uint64_t id = 0, drawn = 0; };   // drawn: the packet its last list was drawn in
+	// (a list's camera, for Lighting: the floor's turn and the stage of the packet it was drawn in)
+	struct camera { bool floor = false; double yaw = 0; int stage = -1; };
+	struct content { bool base = false; v1erase erase{}; int wl = 0, wr = 0, edge = 0; std::vector<vdp1_event> draws; uint64_t id = 0, drawn = 0; camera cam; };   // drawn: the packet its last list was drawn in
 	struct update { uint64_t start = 0; content c; };
 	bool smooth = false;
 	content fbc[2];
@@ -567,6 +574,86 @@ struct gpu_renderer::impl
 		for (auto &e : c.draws) for (auto &k : e.cmds3d) if (k.valid) return true;
 		return false;
 	}
+	// ---- Lighting (set_lighting; docs/lighting.md)
+
+	// The camera's turn, from the floor: RBG0's rotation parameter table A, while RBG0 shows, as a turn about the
+	// screen's up axis only (B and E 0, A F and C -D: the matrix VF Remix sets; any scale), the yaw atan2(C, A)
+	static bool floor_turn(const frame_packet &p, double &yaw)
+	{
+		if (p.vdp2_regs.size() < 0x100 || p.vdp2_vram.size() < 0x80000) return false;
+		auto R = [&](int byte) { return p.vdp2_regs[size_t(byte >> 1)]; };
+		if (!(R(0x020) & 0x10)) return false;   // (BGON: RBG0 off)
+		const uint32_t a = ((((uint32_t(R(0x0bc)) & 7) << 16) | R(0x0be)) << 1) & ~0x80u;   // (table A)
+		auto v = [&](int i) {
+			const uint8_t *m = p.vdp2_vram.data() + ((size_t(a) + size_t(i) * 4) & 0x7fffc);
+			const uint32_t w = uint32_t(m[0]) << 24 | uint32_t(m[1]) << 16 | uint32_t(m[2]) << 8 | m[3];
+			return double(int32_t((w & 0x000fffc0) | ((w & 0x00080000) ? 0xfff00000 : 0))) / 65536.0;
+		};
+		const double A = v(7), B = v(8), C = v(9), D = v(10), E = v(11), F = v(12);
+		const double r = std::hypot(A, C), tol = 0.01 * r;
+		if (!(r > 1.0 / 64) || std::fabs(B) > tol || std::fabs(E) > tol || std::fabs(A - F) > tol || std::fabs(C + D) > tol) return false;
+		yaw = std::atan2(C, A);
+		return true;
+	}
+	static camera camera_of(const frame_packet &p)
+	{
+		camera c;
+		c.floor = floor_turn(p, c.yaw);
+		c.stage = p.stage;
+		return c;
+	}
+	// VF1's light from below on Sarah's stage keeps its length (VF1 Recomp, model1_video.cpp: light_vector), which the
+	// game pulses every 256 frames: 0.5, then up 0.08 every 4 frames to 1.7 (60 frames), held 8, down the same way to
+	// 0.5, held there (VF1 at its own frames 10676-10932: docs/lighting.md). Here the steps as straight lines through
+	// them, and by VF Remix's frame count, g (the pictures between frames get their own)
+	static double pulse_length(double g)
+	{
+		const double ph = std::fmod(std::fmod(g, 256.0) + 256.0, 256.0);
+		if (ph < 60) return 0.5 + 0.02 * ph;
+		if (ph < 64) return 1.7;
+		if (ph < 124) return 1.7 - 0.02 * (ph - 64);
+		return 0.5;
+	}
+	// the light of a list drawn with camera c, at game time g
+	gpu_renderer::light_now light_of(const camera &c, double g) const
+	{
+		gpu_renderer::light_now o;
+		o.floor = c.floor; o.yaw = c.yaw;
+		const bool staged = c.floor && c.stage >= 0 && size_t(c.stage) < lights.stages.size();
+		const light_scene &S = staged ? lights.stages[size_t(c.stage)] : lights.other;
+		o.scene = staged ? c.stage : -1;
+		double d[3] = { S.dir[0], S.dir[1], S.dir[2] };
+		const double len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+		if (!(len > 0)) return o;
+		const double k = (S.pulse ? pulse_length(g) : 1.0) / len;
+		for (double &x : d) x *= k;
+		if (S.world && staged)
+		{
+			// a view direction (x, z) is the world's (X, Z) = (x cos - z sin, x sin + z cos), the yaw being the floor's
+			// (the ring's edges, VF Remix's stage models, stay on the floor's axes so: docs/lighting.md); the other way here
+			const double cs = std::cos(c.yaw), sn = std::sin(c.yaw);
+			const double x = cs * d[0] + sn * d[2], z = -sn * d[0] + cs * d[2];
+			d[0] = x; d[2] = z;
+		}
+		for (int i = 0; i < 3; i++) o.L[i] = float(d[i]);
+		o.ambient = S.ambient; o.diffuse = S.diffuse;
+		return o;
+	}
+	// the VDP1 builder's light for lists drawn with camera c at game time g (off when Lighting is)
+	void light_lists(const camera &c, double g)
+	{
+		gpu_vdp1::light l;
+		if (light_mode > 0)
+		{
+			const gpu_renderer::light_now o = light_of(c, g);
+			l.mode = light_mode;
+			for (int i = 0; i < 3; i++) l.L[i] = o.L[i];
+			l.ambient = o.ambient; l.diffuse = o.diffuse; l.cap = lights.cap;
+			l.cx = lights.cx; l.cy = lights.cy; l.sx = lights.sx; l.focal = lights.focal;
+		}
+		v1.set_light(l);
+	}
+
 	// does c show exactly a's 3D (a list drawn again for the same game update)?
 	static bool same_3d(const content &a, const content &c)
 	{
@@ -605,6 +692,7 @@ struct gpu_renderer::impl
 				c.draws.push_back(e);
 				c.id = ++content_ids;
 				c.drawn = p.frame;
+				c.cam = camera_of(p);
 			}
 		}
 		const content &shown = fbc[p.vdp1_display & 1];
@@ -846,7 +934,7 @@ void gpu_renderer::reset()
 	gpu_vdp2 fresh;   // (cached planes forgotten; the picture's shape and choices kept)
 	fresh.aspect = m->v2.aspect; fresh.fb_cap = m->v2.fb_cap; fresh.hud_layers = m->v2.hud_layers; fresh.wing_variant = m->v2.wing_variant;
 	fresh.sharp = m->v2.sharp; fresh.backdrop_smooth = m->v2.backdrop_smooth; fresh.smooth_shadows = m->v2.smooth_shadows;
-	fresh.floor_plane = m->v2.floor_plane;
+	fresh.floor_plane = m->v2.floor_plane; fresh.lighting = m->v2.lighting;
 	m->v2 = std::move(fresh);
 	m->scale_to(m->pending_scale);
 	m->fb_clear = true;
@@ -881,6 +969,58 @@ void gpu_renderer::set_floor_with_3d(bool on) { m->floor_with_3d = on; }
 void gpu_renderer::set_floor_plane(bool on) { m->v2.floor_plane = on; }
 bool gpu_renderer::floor_plane() const { return m->v2.floor_plane; }
 bool gpu_renderer::floor_with_3d() const { return m->floor_with_3d; }
+// VF Remix's stages lit as VF1's stage with the same backdrop is (VF1 Recomp at run time: Model 1's one white light,
+// docs/lighting.md). Levels as the owner chose them from the mockups (the same for Soft and VF1 hard edge): daylight
+// 0.75 + 0.38, sunset and dusk 0.62 + 0.50, night 0.40 + 0.80. Each world light is the mockup's (made in view space
+// at one picture of the stage, ref/scratch/lighting/stage_*.png) turned back by the floor's turn at that picture, so
+// that picture is lit as approved and the light then stays put in the world as the camera turns.
+gpu_renderer::light_set gpu_renderer::vf_remix_lights()
+{
+	// the stage byte: the arcade's order (the 1P game's fights, and the ending's stages, in this order; 0 the attract
+	// intro's, 69 the boot's: the other light)
+	enum { STAGE_JACKY = 1, STAGE_JEFFRY, STAGE_SARAH, STAGE_KAGE, STAGE_PAI, STAGE_WOLF, STAGE_LAU, STAGE_AKIRA, STAGE_DURAL };
+	// (Jacky's mockup is the play.vfs match's frame 3301, whose packets are gone: the turn there taken as the ladder's
+	// fight on the beach has it at the round's start, frame 1850 of ref/scratch/lighting/build/lad3)
+	static constexpr float JACKY_YAW = 33.53f;
+	struct row { int stage; float vx, vy, vz, yaw; float ambient, diffuse; bool pulse; };
+	// stage (0x0609EA91), the mockup's light in view space, the floor's turn at its picture (degrees), the levels
+	static const row rows[] = {
+		{ STAGE_AKIRA, -0.818f, 0.349f, -0.457f, 31.93f, 0.62f, 0.50f, false },    // dusk clouds: VF1's dusk, 20 degrees up
+		{ STAGE_PAI, -0.282f, 0.941f, -0.188f, 33.53f, 0.75f, 0.38f, false },      // karst: VF1's karst, 64-70 up
+		{ STAGE_LAU, -0.066f, 0.996f, -0.066f, 34.03f, 0.75f, 0.38f, false },      // desert: VF1's desert, 85 up
+		{ STAGE_WOLF, -0.815f, 0.349f, -0.463f, 34.89f, 0.62f, 0.50f, false },     // sunset: VF1's sunset, 20 up
+		{ STAGE_JEFFRY, -0.566f, 0.662f, -0.491f, 20.77f, 0.75f, 0.38f, false },   // canyon: VF1's canyon, 41-45 up
+		{ STAGE_KAGE, -0.566f, 0.707f, -0.424f, 30.71f, 0.75f, 0.38f, false },     // lake: VF1's lake, 45 up
+		{ STAGE_SARAH, 0.25f, -0.9f, -0.35f, 27.43f, 0.40f, 0.80f, true },         // night city: VF1's, from below, pulsing
+		{ STAGE_JACKY, -0.385f, 0.881f, -0.275f, JACKY_YAW, 0.75f, 0.38f, false }, // beach: VF1's beach, 62 up
+		{ STAGE_DURAL, -0.818f, 0.349f, -0.457f, 33.47f, 0.62f, 0.50f, false },    // (VF1 has none: Akira's dusk)
+	};
+	light_set s;
+	for (const row &r : rows)
+	{
+		if (s.stages.size() <= size_t(r.stage)) s.stages.resize(size_t(r.stage) + 1);
+		light_scene &l = s.stages[size_t(r.stage)];
+		// world from view: the inverse of impl::light_of's turn
+		const double y = r.yaw * 0.017453292519943295, cs = std::cos(y), sn = std::sin(y);
+		l.world = true;
+		l.dir[0] = float(cs * r.vx - sn * r.vz);
+		l.dir[1] = r.vy;
+		l.dir[2] = float(sn * r.vx + cs * r.vz);
+		l.ambient = r.ambient; l.diffuse = r.diffuse; l.pulse = r.pulse;
+	}
+	// elsewhere (no floor: the select screen; no stage): daylight from above, left and in front, fixed to the camera
+	s.other = light_scene{};
+	return s;
+}
+
+void gpu_renderer::set_lighting(int mode, const light_set &lights)
+{
+	m->light_mode = std::clamp(mode, 0, 2);
+	m->lights = lights;
+	m->v2.lighting = m->light_mode > 0;
+}
+int gpu_renderer::lighting() const { return m->light_mode; }
+gpu_renderer::light_now gpu_renderer::light_at(const frame_packet &p, double g) const { return m->light_of(impl::camera_of(p), g); }
 bool gpu_renderer::backdrop_filter() const { return m->v2.backdrop_smooth; }
 bool gpu_renderer::use_3d() const { return m->v1.use_3d(); }
 void gpu_renderer::set_wings(int variant) { m->v2.wing_variant = std::clamp(variant, -1, 3); }
@@ -901,9 +1041,12 @@ std::vector<std::string> gpu_renderer::unported() const
 	return u;
 }
 
-void gpu_renderer::apply(const frame_packet &p, bool compose)
+void gpu_renderer::apply(const frame_packet &p_in, bool compose)
 {
 	impl &I = *m;
+	// the floor as one plane (set_floor_plane) with the 3D: VF Remix's ring-edge strips snapped onto the floor's own
+	// edge (vdp2_draw.h, snap_ring_edges), in a copy kept till the next packet (its events are pointed at)
+	const frame_packet &p = I.v2.floor_plane && I.v1.use_3d() && I.pending_scale > 1 && snap_ring_edges(p_in, I.quirks, I.snapped) ? I.snapped : p_in;
 	const auto t0 = clk::now();
 	I.last = timing{};
 	// a new scale starts the framebuffers over at the next packet that erases one (as stv::renderer)
@@ -927,6 +1070,7 @@ void gpu_renderer::apply(const frame_packet &p, bool compose)
 	std::vector<op> ops;
 	ops.reserve(p.vdp1.size());
 	size_t nl = 0;
+	I.light_lists(I.camera_of(p), double(p.frame));   // (Lighting: the lists drawn in p are lit by p's camera)
 	for (auto &e : p.vdp1)
 	{
 		if (e.kind == vdp1_event::erase)
@@ -1099,7 +1243,17 @@ bool gpu_renderer::compose_smooth(double g, const std::vector<const frame_packet
 	if (ra && rb) { I.v2.glide_from = ra; I.v2.glide_to = rb; I.v2.glide_t = t; I.v2.glide = &I.glide; }
 	if (info) info->rotation = ra && rb && t > 0 && t < 1;
 
-	// cur's lists as blended, drawn into a framebuffer of their own
+	// cur's lists as blended, drawn into a framebuffer of their own; lit for this picture (Lighting: the camera's turn
+	// blended as the 3D is, the pulse at g)
+	{
+		impl::camera c = cur.c.cam;
+		if (c.floor && prev.c.cam.floor && t < 1)
+		{
+			const double d = std::remainder(cur.c.cam.yaw - prev.c.cam.yaw, 6.283185307179586);
+			c.yaw = cur.c.cam.yaw - d * (1 - t);
+		}
+		I.light_lists(c, g);
+	}
 	I.v1.set_widen(I.sown->wl, I.sown->wr, I.sown->edge);
 	if (I.slists.size() < I.sevents.size()) I.slists.resize(I.sevents.size());
 	if (I.slb.size() < I.sevents.size()) I.slb.resize(I.sevents.size());

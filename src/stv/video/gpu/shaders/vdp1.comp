@@ -210,6 +210,12 @@ void p3d_row(int y, int c0, int c1)
 				const float c = (a[t + 3 + k] * px + b[t + 3 + k]) * rw + 0.5;
 				g |= uint(clamp(floor(c), 0.0, 31.0)) << (k * 5);
 			}
+		else if ((C.flags & V1F_LIT) != 0u)
+		{
+			// Lighting (gpu_shared.h): the brightness, the first Gouraud plane (64 = 1.0)
+			const float c = (a[t + 3] * px + b[t + 3]) * rw + 0.5;
+			g = uint(clamp(floor(c), 1.0, 127.0));
+		}
 		p3d_pixel(x, y, tu, tv, g, uv, duv, edge);
 	}
 }
@@ -764,6 +770,8 @@ void hw_plot(int x, int y, uint pix, gourauder g)
 			const uint old = get(cell);
 			if ((old & 0xffu) == 0u || (old & 0x100u) != 0u) put(cell, (pix & 0xffu) | 0x100u);
 		}
+		else if ((C.flags & V1F_LIT) != 0u)   // (Lighting: its brightness, a 3D row's plane or a VDP1 quad's own)
+			put(cell, (pix & 0xffu) | ((C.kind == V1K_P3D ? g.g : C.pad1) & 0x7fu) << 9);
 		else put(cell, pix & 0xffu);
 		return;
 	}
