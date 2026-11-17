@@ -725,6 +725,8 @@ struct gpu_renderer::impl
 			std::unordered_map<uint64_t, const moved *> at;
 			for (const moved &m : moves) at.emplace(pt(m.x, m.y), &m);
 			std::vector<vdp1_cmd3d *> alone;   // (joined to none, in order)
+			std::vector<moved> placed;         // (the joined ones' corners: where cur has them, and their move)
+			placed.reserve(256);
 			size_t di = 0;
 			for (auto &e : sevents)
 				for (auto &k : e.cmds3d)
@@ -759,6 +761,7 @@ struct gpu_renderer::impl
 					for (int j = 0; j < 4; j++)
 					{
 						const moved &m = mv[j] ? *mv[j] : mean;
+						placed.push_back(moved{ k.x[j], k.y[j], k.w[j], m.dx, m.dy, m.wr });
 						k.x[j] += m.dx; k.y[j] += m.dy; k.w[j] *= m.wr;
 					}
 				}
@@ -776,6 +779,19 @@ struct gpu_renderer::impl
 					if (!fresh) group[root(i)] = root(it->second);
 				}
 			std::unordered_map<size_t, std::pair<float, const moved *>> best;   // (group: the nearest blended corner)
+			// A group sharing a corner with a polygon placed above is part of that polygon's model (a shoe whose upper
+			// shares a corner with the blended ankle, its sole only with the upper: the whole shoe moving over 64 dots in
+			// the update, so none of it blended). It takes that polygon's move at the shared corner; by the nearest
+			// blended corner it went with whatever was near it instead, the sole with Akira's toes and the upper with
+			// Jacky's ankle, the shoe stretched into a strip between them (VF Remix's match, clip v6 pictures 374-375)
+			std::unordered_map<uint64_t, const moved *> placed_at;
+			for (const moved &m : placed) placed_at.emplace(pt(m.x, m.y), &m);
+			for (size_t i = 0; i < alone.size(); i++)
+				for (int j = 0; j < 4; j++)
+				{
+					auto it = placed_at.find(pt(alone[i]->x[j], alone[i]->y[j]));
+					if (it != placed_at.end()) best.emplace(root(i), std::make_pair(-1.0f, it->second));
+				}
 			for (size_t i = 0; i < alone.size(); i++)
 			{
 				const vdp1_cmd3d &k = *alone[i];
