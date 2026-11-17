@@ -15,6 +15,9 @@ using St = sh2::sh_common_execution::internal_sh2_state;
 
 uint32_t test_bus::dev(uint32_t a, int size, bool write, uint32_t v)
 {
+	// the SH7604's FTCSR read as a byte: as on the chip, a read that changes nothing and a value that holds within
+	// a slice (the wait loops count on it: sh2_rec.h, Rec::Spin), so neither counted nor logged here
+	if (!write && a == 0xFFFFFE11u && size == 1) return (a * 0x9E3779B1u) >> 24;
 	if (!write) {
 		uint32_t x = a * 0x9E3779B1u ^ (n * 0x85EBCA6Bu + 0x165667B1u);
 		x ^= x >> 15;

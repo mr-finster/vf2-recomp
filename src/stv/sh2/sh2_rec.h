@@ -79,6 +79,31 @@ public:
 
 	size_t instructions = 0, mismatched = 0;
 	uint8_t off = 1;                   // nonzero while the native code may not run
+
+	// Wait loops, skipped exactly (VF2's and VF3's spin loops; docs/step5-recomp.md): a few instructions run again
+	// and again until something outside the CPU changes what they read. Within a slice nothing but the running CPU
+	// changes memory (the other CPU, the 68000, DMA and the devices' timers run between slices), so once a whole
+	// round has run since the native code was entered, each later round in the slice does the same as the one
+	// before: the same registers and T, the same values stored, and the counters it keeps in memory one step
+	// further. The rounds that can't reach the slice's end are skipped, their cycles taken and their counters
+	// stepped, and the last ones run as they would have.
+	struct Spin
+	{
+		struct Load { int8_t base, index; int32_t disp; uint8_t size; };   // read in the round from register(s): base -1 GBR; index 0: + R0, -1 none
+		struct Fixed { uint32_t a; uint8_t size; uint32_t v; };            // a PC-relative constant the round's analysis took (checked: it's data, not code)
+		struct Count { uint32_t a; int32_t step; uint8_t size; };          // a counter in WRAM-H the round steps
+		uint32_t head = 0, exit = 0, skip = 0;   // the first instruction; the BT or BF that leaves the loop when not taken; where the skip is made
+		int cost = 0;                  // the cycles a round takes
+		uint64_t calls = 0, skipped = 0;   // (STV_REC_STATS)
+		uint64_t ran = 0;              // the entry (gen) in which the code last ran the loop's first instruction, or 0 once it left
+		std::vector<Load> loads;
+		std::vector<Fixed> fixed;
+		std::vector<Count> counts;
+		std::vector<std::pair<uint32_t, uint8_t>> stored;   // WRAM-H offsets and sizes the round stores to
+	};
+	std::vector<Spin> spins;
+	uint64_t gen = 0;                  // native code entries (a round counts once the loop's first instruction ran in this one)
+	uint64_t spin_skips = 0, spin_cycles = 0, spin_calls = 0;   // (STV_REC_STATS)
 	std::vector<uint8_t> codemap;      // per halfword of WRAM-H: compiled (two guard entries at the end)
 	std::vector<uint16_t> compiled;    // per halfword: the opcode it was made from
 	std::vector<uint8_t> bad;          // per halfword: compiled, and RAM differs now
