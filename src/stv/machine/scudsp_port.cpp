@@ -13,9 +13,9 @@ struct scudsp_impl : scudsp_cpu_device, scudsp_port
 		out_irq_callback().set([this](int state) { if (out_irq) out_irq(state); });
 		in_dma_callback().set([this](offs_t offset, u16 mem_mask) -> u16 { return in_dma ? in_dma(offset, mem_mask) : 0; });
 		out_dma_callback().set([this](offs_t offset, u16 data, u16 mem_mask) { if (out_dma) out_dma(offset, data, mem_mask); });
-		on_instruction = [this](offs_t) { instructions++; };
 	}
 	emu::exec_device &exec() override { return *this; }
+	uint64_t instructions() const override { return instructions_run; }
 	void start_device() override { start(); }
 	uint32_t program_control_r() override { return scudsp_cpu_device::program_control_r(); }
 	void program_control_w(uint32_t data, uint32_t mem_mask) override

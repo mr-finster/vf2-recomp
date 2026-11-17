@@ -26,7 +26,8 @@ struct scudsp_port
 	std::function<uint16_t(uint32_t, uint16_t)> in_dma;
 	std::function<void(uint32_t, uint16_t, uint16_t)> out_dma;
 	// counts, for reports
-	uint64_t program_starts = 0, instructions = 0;
+	uint64_t program_starts = 0;
+	virtual uint64_t instructions() const = 0;
 };
 
 std::unique_ptr<scudsp_port> make_scudsp();

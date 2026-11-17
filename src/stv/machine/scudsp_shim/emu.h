@@ -123,6 +123,7 @@ public:
 	void start() { device_start(); }
 	void execute_reset() override { device_reset(); }   // device().reset() when RESET is released
 	std::function<void(offs_t)> on_instruction;          // the debugger's hook, for traces
+	uint64_t instructions_run = 0;                       // (counted here: a call each instruction cost more than the DSP's work)
 protected:
 	virtual void device_start() {}
 	virtual void device_reset() {}
@@ -132,7 +133,7 @@ protected:
 	virtual std::unique_ptr<util::disasm_interface> create_disassembler() { return nullptr; }
 	address_space &space(int n) { return n == AS_DATA ? m_data_space : m_program_space; }
 	void set_icountptr(int &icount) { m_icountptr = &icount; }
-	void debugger_instruction_hook(offs_t pc) { if (on_instruction) on_instruction(pc); }
+	void debugger_instruction_hook(offs_t pc) { instructions_run++; if (on_instruction) on_instruction(pc); }
 	template <typename T> device_state_entry &state_add(int, const char *, T &) { return m_state; }
 private:
 	address_space m_program_space, m_data_space;
