@@ -472,6 +472,9 @@ private:
 			// (with 3D models Crisp, as their 3D: a strip or polygon the game's projection throws across the screen, a corner
 			// past the camera, left out; Arcade keeps every command as the board drew it. gpu_render.h, set_hide_thrown)
 			m_gpu->set_hide_thrown(m_pic.use_3d);
+			// (and with them, smooth motion's floor from the frames the 3D was drawn in, not shown in: VF Remix's ring top
+			// stays on its own sides between updates; above 1x. gpu_render.h, set_floor_with_3d)
+			m_gpu->set_floor_with_3d(m_pic.use_3d);
 			if (m_gpu->smooth() != m_pic.smooth) {
 				m_gpu->set_smooth(m_pic.smooth);
 				m_recent.clear();

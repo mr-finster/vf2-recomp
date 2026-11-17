@@ -51,6 +51,10 @@ public:
 	// a jump; null (the default): the packet's own values
 	const frame_packet *mix_from = nullptr, *mix_to = nullptr;
 	double mix_t = 0;
+	// the floor's own pair, when it differs (gpu_render.cpp compose_smooth: the packets the two updates' lists were drawn
+	// in): the rotation planes' tables blended between these instead, t from 0 (at 0, floor_from's own)
+	const frame_packet *floor_from = nullptr, *floor_to = nullptr;
+	double floor_t = 0;
 	// The backdrop's glide (gpu_vdp2.cpp: mix_nbg_scroll): a scroll that moves in small steps with stills between them
 	// is drawn moving on through the stills, each step spread over the time the one before it took (6 frames at most).
 	// What it carries from picture to picture, per NBG and direction; kept with smooth motion's other state

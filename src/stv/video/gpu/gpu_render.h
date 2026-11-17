@@ -77,6 +77,13 @@ public:
 	// three at x -589..-511). Off, the default: every command drawn, as the board does (docs/step4-picture.md)
 	void set_hide_thrown(bool on);
 	bool hide_thrown() const;
+	// Smooth motion's floor with its 3D: the rotation planes (VF Remix's ring top) drawn from the frames the 3D's lists
+	// were drawn in, not shown in. The game writes the floor's table as it draws the list, and VDP2 uses it at once
+	// while VDP1 shows the list from its next swap, so the board's floor runs an update ahead of the 3D made with it;
+	// blended between updates the ring's top slid along its own sides (VDP1 strips), up to 5 dots at 3x, a wobble.
+	// Above 1x, with smooth motion only. Off, the default: the floor of the frame shown, as the board (compose_smooth)
+	void set_floor_with_3d(bool on);
+	bool floor_with_3d() const;
 
 	// stv::renderer::apply: replay p's VDP1 operations, then compose the picture VDP2 shows (compose = false: a
 	// player behind skips the composition). The GPU's work is submitted, not waited for (but see set_wait).

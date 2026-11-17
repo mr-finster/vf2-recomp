@@ -61,7 +61,7 @@ struct gpu_renderer::impl
 	// the blends VDP1's 3D asks VDP2's post pass for (gpu_shared.h: anti-aliased nearest, edge anti-aliasing): an aux
 	// word beside each framebuffer word (2: the in-between pictures' framebuffer), as many as the framebuffer mode in
 	// use has (made when first needed, cleared when made); a small stand-in to bind when there are none
-	bool sharp = false, edge_aa = false, aux_clear = false, hide_thrown = false;
+	bool sharp = false, edge_aa = false, aux_clear = false, hide_thrown = false, floor_with_3d = false;
 	buf aux[3], rw_dummy;
 	uint32_t aux_cells = 0;                   // the aux words each of aux[] has
 	buf pic_b;                                // the composed picture again, for the post pass
@@ -120,7 +120,7 @@ struct gpu_renderer::impl
 	// smooth motion: what each framebuffer holds (its erase and the lists drawn since, which can be drawn again), and
 	// the pictures VDP1 has shown, a game update each (a list showing the same 3D as the one before is the same update),
 	// and the backdrop's glide carried from picture to picture (gpu_vdp2's scroll_glide)
-	struct content { bool base = false; v1erase erase{}; int wl = 0, wr = 0, edge = 0; std::vector<vdp1_event> draws; uint64_t id = 0; };
+	struct content { bool base = false; v1erase erase{}; int wl = 0, wr = 0, edge = 0; std::vector<vdp1_event> draws; uint64_t id = 0, drawn = 0; };   // drawn: the packet its last list was drawn in
 	struct update { uint64_t start = 0; content c; };
 	bool smooth = false;
 	content fbc[2];
@@ -604,6 +604,7 @@ struct gpu_renderer::impl
 				content &c = fbc[e.fb & 1];
 				c.draws.push_back(e);
 				c.id = ++content_ids;
+				c.drawn = p.frame;
 			}
 		}
 		const content &shown = fbc[p.vdp1_display & 1];
@@ -875,6 +876,8 @@ void gpu_renderer::set_smooth_shadows(bool on) { m->v1.set_smooth_shadows(on); m
 bool gpu_renderer::smooth_shadows() const { return m->v2.smooth_shadows; }
 void gpu_renderer::set_hide_thrown(bool on) { m->hide_thrown = on; m->v1.set_hide_thrown(on); }
 bool gpu_renderer::hide_thrown() const { return m->hide_thrown; }
+void gpu_renderer::set_floor_with_3d(bool on) { m->floor_with_3d = on; }
+bool gpu_renderer::floor_with_3d() const { return m->floor_with_3d; }
 bool gpu_renderer::backdrop_filter() const { return m->v2.backdrop_smooth; }
 bool gpu_renderer::use_3d() const { return m->v1.use_3d(); }
 void gpu_renderer::set_wings(int variant) { m->v2.wing_variant = std::clamp(variant, -1, 3); }
@@ -1073,7 +1076,23 @@ bool gpu_renderer::compose_smooth(double g, const std::vector<const frame_packet
 			if (q && q->frame == prev.start) ra = q;
 			if (q && q->frame == cur.start) rb = q;
 		}
+	// The floor (the rotation planes) from the packets the two lists were drawn in, not shown in. The game writes the
+	// floor's table in the frame it draws the 3D's list; VDP2 takes the table at once and VDP1 shows the list only from
+	// its next buffer swap, so in the arcade's pictures the floor is an update ahead of the 3D it was made with (VF
+	// Remix: the ring's top one update ahead of the ring's own sides). The two step together there and it shows only
+	// when the camera changes speed; blended over every picture it showed as the top sliding along the sides, back and
+	// forth, a wobble of up to 5 dots at 3x (docs/step4-picture.md). Paired with its own 3D they move as one. The
+	// backdrop's scroll (NBGs) stays as it was: the scenery is meant to follow the camera on its own (parallax)
+	// (set_floor_with_3d; above 1x only, as Shadows Smooth: 1x keeps the arcade's picture)
+	const frame_packet *fa = nullptr, *fb = nullptr;
+	if (I.floor_with_3d && I.v1.scale() > 1 && ra && rb && prev.c.drawn && cur.c.drawn)
+		for (const frame_packet *q : recent)
+		{
+			if (q && q->frame == prev.c.drawn) fa = q;
+			if (q && q->frame == cur.c.drawn) fb = q;
+		}
 	if (ra && rb && t > 0 && t < 1) { I.v2.mix_from = ra; I.v2.mix_to = rb; I.v2.mix_t = t; }
+	if (fa && fb && t < 1) { I.v2.floor_from = fa; I.v2.floor_to = fb; I.v2.floor_t = std::max(t, 1e-9); }
 	if (ra && rb) { I.v2.glide_from = ra; I.v2.glide_to = rb; I.v2.glide_t = t; I.v2.glide = &I.glide; }
 	if (info) info->rotation = ra && rb && t > 0 && t < 1;
 
@@ -1087,6 +1106,7 @@ bool gpu_renderer::compose_smooth(double g, const std::vector<const frame_packet
 	I.v1.set_widen(I.widen_l, I.widen_r, I.widen_edge);
 	const bool set_up = I.compose_setup(*vp);
 	I.v2.mix_from = I.v2.mix_to = nullptr;
+	I.v2.floor_from = I.v2.floor_to = nullptr;
 	I.v2.glide_from = I.v2.glide_to = nullptr;
 	I.v2.glide = nullptr;
 	if (!set_up) return false;

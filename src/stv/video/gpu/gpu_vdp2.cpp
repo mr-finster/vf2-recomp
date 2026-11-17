@@ -1136,6 +1136,7 @@ bool gpu_vdp2::setup(const frame_packet &p, int n, const mame_quirks &q, frame_d
 	f.vram = m_vram.data();
 	f.cram = m_cram.data();
 	f.rot_from = mix_from; f.rot_to = mix_to; f.rot_t = mix_t;
+	if (floor_from && floor_to) { f.rot_from = floor_from; f.rot_to = floor_to; f.rot_t = floor_t; }
 	f.n = n;
 	f.hw_mix = !q.painter_order;
 	const int fb_which = p.vdp1_display & 1;
