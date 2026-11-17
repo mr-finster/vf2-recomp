@@ -757,6 +757,13 @@ void hw_plot(int x, int y, uint pix, gourauder g)
 	if (P.bpp8 != 0)
 	{
 		if ((hm & V1H_MSB_ON) != 0u) { if ((nx & 1) == 0) put(cell, get(cell) | 0x80u); }
+		else if ((C.flags & V1F_SOFT_SHADOW) != 0u)
+		{
+			// Shadows Smooth: a disc leaves a pixel already drawn this list alone (a fighter's, before it in the list),
+			// as VF1's leaves a fighter; else it is marked
+			const uint old = get(cell);
+			if ((old & 0xffu) == 0u || (old & 0x100u) != 0u) put(cell, (pix & 0xffu) | 0x100u);
+		}
 		else put(cell, pix & 0xffu);
 		return;
 	}

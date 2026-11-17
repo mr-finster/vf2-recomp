@@ -52,6 +52,16 @@
 #define V1F_CUTS 0x0100u       // 3D: end codes cut its texture rows (cuts from prim.cut0, a texture row each)
 #define V1F_SHARP 0x0200u      // 3D, hardware path: its texels' edges anti-aliased (aux word, below)
 #define V1F_EDGE 0x0400u       // 3D, hardware path: its outer edges anti-aliased (aux word, below)
+#define V1F_SOFT_SHADOW 0x0800u // hardware path, 8-bit framebuffer: a shadow (a flat silhouette in one colour, below),
+                               // its pixels marked with bit 8 of the framebuffer word, which an 8-bit pixel leaves free
+
+// Shadows, Smooth (VF1 Recomp's Display > Shadows: Smooth, above 1x): VF Remix and VF Kids draw a fighter's shadow as
+// flattened discs on the floor, distorted sprites in a 16-colour bank whose texels are all see-through or one colour,
+// first in the list (the fighters drawn over them). VDP2 shows that colour, black, solid. Marked (V1F_SOFT_SHADOW),
+// such a dot instead halves what is under it once (a VDP2 normal shadow, whatever SDCTL says) when its colour is
+// black: discs over discs are one word, so the floor is halved once, and a fighter drawn over them is left alone. A
+// disc the game draws after a fighter's polygon (now and then: one on a fighter's arm, black there in the arcade's
+// picture) leaves the pixels that polygon drew: such discs get a dispatch of their own, after it.
 
 // A 3D primitive's pixel can ask VDP2 to blend it with the picture's neighbouring dots, after the composition (VDP1's
 // pixels are palette words: the colours are VDP2's): anti-aliased nearest ("sharp", V1F_SHARP: across a texel edge,
@@ -220,6 +230,8 @@ struct v2sprite
 	int color_mode, interlace_fb, double_x, fb_which;
 	uint win;
 	int fb_stride, fb_lines, fb_cap;      // the displayed framebuffer's fine line length and count; its margin (native)
+	int soft_shadow;                      // 1: Shadows Smooth (V1F_SOFT_SHADOW): bit 8 of the (8-bit) framebuffer's word
+	                                      // taken off the dot, and a marked black dot halves what is under it
 };
 
 struct v2frame

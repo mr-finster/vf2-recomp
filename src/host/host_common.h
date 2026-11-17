@@ -419,6 +419,8 @@ struct settings
 	bool crisp_3d = true;   // (Kids) Display > 3D models: Crisp, from the game's own 3D (perspective-correct,
 	                        // sub-pixel); off (Arcade), each polygon as the ST-V's VDP1 drew it. (Smooth motion: smooth_motion)
 	bool sharp_texels = true;   // (Kids) Display > Quality > Texels: Smooth, their edges anti-aliased; or Arcade
+	bool arcade_shadows = false;   // (Kids) Display > Quality > Shadows, VF1 Recomp's: Smooth (above 1x the fighters' shadows
+	                               // halve the floor under them, the fighters left alone); or Arcade (solid, the board's)
 	int kids_window_scale = -1;   // (Kids) Display > Window size in Kids' own 448 lines (window_scale is VF2's 384); -1 none yet
 
 	void load(const std::string &path)
@@ -522,6 +524,7 @@ struct settings
 		flag("crisp_3d", crisp_3d);
 		num("kids_window_scale", kids_window_scale, 0, 16);
 		flag("sharp_texels", sharp_texels);
+		flag("arcade_shadows", arcade_shadows);
 		flag("random_opponents", random_cpu);
 		num("infinite_energy", infinite_energy, 0, 3);
 		flag("one_hit_ko", one_hit_ko);
@@ -653,6 +656,7 @@ struct settings
 		if (!crisp_3d) fprintf(f, "crisp_3d = 0\n");
 		if (kids_window_scale >= 0) fprintf(f, "kids_window_scale = %d\n", kids_window_scale);
 		if (!sharp_texels) fprintf(f, "sharp_texels = 0\n");
+		if (arcade_shadows) fprintf(f, "arcade_shadows = 1\n");
 		fprintf(f, "online_name = %s\nonline_delay = %d\nonline_connection = %d\nonline_port = %d\n", online.name.c_str(), online.delay,
 				online.show_connection, online.port);
 		if (!online.address.empty()) fprintf(f, "online_address = %s\n", online.address.c_str());

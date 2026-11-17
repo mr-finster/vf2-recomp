@@ -20,8 +20,8 @@
 // log as they change), VF2_TEST_FAST=1 (flat out, the sound only to VF2_TEST_WAV), VF2_INTERP=1 (as --interp: the SH-2s on the interpreter), VF2_TEST_RESET_AT=f (F3 at frame
 // f), VF2_TEST_KEYS="x@f,..." (keys held 8 frames from frame f: the players' controls, not the hotkeys), VF2_WINDOW=WxH
 // (the window's size), VF2_TEST_SAVES=1 (a test run saves its settings and NVRAM), VF2_TEST_ADD_KIDS (main.cpp's:
-// Add Virtua Fighter Kids' picker), VF2_KIDS_3D, VF2_KIDS_SMOOTH, VF2_KIDS_AA, VF2_KIDS_SHARP (=0 or 1: 3D models,
-// smooth motion, antialiasing, texels for the run), VF2_KIDS_TRACE=file (a line a pass: what was drawn for when),
+// Add Virtua Fighter Kids' picker), VF2_KIDS_3D, VF2_KIDS_SMOOTH, VF2_KIDS_AA, VF2_KIDS_SHARP, VF2_KIDS_ARCADE_SHADOWS
+// (=0 or 1: 3D models, smooth motion, antialiasing, texels, shadows Arcade for the run), VF2_KIDS_TRACE=file (a line a pass: what was drawn for when),
 // VF2_PERF=1 (F9's timings on from the start), VF2_3D=cpu|gpu|auto (3D renderer for the run), VF2_KIDS_CHECK_WRONG=1
 // (the GPU's self-check taken as wrong). VF2's names work too: VF2_RESET_AT for VF2_TEST_RESET_AT, VF2_PACE_LOG for
 // VF2_KIDS_FPS.
@@ -454,11 +454,13 @@ int run(const start &s)
 	if (const char *v = getenv("VF2_KIDS_SMOOTH")) cfg.smooth = atoi(v) != 0;
 	if (const char *v = getenv("VF2_KIDS_AA")) cfg.aa = atoi(v) != 0 ? 0 : 1;
 	if (const char *v = getenv("VF2_KIDS_SHARP")) cfg.sharp_texels = atoi(v) != 0;
+	if (const char *v = getenv("VF2_KIDS_ARCADE_SHADOWS")) cfg.arcade_shadows = atoi(v) != 0;
 	pic.use_3d = cfg.crisp_3d;
 	pic.smooth = cfg.smooth;
 	pic.edge_aa = cfg.aa == 0;   // (VF2's Antialiasing: Low, 0, the edges smoothed; its 2x and 3x, drawn larger, are the render scale here: off)
 	pic.sharp = cfg.sharp_texels;
 	pic.backdrop_filter = cfg.smooth_bg;   // (Display > Quality > Background filter, VF2's setting)
+	pic.arcade_shadows = cfg.arcade_shadows;   // (Display > Quality > Shadows, VF1's setting: Smooth by default)
 	// The ST-V renderer's start-up self-check, VF2's Auto renderer's (its made-up test scene, no game data, on a fresh
 	// GPU renderer and the CPU's, compared): a difference, an error or no GPU, the picture on the CPU for the run (Auto
 	// or GPU: as VF2's, the setting kept, the row saying so). The crash marker is down already, so a driver that closes
@@ -1063,9 +1065,9 @@ int run(const start &s)
 		if (const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(win))) hz = dm->refresh_rate;
 		const bool on_gpu = b->cpu_picture(cw, ch) == nullptr;
 		fprintf(stderr, "render state (%s): %dx%s, %s %.2f:1, the picture on the %s, 3D models %s, antialiasing %s, texels %s, smooth motion %s, backdrop %s, "
-		        "background filter %s, frame limit %d, screen filter %d, vsync %d, screen %.2f Hz, window %d x %d\n", why, cfg.scale, on_gpu ? "" : " (the CPU's: 2x at most)",
+		        "background filter %s, shadows %s, frame limit %d, screen filter %d, vsync %d, screen %.2f Hz, window %d x %d\n", why, cfg.scale, on_gpu ? "" : " (the CPU's: 2x at most)",
 		        aspect_i ? ASPECT_NAMES[aspect_i] : "fit", pic.aspect, on_gpu ? "GPU" : "CPU", pic.use_3d ? "crisp" : "arcade", pic.edge_aa ? "low" : "off",
-		        pic.sharp ? "smooth" : "arcade", on_gpu && pic.smooth ? "on" : "off", cfg.backdrop_turns ? "turns" : "arcade", pic.backdrop_filter ? "smooth" : "off", cfg.frame_limit, cfg.filter, vsync, hz, pw, ph);
+		        pic.sharp ? "smooth" : "arcade", on_gpu && pic.smooth ? "on" : "off", cfg.backdrop_turns ? "turns" : "arcade", pic.backdrop_filter ? "smooth" : "off", pic.arcade_shadows ? "arcade" : "smooth", cfg.frame_limit, cfg.filter, vsync, hz, pw, ph);
 	};
 	auto set_scale = [&](int v) { cfg.scale = std::clamp(v, 1, MAX_SCALE); cfg_dirty = true; pic.scale = cfg.scale; b->set_picture(pic); retitle(); log_state("the render scale"); };
 	retitle();
@@ -1073,6 +1075,7 @@ int run(const start &s)
 	auto set_edge_aa = [&](bool on) { cfg.aa = on ? 0 : 1; pic.edge_aa = on; cfg_dirty = true; b->set_picture(pic); log_state("antialiasing"); };
 	auto set_sharp = [&](bool on) { cfg.sharp_texels = pic.sharp = on; cfg_dirty = true; b->set_picture(pic); log_state("texels"); };
 	auto set_bg_filter = [&](bool on) { cfg.smooth_bg = pic.backdrop_filter = on; cfg_dirty = true; b->set_picture(pic); log_state("background filter"); };
+	auto set_arcade_shadows = [&](bool on) { cfg.arcade_shadows = pic.arcade_shadows = on; cfg_dirty = true; b->set_picture(pic); log_state("shadows"); };
 	auto set_smooth = [&](bool on) { cfg.smooth = pic.smooth = on; cfg_dirty = true; b->set_picture(pic); log_state("smooth motion"); };
 	auto set_shape = [&](int v) {
 		aspect_i = cfg.aspect = (v % N_ASPECTS + N_ASPECTS) % N_ASPECTS; cfg_dirty = true;
@@ -1192,6 +1195,9 @@ int run(const start &s)
 		p.items.push_back({ tr::D_BG_FILTER, tr::D_BG_FILTER_HELP,   // (VF2's row, its place: before Smooth motion)
 			[&] { return gpu_picture() ? std::string(cfg.smooth_bg ? tr::D_SMOOTH : tr::OFF) : std::string(tr::D_NOT_WITH_RENDERER); },
 			[&](int) { set_bg_filter(!cfg.smooth_bg); } });
+		p.items.push_back({ tr::D_SHADOWS, tr::D_SHADOWS_HELP,   // (VF1's row and place: after the background filter)
+			[&] { return gpu_picture() ? std::string(cfg.arcade_shadows ? tr::D_SHADOWS_ARCADE : tr::D_SMOOTH) : std::string(tr::D_NOT_WITH_RENDERER); },
+			[&](int) { set_arcade_shadows(!cfg.arcade_shadows); } });
 		p.items.push_back({ tr::D_SMOOTH_MOTION, tr::KD_SMOOTH_HELP,
 			[&] { return gpu_picture() ? on_off(cfg.smooth) : std::string(tr::D_NOT_WITH_RENDERER); },
 			[&](int) { set_smooth(!cfg.smooth); } });
@@ -1259,7 +1265,7 @@ int run(const start &s)
 				                : cfg.window_scale > 0 ? tr::fill(tr::D_SUM_WINDOW_N, { { "n", std::to_string(cfg.window_scale) } }) : std::string(tr::D_SUM_WINDOW) });
 			},
 			{}, [&] { menu.push(picture_page()); } });
-		p.items.push_back({ tr::D_QUALITY, listed({ tr::D_SCALE, tr::KD_3D, tr::D_AA, tr::D_RENDERER, tr::KD_TEXELS, tr::D_BG_FILTER, tr::D_SMOOTH_MOTION, tr::D_BACKDROP, tr::D_VSYNC, tr::D_FRAME_LIMIT }),
+		p.items.push_back({ tr::D_QUALITY, listed({ tr::D_SCALE, tr::KD_3D, tr::D_AA, tr::D_RENDERER, tr::KD_TEXELS, tr::D_BG_FILTER, tr::D_SHADOWS, tr::D_SMOOTH_MOTION, tr::D_BACKDROP, tr::D_VSYNC, tr::D_FRAME_LIMIT }),
 			[&] {
 				return listed({ tr::fill(tr::N_X, { { "n", std::to_string(cfg.scale) } }), gpu_picture() && cfg.crisp_3d ? std::string(tr::KD_3D_CRISP) : std::string(),
 				                gpu_picture() && cfg.aa == 0 ? tr::fill(tr::D_SUM_AA, { { "n", std::string(tr::D_AA_LOW) } }) : std::string(),

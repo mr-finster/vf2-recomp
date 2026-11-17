@@ -468,6 +468,7 @@ private:
 			m_gpu->set_sharp(m_pic.sharp);
 			m_gpu->set_edge_aa(m_pic.edge_aa);
 			m_gpu->set_backdrop_filter(m_pic.backdrop_filter);
+			m_gpu->set_smooth_shadows(!m_pic.arcade_shadows);
 			if (m_gpu->smooth() != m_pic.smooth) {
 				m_gpu->set_smooth(m_pic.smooth);
 				m_recent.clear();

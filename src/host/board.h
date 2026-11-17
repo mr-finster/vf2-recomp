@@ -72,6 +72,8 @@ struct picture_options
 	bool edge_aa = true;         // the 3D's outer edges smoothed after drawing (VF2's Antialiasing "Low"; off: as drawn)
 	bool backdrop_filter = false;   // VF2's Background filter "Smooth": the stage backdrops' dots smoothed and enlarged
 	                                // with straight lines between them (off: every dot as the hardware's)
+	bool arcade_shadows = false;    // VF1's Shadows: Arcade, the fighters' shadows solid black as the board draws them (off,
+	                                // VF1's default, Smooth: above 1x they halve the floor under them once, the fighters left alone)
 };
 
 class board

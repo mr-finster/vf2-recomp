@@ -64,6 +64,12 @@ public:
 	// stay sharp. Above 1x only (off, the default: every dot exactly as the hardware's)
 	void set_backdrop_filter(bool smooth);
 	bool backdrop_filter() const;
+	// Shadows, VF1 Recomp's Display > Shadows: Smooth (model1::set_arcade_shadows off): the fighters' shadows, which VF
+	// Remix and VF Kids draw as solid black discs flattened on the floor, instead halve the picture under them once, as
+	// a VDP2 shadow; the fighters, drawn over them, are left alone. Above 1x, VDP1's hardware path and an 8-bit
+	// framebuffer only (gpu_shared.h, V1F_SOFT_SHADOW). Off, the default: Arcade, as the board draws them
+	void set_smooth_shadows(bool on);
+	bool smooth_shadows() const;
 
 	// stv::renderer::apply: replay p's VDP1 operations, then compose the picture VDP2 shows (compose = false: a
 	// player behind skips the composition). The GPU's work is submitted, not waited for (but see set_wait).

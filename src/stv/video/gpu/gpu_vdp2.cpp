@@ -1483,6 +1483,8 @@ bool gpu_vdp2::setup(const frame_packet &p, int n, const mame_quirks &q, frame_d
 		F.spr.fb_lines = ((fbm == 3 ? 512 : 256) << (fb_die ? 1 : 0)) * n;
 		F.spr.fb_stride = ((fbm == 1 ? 1024 : 512) + fb_cap) * n;
 		F.spr.fb_cap = fb_cap;
+		// Shadows Smooth: the marks only VDP1's hardware path writes, into an 8-bit framebuffer read as bytes; above 1x
+		F.spr.soft_shadow = smooth_shadows && n > 1 && f.hw_mix && !q.quad_edge_walk && (fbm & 1) && (F.spr.type & 8) ? 1 : 0;
 	}
 	F.prin[0] = f.R(0x0f8) & 7; F.prin[1] = (f.R(0x0f8) >> 8) & 7; F.prin[2] = f.R(0x0fa) & 7; F.prin[3] = (f.R(0x0fa) >> 8) & 7;
 	F.r0pri = f.R(0x0fc) & 7;

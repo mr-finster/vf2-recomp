@@ -828,7 +828,7 @@ void gpu_renderer::reset()
 {
 	gpu_vdp2 fresh;   // (cached planes forgotten; the picture's shape and choices kept)
 	fresh.aspect = m->v2.aspect; fresh.fb_cap = m->v2.fb_cap; fresh.hud_layers = m->v2.hud_layers; fresh.wing_variant = m->v2.wing_variant;
-	fresh.sharp = m->v2.sharp; fresh.backdrop_smooth = m->v2.backdrop_smooth;
+	fresh.sharp = m->v2.sharp; fresh.backdrop_smooth = m->v2.backdrop_smooth; fresh.smooth_shadows = m->v2.smooth_shadows;
 	m->v2 = std::move(fresh);
 	m->scale_to(m->pending_scale);
 	m->fb_clear = true;
@@ -855,6 +855,8 @@ void gpu_renderer::set_edge_aa(bool on) { m->edge_aa = on; m->v1.set_edge_aa(on)
 bool gpu_renderer::edge_aa() const { return m->edge_aa; }
 bool gpu_renderer::sharp() const { return m->sharp; }
 void gpu_renderer::set_backdrop_filter(bool smooth) { m->v2.backdrop_smooth = smooth; }
+void gpu_renderer::set_smooth_shadows(bool on) { m->v1.set_smooth_shadows(on); m->v2.smooth_shadows = on; }
+bool gpu_renderer::smooth_shadows() const { return m->v2.smooth_shadows; }
 bool gpu_renderer::backdrop_filter() const { return m->v2.backdrop_smooth; }
 bool gpu_renderer::use_3d() const { return m->v1.use_3d(); }
 void gpu_renderer::set_wings(int variant) { m->v2.wing_variant = std::clamp(variant, -1, 3); }
