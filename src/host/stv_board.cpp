@@ -469,6 +469,9 @@ private:
 			m_gpu->set_edge_aa(m_pic.edge_aa);
 			m_gpu->set_backdrop_filter(m_pic.backdrop_filter);
 			m_gpu->set_smooth_shadows(!m_pic.arcade_shadows);
+			// (with 3D models Crisp, as their 3D: a strip or polygon the game's projection throws across the screen, a corner
+			// past the camera, left out; Arcade keeps every command as the board drew it. gpu_render.h, set_hide_thrown)
+			m_gpu->set_hide_thrown(m_pic.use_3d);
 			if (m_gpu->smooth() != m_pic.smooth) {
 				m_gpu->set_smooth(m_pic.smooth);
 				m_recent.clear();

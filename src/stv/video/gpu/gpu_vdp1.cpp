@@ -550,6 +550,36 @@ struct gpu_vdp1::builder
 
 	uint16_t vram_word(int32_t w) const { return be16(vram, uint32_t(w & 0x3ffff) * 2); }
 	static int32_t s13(uint16_t v) { return int32_t(uint32_t(v & 0x1fff) << 19) >> 19; }
+	// set_hide_thrown: one corner of a distorted sprite or polygon THROWN_DOTS or more from the other three's middle, and
+	// THROWN_RATIO times or more as far as those three lie apart, those three all different points (the command's own
+	// words, native dots). Over the six long reference runs and the 4K match, VF Remix and VF Kids: only the match's
+	// ring-edge strip (frame 3383). Real thin spikes reach 316 dots at most, and the longer ones (VF Kids' play-p0,
+	// frames 3600-3602, 608 dots, a close-up below the screen) are triangles, two of the other corners one point
+	static constexpr double THROWN_DOTS = 512, THROWN_RATIO = 8;
+	bool thrown() const
+	{
+		const uint16_t w[8] = { c.xa, c.ya, c.xb, c.yb, c.xc, c.yc, c.xd, c.yd };
+		double x[4], y[4];
+		for (int i = 0; i < 4; i++) { x[i] = s13(w[i * 2]); y[i] = s13(w[i * 2 + 1]); }
+		for (int j = 0; j < 4; j++)
+		{
+			double cx = 0, cy = 0, spread = 0;
+			for (int a = 0; a < 4; a++)
+			{
+				if (a == j) continue;
+				cx += x[a] / 3; cy += y[a] / 3;
+				for (int b = a + 1; b < 4; b++)
+					if (b != j) spread = std::max(spread, std::hypot(x[a] - x[b], y[a] - y[b]));
+			}
+			const double d = std::hypot(x[j] - cx, y[j] - cy);
+			bool distinct = true;
+			for (int a = 0; a < 4; a++)
+				for (int b = a + 1; b < 4; b++)
+					if (a != j && b != j && x[a] == x[b] && y[a] == y[b]) distinct = false;
+			if (distinct && d >= THROWN_DOTS && d >= THROWN_RATIO * std::max(spread, 1.0)) return true;
+		}
+		return false;
+	}
 
 	struct hwv { int32_t x = 0, y = 0; uint16_t g = 0; };
 
@@ -1001,6 +1031,7 @@ struct gpu_vdp1::builder
 			local_x = k.local_x;
 			local_y = k.local_y;
 			const int type = c.ctrl & 0xf;
+			if (o.m_hide_thrown && type >= 2 && type <= 4 && thrown()) continue;   // (gpu_vdp1.h: set_hide_thrown)
 			k3 = with_3d && e.cmds3d[ci].valid && type <= 4 ? &own.cmds3d[ci] : nullptr;
 			if (k3 && !p3d_agrees(type)) k3 = nullptr;
 			if (k3) k3 = &e.cmds3d[ci];

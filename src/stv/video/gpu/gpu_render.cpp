@@ -61,7 +61,7 @@ struct gpu_renderer::impl
 	// the blends VDP1's 3D asks VDP2's post pass for (gpu_shared.h: anti-aliased nearest, edge anti-aliasing): an aux
 	// word beside each framebuffer word (2: the in-between pictures' framebuffer), as many as the framebuffer mode in
 	// use has (made when first needed, cleared when made); a small stand-in to bind when there are none
-	bool sharp = false, edge_aa = false, aux_clear = false;
+	bool sharp = false, edge_aa = false, aux_clear = false, hide_thrown = false;
 	buf aux[3], rw_dummy;
 	uint32_t aux_cells = 0;                   // the aux words each of aux[] has
 	buf pic_b;                                // the composed picture again, for the post pass
@@ -755,7 +755,7 @@ struct gpu_renderer::impl
 						};
 						if (thin(0, 1, 2) && thin(0, 2, 3)) k.pad[0] = 1;
 					}
-					const moved mean{ 0, 0, sx / n, sy / n, sw / n };
+					const moved mean{ 0, 0, 0, sx / n, sy / n, sw / n };   // (x, y, w unused: the move only)
 					for (int j = 0; j < 4; j++)
 					{
 						const moved &m = mv[j] ? *mv[j] : mean;
@@ -857,6 +857,8 @@ bool gpu_renderer::sharp() const { return m->sharp; }
 void gpu_renderer::set_backdrop_filter(bool smooth) { m->v2.backdrop_smooth = smooth; }
 void gpu_renderer::set_smooth_shadows(bool on) { m->v1.set_smooth_shadows(on); m->v2.smooth_shadows = on; }
 bool gpu_renderer::smooth_shadows() const { return m->v2.smooth_shadows; }
+void gpu_renderer::set_hide_thrown(bool on) { m->hide_thrown = on; m->v1.set_hide_thrown(on); }
+bool gpu_renderer::hide_thrown() const { return m->hide_thrown; }
 bool gpu_renderer::backdrop_filter() const { return m->v2.backdrop_smooth; }
 bool gpu_renderer::use_3d() const { return m->v1.use_3d(); }
 void gpu_renderer::set_wings(int variant) { m->v2.wing_variant = std::clamp(variant, -1, 3); }
