@@ -700,6 +700,45 @@ int rot_fetch(int ri, int px, int py, out uint pix)
 	if (!plane_shows(pix, LY(4 + ri).opaque)) return rot_nothing;
 	return rot_dot;
 }
+// The floor as one plane (gpu_vdp2.cpp fit_floor; F.rot[ri].ss): a fine dot shows the mean of the plane's dots under
+// it, not the one dot at its corner. Far off, a fine line steps over several of the plane's dots (VF Remix's sand: 2 at
+// 6x, 13 a native line), so one dot a line picked rows of the texture that changed as the camera moved: the floor
+// crawled in streaks. Its footprint is the step to the next fine line and to the next dot (the plane's coordinates
+// there); up to 6 by 4 samples spread evenly over it, each bilinear, the dots that show averaged (the centre's flags
+// kept)
+int rot_box(int ri, int f, int fy, int x, int yv, inout uint pix)
+{
+	int xd, yd, xr, yr;
+	const int fn = fy + 1 < F.out_h ? fy + 1 : fy - 1;
+	if (rot_xy(ri, f, fn, xd, yd) != rot_dot || rot_xy(ri, f + 1, fy, xr, yr) != rot_dot) return -1;
+	const vec2 dv = vec2(float(yd - yv), float(xd - x)) * (fn > fy ? 1.0 : -1.0) / 65536.0;
+	const vec2 du = vec2(float(yr - yv), float(xr - x)) / 65536.0;
+	const float lv = length(dv), lu = length(du);
+	const int nv = clamp(int(ceil(lv)), 1, 6), nu = clamp(int(ceil(lu)), 1, 4);
+	float r = 0.0, g = 0.0, b = 0.0, k = 0.0;
+	for (int j = 0; j < nv; j++)
+		for (int i = 0; i < nu; i++)
+		{
+			const float sv = (float(j) + 0.5) / float(nv) - 0.5, su = (float(i) + 0.5) / float(nu) - 0.5;
+			const int sx = x + int(round((dv.y * sv + du.y * su) * 65536.0)), sy = yv + int(round((dv.x * sv + du.x * su) * 65536.0));
+			// (each sample bilinear between the four texels round it, from their centres: the texels the plane
+			// enlarges, 18 dots wide across at 6x, no longer step from one to the next)
+			const int bx = sx - 0x8000, by = sy - 0x8000;
+			const float fx = float(bx & 0xffff) / 65536.0, fy2 = float(by & 0xffff) / 65536.0;
+			for (int q = 0; q < 4; q++)
+			{
+				const int ox = q & 1, oy = q >> 1;
+				const float w = (ox != 0 ? fx : 1.0 - fx) * (oy != 0 ? fy2 : 1.0 - fy2);
+				if (w <= 0.0) continue;
+				uint c;
+				if (rot_fetch(ri, (bx >> 16) + ox, (by >> 16) + oy, c) != rot_dot) continue;
+				r += float((c >> 16) & 0xffu) * w; g += float((c >> 8) & 0xffu) * w; b += float(c & 0xffu) * w; k += w;
+			}
+		}
+	if (k <= 0.0) return -1;
+	pix = (pix & 0xff000000u) | uint(clamp(r / k + 0.5, 0.0, 255.0)) << 16 | uint(clamp(g / k + 0.5, 0.0, 255.0)) << 8 | uint(clamp(b / k + 0.5, 0.0, 255.0));
+	return rot_dot;
+}
 int rot_sample(int ri, int f, int fy, out uint pix)
 {
 	pix = 0u;
@@ -707,6 +746,7 @@ int rot_sample(int ri, int f, int fy, out uint pix)
 	const int st = rot_xy(ri, f, fy, x, yv);
 	if (st != rot_dot) return st;
 	const int got = rot_fetch(ri, x >> 16, yv >> 16, pix);
+	if (got == rot_dot && F.rot[ri].ss != 0 && F.n > 1 && rot_box(ri, f, fy, x, yv, pix) == rot_dot) return got;
 	if (got != rot_dot || (F.sharp & 1) == 0 || F.n == 1) return got;
 	// anti-aliased nearest: the footprint, the line's (worked out at its middle dot, once a frame)
 	if (F.rot[ri].fp <= 0) return got;

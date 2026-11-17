@@ -84,6 +84,13 @@ public:
 	// Above 1x, with smooth motion only. Off, the default: the floor of the frame shown, as the board (compose_smooth)
 	void set_floor_with_3d(bool on);
 	bool floor_with_3d() const;
+	// The floor as one plane: a rotation plane drawn with a per-line coefficient table (VF Remix's ring) takes each fine
+	// line's coefficient from the flat floor fitted to the table's entries, not from the entries as rounded (a native
+	// line's band of the floor each sliding its own way as the camera moves: the sand swimming in streaks). Above 1x
+	// only; a table that isn't one flat floor (an entry more than 2 steps off) keeps its own. Off, the default: the
+	// board's (gpu_vdp2.cpp, fit_floor)
+	void set_floor_plane(bool on);
+	bool floor_plane() const;
 
 	// stv::renderer::apply: replay p's VDP1 operations, then compose the picture VDP2 shows (compose = false: a
 	// player behind skips the composition). The GPU's work is submitted, not waited for (but see set_wait).

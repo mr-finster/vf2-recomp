@@ -209,7 +209,8 @@ struct v2rot
 	int win_y0, win_y1, skip, fallback;
 	uint roz_win, rp_win;
 	int dkax, kstep_lo, kstep_hi, rows;   // kstep: per-dot coefficient step a fine dot (64-bit); rows: its per-fine-line states
-	int fp, pad0, pad1, pad2;             // anti-aliased nearest: its footprints (plane buffer word fp: two a fine line,
+	int fp, ss, pad1, pad2;               // ss: the floor as one plane, each dot the mean of the plane under it (rot_box);
+	                                      // anti-aliased nearest: its footprints (plane buffer word fp: two a fine line,
 	                                      // the plane's dots across a picture dot along x and along y, 16.16; 0: none)
 };
 

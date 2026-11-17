@@ -102,6 +102,10 @@ struct rot_layer
 	int fallback = -1;
 	window_ctl roz_win, rp_win;
 	bool mixed = false;   // smooth motion: its table blended between two packets (gpu_vdp2::mix_from, mix_to), its coefficients too
+	// the floor as one plane (gpu_vdp2::floor_plane, fit_floor): the coefficient as 1 / (fit_a + fit_b * entry), entry
+	// the table's (16.16, between its lines too), in place of the table's own rounded entries
+	bool fit = false;
+	double fit_a = 0, fit_b = 0;
 };
 
 } // namespace
@@ -800,6 +804,49 @@ struct gpu_vdp2::frame
 		}
 	}
 
+	// The floor as one plane (gpu_vdp2::floor_plane). A floor drawn with a per-line coefficient table (VF Remix's ring:
+	// coefficient mode 0, kx = ky = the entry, the screen-to-plane point fixed, so the entry alone gives each line's
+	// distance) holds one value a native line, rounded to the table's step (16-bit entries: 64/65536). A flat floor's
+	// coefficient is 1 / (a + b y), and the rounding leaves each line up to half a step off it, each line differently;
+	// when the camera moves the plane's point moves under it by that error times its distance, so each native line's
+	// band of the picture slid by its own amount: the sand swam in streaks, 6 dots tall at 6x. Here a, b are fitted to
+	// the entries on screen (least squares on 1 / entry, weighted by entry^4 so as to weigh each entry's own rounding
+	// alike) and the coefficient is taken from the fit, at each fine line's own place in the table. Kept only when every
+	// entry lies within 2 steps of the fit (a table that isn't one flat floor keeps its own entries), with at least 16
+	// entries; not for a per-dot coefficient (dkax) or one that sets the screen point (mode 3).
+	void fit_floor(rot_layer &r) const
+	{
+		r.fit = false;
+		if (!r.use_coeff || r.t.dkax != 0 || r.coeff_mode == 3) return;
+		const int vs = (lsmd & 3) == 3 ? 1 : 0;
+		const int lines = height > 0 ? height : 224;
+		const uint32_t k0 = r.t.kast, k1 = r.t.kast + uint32_t(r.t.dkast * ((lines - 1) >> vs));
+		uint32_t i0 = k0 >> 16, i1 = k1 >> 16;
+		if (i0 > i1) std::swap(i0, i1);
+		if (i1 - i0 > 1024) return;
+		std::vector<std::pair<double, double>> pts;
+		for (uint32_t i = i0; i <= i1 + 1; i++)
+		{
+			int32_t c;
+			if (coeff(r, i << 16, false, c) && c != 0) pts.push_back({ double(i), double(c) });
+		}
+		if (pts.size() < 16) return;
+		double sw = 0, sx = 0, sy = 0;
+		for (const auto &[x, c] : pts) { const double w = std::pow(c / 65536.0, 4); sw += w; sx += w * x; sy += w / c; }
+		const double mx = sx / sw, my = sy / sw;
+		double sxx = 0, sxy = 0;
+		for (const auto &[x, c] : pts) { const double w = std::pow(c / 65536.0, 4); sxx += w * (x - mx) * (x - mx); sxy += w * (x - mx) * (1 / c - my); }
+		if (sxx <= 0) return;
+		const double b = sxy / sxx, a = my - b * mx;
+		const double step = r.coeff_size ? 64 : 1, tol = 2 * std::max(step, 32.0);
+		for (const auto &[x, c] : pts)
+		{
+			const double d = a + b * x;
+			if (d == 0 || std::fabs(c - 1 / d) > tol) return;
+		}
+		r.fit = true; r.fit_a = a; r.fit_b = b;
+	}
+
 	// vdp2_draw: rot_begin, recorded for the shader
 	v2rotline rot_begin(const rot_layer &r, int fy) const
 	{
@@ -820,6 +867,12 @@ struct gpu_vdp2::frame
 			{
 				int32_t c;
 				if (!coeff(r, uint32_t(st.kline), n > 1, c)) { st.line_off = 1; st.kx = kx; st.ky = ky; st.xp = xp; return st; }
+				if (r.fit)
+				{
+					// (the line shows as the table says; its coefficient from the plane, not the entry's rounding)
+					const double d = r.fit_a + r.fit_b * (double(uint32_t(st.kline)) / 65536.0);
+					if (d != 0) c = int32_t(std::clamp(std::llround(1.0 / d), -(1ll << 30), 1ll << 30));
+				}
 				set_coeff(r, c, kx, ky, xp);
 			}
 			st.xs = wadd(mul16(kx, st.xsp), xp);
@@ -1425,7 +1478,7 @@ bool gpu_vdp2::setup(const frame_packet &p, int n, const mame_quirks &q, frame_d
 	F.nrot = int(rot.size());
 	for (size_t i = 0; i < rot.size() && i < 2; i++)
 	{
-		const rot_layer &r = rot[i];
+		rot_layer &r = rot[i];   // (fit_floor below sets its fit)
 		v2rot &g = F.rot[i];
 		v2layer &gl = F.layer[4 + i];
 		gl = to_gpu(r.L);
@@ -1441,6 +1494,7 @@ bool gpu_vdp2::setup(const frame_packet &p, int n, const mame_quirks &q, frame_d
 		const int64_t kstep = (int64_t(r.t.dkax) << 16) / n;
 		g.kstep_lo = int32_t(uint32_t(uint64_t(kstep))); g.kstep_hi = int32_t(uint32_t(uint64_t(kstep) >> 32));
 		g.rows = -1;
+		g.ss = 0;
 		if (!r.rotated)
 		{
 			// (a plane with no size, given up on above, has no scroll table either: nothing drawn)
@@ -1453,6 +1507,7 @@ bool gpu_vdp2::setup(const frame_packet &p, int n, const mame_quirks &q, frame_d
 		else
 		{
 			g.rows = int32_t(out.lines.size());
+			if (floor_plane && n > 1) { f.fit_floor(r); g.ss = 1; }
 			for (int fy = 0; fy < out.h; fy++)
 			{
 				const v2rotline st = f.rot_begin(r, fy);
