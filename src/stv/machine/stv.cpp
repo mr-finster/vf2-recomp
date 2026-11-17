@@ -116,6 +116,24 @@ void board::start()
 		} else
 			fprintf(stderr, "SH-2 recompiler: the start-up self-check failed (%s): running it on the slower interpreter instead\n", sc.why.c_str());
 	}
+	// the SCU DSP's program as native code, with the SH-2s' (STV_SCUDSP_INTERP=1: on MAME's interpreter), after its
+	// own start-up self-check, once a process
+	if (rec_wanted && getenv("STV_SCUDSP_INTERP")) fprintf(stderr, "SCU DSP on the interpreter (STV_SCUDSP_INTERP)\n");
+	else if (rec_wanted && !scudsp->native()) {
+		static const bool dsp_ok = [] {
+			std::string why;
+			const auto t0 = std::chrono::steady_clock::now();
+			const bool ok = scudsp_self_check(why);
+			const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+			if (ok) fprintf(stderr, "SCU DSP native code: start-up self-check passed (%.0f ms)\n", ms);
+			else fprintf(stderr, "SCU DSP native code: the start-up self-check failed (%s): running it on the slower interpreter instead\n", why.c_str());
+			return ok;
+		}();
+		if (dsp_ok) {
+			scudsp->set_native(true);
+			scudsp->report = true;
+		}
+	}
 	// the sound manager's periodic update, made before the devices start (running_machine::start)
 	sound_update_timer = sched.timer_alloc([this](int32_t) { scsp.update_stream(); }, "sound_manager update");
 	sound_update_timer->adjust(attotime::from_hz(50), 0, attotime::from_hz(50));
