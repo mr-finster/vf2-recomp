@@ -719,24 +719,36 @@ void board::rec_frame()
 {
 	sh2rec::Rec &r = *rec;
 	const bool kids = which_game == game::vfkids;
-	const uint32_t *map = kids ? sh2rec::map_vfkids : sh2rec::map_vfremix;
-	const size_t count = kids ? sh2rec::map_vfkids_count : sh2rec::map_vfremix_count;
-	// the native code against RAM (also catches the host's own writes, which don't come through the bus)
-	if (r.built() && r.recheck() == 0) return;
+	const uint32_t *game_map = kids ? sh2rec::map_vfkids : sh2rec::map_vfremix;
+	const size_t game_count = kids ? sh2rec::map_vfkids_count : sh2rec::map_vfremix_count;
 	if (rec_failed) return;
+	auto holds = [&](const uint32_t *map, size_t count, size_t short_of = 0) {   // every entry of a map holds an instruction (all but short_of)
+		size_t bad = 0;
+		for (size_t i = 0; i < count; i++) {
+			const uint32_t o = map[i] & 0xfffff;
+			if (!sh2rec::valid(uint16_t(wram_h[o] << 8 | wram_h[o + 1])) && ++bad > short_of) return false;
+		}
+		return true;
+	};
+	// Which program: the game's once its map's entries all hold instructions (or once it has been made), else the
+	// BIOS's boot (its own code in WRAM-H before the game is copied over it), unless STV_REC_NO_BOOT=1
+	static const bool no_boot = getenv("STV_REC_NO_BOOT") != nullptr;
+	const bool game_in = rec_game || holds(game_map, game_count);
+	// the native code against RAM (also catches the host's own writes, which don't come through the bus); made from
+	// the boot's program, it is made again from the game's as soon as the game's is in
+	if (r.built() && r.recheck() == 0 && (rec_game || !game_in)) return;
+	const uint32_t *map = game_in || no_boot ? game_map : kids ? sh2rec::map_vfkids_boot : sh2rec::map_vfremix_boot;
+	const size_t count = game_in || no_boot ? game_count : kids ? sh2rec::map_vfkids_boot_count : sh2rec::map_vfremix_boot_count;
 	// not made yet, or the program changed: made once the program's bytes are the same as at the last VBLANK-in
-	// (the boot's copy, the test menu's, a patch: finished), the first time once every entry of the map holds an
-	// instruction (the game's program is in)
+	// (the boot's copies, the test menu's, a patch: finished) and the entries of its map hold instructions
 	uint32_t lo = ~0u, hi = 0;
-	bool all_valid = true;
 	for (size_t i = 0; i < count; i++) {
 		const uint32_t o = map[i] & 0xfffff;
 		lo = std::min(lo, o);
 		hi = std::max(hi, o);
-		if (!sh2rec::valid(uint16_t(wram_h[o] << 8 | wram_h[o + 1]))) all_valid = false;
 	}
 	hi = std::min<uint32_t>(hi + 0x1000, uint32_t(wram_h.size()));
-	uint64_t h = 0x9E3779B97F4A7C15ull;
+	uint64_t h = 0x9E3779B97F4A7C15ull ^ uint64_t(map == game_map);
 	for (uint32_t o = lo & ~7u; o + 8 <= hi; o += 8) {
 		uint64_t v;
 		memcpy(&v, &wram_h[o], 8);
@@ -745,14 +757,17 @@ void board::rec_frame()
 	}
 	const bool same = h == rec_hash;
 	rec_hash = h;
-	if (!same || (!r.built() && !all_valid)) return;   // (once made, any program is made again: the code is right for any bytes)
+	// (the boot's map: all but a twentieth, as two of its entries hold code only later in the boot; a seed that holds
+	// none is simply not walked)
+	if (!same || (!rec_game && !holds(map, count, map == game_map ? 0 : count / 20))) return;   // (once the game's is made, any program is made again: the code is right for any bytes)
 	sh2rec::Stats st;
 	const bool again = r.built();
-	if (r.build(wram_h.data(), map, count, &st))
+	if (r.build(wram_h.data(), map, count, &st)) {
 		fprintf(stderr, "SH-2 recompiler: %s %zu instructions (%zu native) to %zu KB of native code in %.0f ms (frame %llu)\n",
-				again ? "made again (the program changed):" : "recompiled", st.instructions, st.native, st.code_bytes / 1024, st.ms,
-				(unsigned long long)frame);
-	else {
+				map != game_map ? "the BIOS's boot recompiled:" : again && rec_game ? "made again (the program changed):" : "recompiled",
+				st.instructions, st.native, st.code_bytes / 1024, st.ms, (unsigned long long)frame);
+		rec_game = map == game_map;
+	} else {
 		rec_failed = true;
 		fprintf(stderr, "SH-2 recompiler: couldn't recompile the game (no executable memory?): running it on the slower interpreter instead\n");
 	}

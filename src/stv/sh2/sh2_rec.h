@@ -24,6 +24,9 @@ namespace sh2rec {
 // The address maps this build ships with (src/sh2/stv_map.cpp)
 extern const uint32_t map_vfremix[], map_vfkids[];
 extern const size_t map_vfremix_count, map_vfkids_count;
+// the BIOS's boot: its code in WRAM-H before the game's copy (with the resident dispatcher), and in its ROM
+extern const uint32_t map_vfremix_boot[], map_vfkids_boot[], map_vfremix_rom[], map_vfkids_rom[];
+extern const size_t map_vfremix_boot_count, map_vfkids_boot_count, map_vfremix_rom_count, map_vfkids_rom_count;
 
 struct Stats
 {
