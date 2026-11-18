@@ -177,9 +177,11 @@ bool Online::open_host(tr::line &error)
 	if (!link->bind(uint16_t(port), e)) { error = e; link.reset(); return false; }
 	if (adapter.settle) adapter.settle();
 	identity.name = started_with.name;
+	peer_looks = 0;   // (by address: no lobby to say whether the other knows looks: none sent)
 	fighter_identity(started_with);   // (this player's fighter, in the hello: Cheats' random fighters)
 	adapter.hosting = true;
 	snapper.stop();
+	adapter.watching = false;
 	session = std::make_unique<vfnet::Session>(lagged(*link), adapter, match_identity(), config(started_with), true, adapter.host_blob());
 	session->trace = log_line;
 	ph = Phase::hosting;
@@ -287,9 +289,11 @@ bool Online::join(const OnlineSettings &s, tr::line &error)
 	link = std::make_unique<vfnet::UdpLink>();
 	if (std::string e; !link->connect(host, uint16_t(p), e)) { error = e; link.reset(); return false; }
 	identity.name = s.name;
+	peer_looks = 0;   // (by address: no lobby to say whether the other knows looks: none sent)
 	fighter_identity(s);
 	adapter.hosting = false;
 	snapper.stop();
+	adapter.watching = false;
 	session = std::make_unique<vfnet::Session>(lagged(*link), adapter, match_identity(), config(s), false);
 	session->trace = log_line;
 	joining_to = host + (p != 7700 ? ":" + std::to_string(p) : "");
@@ -643,10 +647,15 @@ std::string Online::me_json(const std::string &extra) const
 		};
 		cands.erase(std::remove_if(cands.begin(), cands.end(), lan), cands.end());
 	}
-	return "{\"game\":" + vfnet::json::quote(identity.game) + ",\"version\":" + vfnet::json::quote(identity.build) + ",\"content\":" +
+	// (Customize's looks: this game's version with "+" vf2net::LOOKS_FLAG, its pool and the flags it accepts with it:
+	// the lobby's terms the same as a release's, which it meets as ever (the pool's, or an older one's version), and the
+	// other told this one's version ("them"), so it sends a look only to a game that knows them)
+	std::vector<std::string> acc = accepts;
+	if (!pool.empty()) acc.push_back(vf2net::LOOKS_FLAG);
+	return "{\"game\":" + vfnet::json::quote(identity.game) + ",\"version\":" + vfnet::json::quote(identity.build + vf2net::LOOKS_TAG) + ",\"content\":" +
 	       vfnet::json::quote(hex64(identity.content)) + ",\"name\":" + vfnet::json::quote(identity.name) + ",\"cands\":" + vfnet::json::list(cands) +
 	       ",\"relay\":" + vfnet::json::quote(room ? room->relay_address() : "") +
-	       (pool.empty() ? std::string() : ",\"pool\":" + vfnet::json::quote(pool) + ",\"accepts\":" + vfnet::json::list(accepts)) + ",\"watchable\":true" +
+	       (pool.empty() ? std::string() : ",\"pool\":" + vfnet::json::quote(pool) + ",\"accepts\":" + vfnet::json::list(acc)) + ",\"watchable\":true" +
 	       (random ? std::string(",\"qm_listed\":") + (started_with.quick_listed ? "true" : "false") : std::string()) + extra + "}";
 }
 
@@ -714,6 +723,11 @@ void Online::room_session(bool host)
 		room2_send("connecting", ",\"n\":" + std::to_string(r2->n), false, r2->n);
 	}
 	adapter.hosting = host;
+	adapter.watching = false;
+	set_extra();   // (as use_terms made it: the same, the session's hello and the adapter's own alike)
+	if (!started_with.look.empty() || peer_looks)
+		log_line(std::string("Customize's looks: the other's game ") + (peer_looks > 0 ? "knows them" : peer_looks < 0 ? "not known yet (a code's room)" : "doesn't know them") +
+		         (adapter.random_fighters ? "" : " (these terms carry no fighters: no look)") + "; this side's extra \"" + identity.extra + "\"");
 	snapper.stop();
 	session = std::make_unique<vfnet::Session>(lagged(*room), adapter, match_identity(), c, host, host ? adapter.host_blob() : std::vector<uint8_t>());
 	session->trace = log_line;
@@ -790,7 +804,12 @@ std::string Online::player_name(int p) const
 std::string Online::player_extra(int p) const
 {
 	if (ph == Phase::watching) return adapter.extras[p & 1];
-	return p == local_player() ? identity.extra : opponent_extra();
+	return !session ? std::string() : adapter.extras[p & 1];   // (as the match plays them: a look only in a looks match)
+}
+
+bool Online::look_left_out() const
+{
+	return session && ph != Phase::watching && fighter_choice.empty() && started_with.look.size() > 1 && !adapter.looks_match;
 }
 
 std::string Online::player_country(int p) const
@@ -820,16 +839,19 @@ void Online::feed_begin()
 	vfnet::watch::Start s;
 	s.match = vfnet::watch::new_match_id();
 	s.meta.game = identity.game;
-	s.meta.terms = terms;
+	// (a match with Customize's looks: its terms with vf2net::LOOKS_TAG, so a release's game, which can't play its start,
+	// says it's another version's ("The players have another version (CUSTOMIZE)"), its build as a name shows it)
+	s.meta.terms = terms + (adapter.looks_match ? vf2net::LOOKS_TAG : std::string());
 	s.meta.content = hex64(identity.content);
-	s.meta.build = identity.build;
+	s.meta.build = adapter.looks_match ? std::string("Customize") : identity.build;
 	for (int p = 0; p < 2; p++) {
 		s.meta.name[p] = player_name(p);
 		s.meta.country[p] = player_country(p);
 	}
 	// (the session's blob, and after it the guest's fighter, which its hello carried: a watcher plays the match from
 	// both, as the host does; vf2net::watch_blob)
-	s.blob = vf2net::watch_blob(session->blob(), session->opponent_extra());
+	s.blob = adapter.looks_match ? vf2net::watch_blob_looks(session->blob(), adapter.extras[0], adapter.extras[1])
+	                             : vf2net::watch_blob(session->blob(), session->opponent_extra());
 	s.meta.snap = adapter.snap_format() != 0;   // (a watcher come late asks for its snapshot)
 	adapter.sound_log = true;   // (the sound bytes of the frames before a snapshot go with it)
 	snapper.stop();
@@ -1143,8 +1165,13 @@ bool Online::watch_start(const vfnet::watch::Start &sent, tr::line &why)
 	vfnet::watch::Start st = sent;
 	std::string guest;
 	if (!vf2net::watch_blob_split(sent.blob, st.blob, guest)) { why = tr::WATCH_START_BAD; return false; }
-	if (!use_terms(sent.meta.terms)) { why = tr::line(tr::WATCH_OTHER_VERSION, { { "version", online_menu::clean_name(sent.meta.build) } }); return false; }
+	// (a match with Customize's looks: its terms the pool's with vf2net::LOOKS_TAG, which this build plays)
+	std::string t = sent.meta.terms;
+	const size_t lt = t.size() > vf2net::LOOKS_TAG.size() ? t.size() - vf2net::LOOKS_TAG.size() : std::string::npos;
+	if (lt != std::string::npos && t.compare(lt, std::string::npos, vf2net::LOOKS_TAG) == 0) t.resize(lt);
+	if (!use_terms(t)) { why = tr::line(tr::WATCH_OTHER_VERSION, { { "version", online_menu::clean_name(sent.meta.build) } }); return false; }
 	adapter.hosting = false;
+	adapter.watching = true;
 	adapter.own_extra = adapter.random_fighters ? guest : std::string();
 	watch_meta = st.meta;
 	if (r2) { r2->watch_epoch = r2->epoch; r2->watch_started_at = now; }   // (a Rooms 2 room's: the seat it came in, its streak shown over it)
@@ -1777,6 +1804,17 @@ void Online::fighter_identity(const OnlineSettings &s)
 	use_terms("");
 }
 
+// This player's extra for the match (the session's hello or welcome, and the adapter's own): their fighter (Cheats'
+// random fighters, in a pool's match), and Customize's look, its form only to a game that knows looks (peer_looks: the
+// lobby's word; a code room's host before anyone's in it, its welcome's); vf2_netplay.h
+void Online::set_extra()
+{
+	identity.extra = adapter.random_fighters ? vf2net::fighter_extra(fighter_choice, board) : std::string();
+	if (adapter.random_fighters && (peer_looks > 0 || (peer_looks < 0 && is_host)))
+		identity.extra = vf2net::look_extra(identity.extra, started_with.look);
+	adapter.own_extra = identity.extra;
+}
+
 bool Online::use_terms(const std::string &as)
 {
 	const std::string t = as.empty() ? identity.build : as;
@@ -1784,8 +1822,7 @@ bool Online::use_terms(const std::string &as)
 	if (!vf2net::terms_of(t, identity.build, pool, random)) return false;
 	terms = t;
 	adapter.random_fighters = random;
-	identity.extra = random ? vf2net::fighter_extra(fighter_choice, board) : std::string();
-	adapter.own_extra = identity.extra;
+	set_extra();
 	if (t != identity.build) log_line("the match's terms: " + t + (t == pool ? " (each player's own fighter)" : " (the other player's version)"));
 	return true;
 }
@@ -1969,6 +2006,7 @@ void Online::room_poll()
 				log_line(std::string(started_with.room_who >= 1 ? "a listed room" : "a room") + ": its matches may be watched with its code");
 			}
 			job.reset();
+			peer_looks = -1;   // (a code's room: whoever comes, not known yet)
 			use_terms("");   // (its own till a player comes: then the lobby's terms for the two)
 			room_session(true);
 			st = Step::waiting;
@@ -2004,8 +2042,10 @@ void Online::room_poll()
 					peer_name = g["name"].str();
 					country_peer = country(g["country"].str());   // (the guest's flag: the lobby sends it, as it does the host's to the guest)
 					const std::string was = terms;
+					const int looks_were = peer_looks;
+					peer_looks = vf2net::looks_version(g["them"].str()) ? 1 : 0;   // (Customize's looks: the guest's version, the lobby's word)
 					if (!use_terms(g["as"].str())) { host_again(tr::THEIR_SETTINGS_UNPLAYABLE); return; }
-					if (terms != was) room_session(true);   // (the session for the two's terms: the pool's, or the player's version)
+					if (terms != was || peer_looks != looks_were) room_session(true);   // (the session for the two's terms: the pool's, or the player's version; and the look)
 					room->set_peer(g["cands"].strings(), g["relay"].str(), true);
 					st = Step::connecting;
 					step_at = now;
@@ -2084,6 +2124,7 @@ void Online::room_poll()
 				country_peer = country(v["country"].str());
 				if (lobby_code(v["wid"].str()) && lobby_hex(v["wkey"].str(), 32)) { wid = v["wid"].str(); wkey = v["wkey"].str(); }   // (watchable by its code)
 				ticket.clear();
+				peer_looks = vf2net::looks_version(v["them"].str()) ? 1 : 0;
 				if (!use_terms(v["as"].str())) { room_failed(tr::MATCHED_UNPLAYABLE); return; }
 				room_session(true);
 				st = Step::waiting;
@@ -2141,6 +2182,7 @@ void Online::joined(const vfnet::json::Value &v)
 	peer_name = v["name"].str();
 	country_peer = country(v["country"].str());
 	if (v["wid"].str().size() == 6) wid = online_menu::clean_code(v["wid"].str());   // (the host's room may be watched: the count's asked by it)
+	peer_looks = vf2net::looks_version(v["them"].str()) ? 1 : 0;   // (Customize's looks: the host's version, the lobby's word)
 	if (!use_terms(v["as"].str())) { room_failed(tr::MATCHED_UNPLAYABLE); return; }
 	room->set_peer(v["cands"].strings(), v["relay"].str(), false);
 	room_session(false);
@@ -2276,6 +2318,8 @@ void Online::begin_match(const std::string &who)
 		if (is_host && persist) hold_at = now;   // (a room that stays: held while its match is on, its line waiting)
 		else close_room();   // (the code's done its job)
 	}
+	if (adapter.looks_match) log_line("Customize's looks in this match: player 1 " + adapter.extras[0] + ", player 2 " + adapter.extras[1]);
+	else if (look_left_out()) log_line("Customize's look not in this match (the other's game doesn't know looks): this player's fighters as made");
 	notices.push_back({ Notice::joined, tr::line(tr::PLAYING_PRESS_START, { { "name", who } }) });
 	notices.push_back({ Notice::tip, match_said() });
 	log_line("this match: " + match_said().en());

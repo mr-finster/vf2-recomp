@@ -30,8 +30,12 @@ struct Profile
 	std::string name;
 	std::array<std::array<Slot, SLOTS>, FIGHTERS> slots{};
 	std::array<uint8_t, FIGHTERS> active{};   // (the look each fighter wears: an index into slots)
+	// Online: one look a side (VF1's way: the handshake's extra holds one), the one this fighter wears (Customize's
+	// Options: Online look); -1 the first fighter, by number, wearing one
+	int online = -1;
 	Look &worn(int fighter) { return slots[size_t(fighter)][active[size_t(fighter)]].look; }
 	const Look &worn(int fighter) const { return slots[size_t(fighter)][active[size_t(fighter)]].look; }
+	int online_fighter() const;   // (the fighter whose look goes online, -1 none: every one as made)
 };
 
 struct Book
@@ -74,5 +78,9 @@ bool read_code(const std::string &code, int &fighter, Look &look);
 std::string online_code(int fighter, const Look &look);
 bool read_online_code(const std::string &extra, int &fighter, Look &look);
 constexpr size_t MAX_ONLINE = 32;
+// The look a player takes online (vf2_netplay.h's look forms): "C" alone for none (every fighter as made), else
+// online_code's; read back (fighter -1 for "C"), false for anything else (a release's extras: "", "R", "S..")
+std::string online_extra(int fighter, const Look &look);
+bool read_online_extra(const std::string &extra, int &fighter, Look &look);
 
 } // namespace looks

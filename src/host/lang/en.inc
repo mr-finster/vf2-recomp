@@ -925,6 +925,10 @@ T(CU_ARMS_BIG, "Arms too big for {fighter}'s frame")   // the info bar: a look t
 T(CU_ARMS_SMALL, "Arms too small for {fighter}'s frame")
 T(CU_NO_ROOM, "No room for its textures")
 T(CU_AT_TITLE, "Takes effect at the game's next title screen: no restart")   // a toast: a first look put on (or the last taken off) mid-game
+T(CU_ONLINE, "Online look")   // Customize > Options: the look that goes online with this player
+T(CU_ONLINE_HELP, "Online, one look goes with you, worn when you pick its fighter (Enter: this fighter's). Only players with Customize see it.")
+T(CU_ONLINE_NONE, "None")
+T(CU_LOOK_LOCAL_ONLY, "Your look shows only to players with Customize")   // a toast as an online match begins: the other's game doesn't know looks
 T(CU_CUSTOM_HUE_SUB, "6 hex digits, as in 1A2B3C: its hue is taken. Kept in share codes.")
 T(CU_HELP_FIT, "Each limb's bones its part's owner's, not the torso's: long legs stay long. A turns it on or off.")
 T(CU_HELP_OUTFIT, "The clothes' main color from another costume's colors. Your own Clothes color goes over it.")

@@ -162,6 +162,23 @@ int main()
 		const std::string o = looks::online_code(10, longest());
 		printf("the longest look online: %s (%zu of %zu)\n", o.c_str(), o.size(), looks::MAX_ONLINE);
 		expect(o.size() == looks::MAX_ONLINE, "the longest look fills the online extra exactly", o);
+		// (what goes online: the look's form, "C" for none; a release's extras and C= forms aren't one)
+		int f = -2;
+		Look back;
+		expect(looks::online_extra(3, Look{}) == "C" && looks::read_online_extra("C", f, back) && f == -1 && back.made(), "no look online: C", "C");
+		expect(looks::online_extra(10, longest()) == o && looks::read_online_extra(o, f, back) && f == 10 && back == looks::normalise(longest()), "the longest online and back", o);
+		for (const char *x : { "", "R", "S12", "C=R", "C=S12", "X", "c" }) expect(!looks::read_online_extra(x, f, back), "not a look's online form", x);
+		// (the online fighter: the one set if it wears a look, else the first wearing one, else none)
+		looks::Profile p;
+		expect(p.online_fighter() == -1, "no look worn: no online fighter", "");
+		p.worn(6) = longest();
+		p.worn(2) = longest();
+		expect(p.online_fighter() == 2, "the first wearing one", "");
+		p.online = 6;
+		expect(p.online_fighter() == 6, "the one chosen", "");
+		p.online = 4;
+		expect(p.online_fighter() == 2, "the one chosen wears none: the first", "");
+		printf("online: \"C\" for none, the longest's form read back, a release's extras refused, the online fighter\n");
 	}
 	// ---- typos ----
 	long caught = 0, total = 0;

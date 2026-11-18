@@ -1072,6 +1072,7 @@ void Online::room2_seat()
 	m.seen_token = m.seat.token;
 	// (the one who stays: the table's holder, a winner on, against the newcomer; the stage select the newcomer's, in VF3)
 	m.stayer = m.holder == "a" || m.holder == "b" ? m.holder : "";
+	peer_looks = vf2net::looks_version(m.seat.them) ? 1 : 0;   // (Customize's looks: the other's version, the lobby's word)
 	if (!use_terms(m.seat.as)) {   // (can't play this one: the lobby moves on when neither says started)
 		log("Rooms 2: the opponent's terms can't be played (" + m.seat.as + ")");
 		m.failed_token = m.seat.token;

@@ -1631,6 +1631,13 @@ int main(int argc, char **argv)
 	const std::string looks_path = data + "/looks.ini";
 	looks::Book look_book;
 	look_book.load(looks_path);
+	// (the look this player takes online: Player 1's looks' online fighter's, OnlineSettings::look)
+	auto online_look = [&] {
+		const looks::Profile &p = look_book.profiles[size_t(std::clamp(look_book.player[0], 0, looks::PROFILES - 1))];
+		const int f = p.online_fighter();
+		return f < 0 ? std::string() : looks::online_extra(f, p.worn(f));
+	};
+	cfg.online.look = online_look();
 	auto apply_looks = [&] {   // (each player's profile's worn looks; none for one Cheats gives a fighter)
 		for (int p = 0; p < 2; p++) {
 			const std::array<looks::Look, looks::FIGHTERS> worn = cfg.random_player[p].empty() ? look_book.worn_by(p) : std::array<looks::Look, looks::FIGHTERS>{};
@@ -3791,6 +3798,7 @@ int main(int argc, char **argv)
 	auto looks_want_on = [&] { return look_book.any() || !cfg.random_player[0].empty() || !cfg.random_player[1].empty() || cfg.random_cpu; };
 	cu.changed = [&] {
 		look_book.save(looks_path);   // (every change kept at once, as VF4's)
+		cfg.online.look = online_look();
 		if (g_match_board) return;    // (an online match's board: this player's looks are the machine's again after it)
 		if (looks_want_on() == m.random_fighters_on()) { apply_looks(); looks_due = false; return; }
 		// (off to on, or on to off: at the attract, now if it's there (the menu closing), else said)
@@ -4969,7 +4977,8 @@ int main(int argc, char **argv)
 				// (with each one's fighter under the name: Random, a seed's, Cheats' random fighters)
 				// (RANDOM and a seed's number in the language on; a seed's own name as it is)
 				auto fighter_said = [&](int pl) -> std::string {
-					const std::string x = online.player_extra(pl), w = vf2net::fighter_words(x, m);
+					const std::string x0 = online.player_extra(pl);   // (Customize's: a look's "LOOK: AKIRA", or what it says after C=)
+					const std::string x = x0.size() > 2 && x0[0] == 'C' && x0[1] == '=' ? x0.substr(2) : x0, w = vf2net::fighter_words(x, m);
 					if (x == "R") return tr::VS_FIGHTER_RANDOM;
 					if (w.rfind("SEED ", 0) == 0) return tr::fill(tr::VS_FIGHTER_SEED, { { "n", w.substr(5) } });
 					return w;
@@ -4984,6 +4993,7 @@ int main(int argc, char **argv)
 					                   online.slow_local() ? std::string(tr::VS_MAC_LOCAL) : online.in_room2() ? std::string() : std::string(tr::VS_BOTH_PRESS_START),   // (a room's seat presses Start itself: no "Both press Start" there; the text only, the set-up round it as ever)
 					                   online.via_relay(),
 					                   online.player_country(0), online.player_country(1), ft[0], ft[1] });
+				if (!watching && online.look_left_out()) menu.toast(std::string(tr::CU_LOOK_LOCAL_ONLY), 6);   // (Customize's: the other's game doesn't know looks)
 			}
 			fprintf(stderr, "online: %s\n", Online::log_masked(n.text.en()).c_str());
 		}

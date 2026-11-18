@@ -39,6 +39,7 @@ bool Book::load(const std::string &path)
 		if (k == "player1" || k == "player2") player[k == "player2"] = std::clamp(atoi(v.c_str()), 0, PROFILES - 1);
 		else if (k == "profile") { if (++at < PROFILES) profiles[size_t(at)].name = v.substr(0, MAX_NAME); }
 		else if (at < 0 || at >= PROFILES) continue;
+		else if (k == "online") profiles[size_t(at)].online = std::clamp(atoi(v.c_str()), -1, FIGHTERS - 1);
 		else if (k == "active")
 		{
 			const char *q = v.c_str();
@@ -74,13 +75,15 @@ void Book::save(const std::string &path) const
 	FILE *f = fopen(tmp.c_str(), "w");
 	if (!f) return;
 	fprintf(f, "# Game > Customize's looks: each profile, the look worn by each fighter (active: Akira, Jacky, Sarah, Kage, Lau,\n");
-	fprintf(f, "# Jeffry, Pai, Wolf, Shun, Dural, Lion), and its looks (slot = fighter, slot, the look's share code, its name)\n");
+	fprintf(f, "# Jeffry, Pai, Wolf, Shun, Dural, Lion), and its looks (slot = fighter, slot, the look's share code, its name;\n");
+	fprintf(f, "# online = the fighter whose look goes online)\n");
 	fprintf(f, "player1 = %d\nplayer2 = %d\n", player[0], player[1]);
 	for (const Profile &p : profiles)
 	{
 		fprintf(f, "\nprofile = %s\nactive =", p.name.c_str());
 		for (uint8_t a : p.active) fprintf(f, " %d", a);
 		fprintf(f, "\n");
+		if (p.online >= 0) fprintf(f, "online = %d\n", p.online);
 		for (int fi = 0; fi < FIGHTERS; fi++)
 			for (int si = 0; si < SLOTS; si++)
 				if (const Slot &s = p.slots[size_t(fi)][size_t(si)]; !(s == Slot{}))
@@ -96,6 +99,13 @@ std::array<Look, FIGHTERS> Book::worn_by(int pl) const
 	const Profile &p = profiles[size_t(std::clamp(player[size_t(pl & 1)], 0, PROFILES - 1))];
 	for (int f = 0; f < FIGHTERS; f++) out[size_t(f)] = p.worn(f);
 	return out;
+}
+
+int Profile::online_fighter() const
+{
+	if (online >= 0 && online < FIGHTERS && !worn(online).made()) return online;
+	for (int f = 0; f < FIGHTERS; f++) if (!worn(f).made()) return f;
+	return -1;
 }
 
 bool Book::any() const
@@ -438,6 +448,21 @@ std::string online_code(int fighter, const Look &look)
 	put_fields(w, l);
 	w.put(0, int((5 - w.b.size() % 5) % 5));
 	return "C" + letters(w.b);
+}
+
+std::string online_extra(int fighter, const Look &look)
+{
+	const std::string c = online_code(fighter, look);
+	return c.empty() ? std::string("C") : c;
+}
+
+bool read_online_extra(const std::string &extra, int &fighter, Look &look)
+{
+	fighter = -1;
+	look = Look{};
+	if (extra == "C") return true;
+	if (!read_online_code(extra, fighter, look)) { fighter = -1; look = Look{}; return false; }
+	return true;
 }
 
 bool read_online_code(const std::string &extra, int &fighter, Look &look)

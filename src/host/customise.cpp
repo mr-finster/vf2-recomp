@@ -460,9 +460,22 @@ menu_page page(Host &h)
 		show();
 		h.menu.toast(tr::fill(tr::CU_CODE_PASTED, { { "fighter", NAMES[f] } }), 3);
 	};
-	auto options = [&h, rename_look, copy_next, clear_look, share, paste] {
+	// (online: one look a side, the profile's online fighter's; shown, stepped through those wearing one, Enter this one's)
+	auto online = [&h, profile](int d) {
+		looks::Profile &p = profile();
+		if (d == 0) { if (!p.worn(fighter()).made()) { p.online = fighter(); h.changed(); } return; }
+		int f = p.online_fighter();
+		for (int k = 0; k < looks::FIGHTERS; k++) {
+			f = wrap(f + d, looks::FIGHTERS);
+			if (!p.worn(f).made()) { p.online = f; h.changed(); return; }
+		}
+	};
+	auto options = [&h, rename_look, copy_next, clear_look, share, paste, online, profile] {
 		menu_page o{ tr::CU_OPTIONS, "", {} };
 		auto then = [&h](std::function<void()> f) { return [&h, f] { h.menu.pop(); f(); }; };
+		o.items.push_back({ tr::CU_ONLINE, tr::CU_ONLINE_HELP,
+		                    [profile] { const int f = profile().online_fighter(); return f < 0 ? std::string(tr::CU_ONLINE_NONE) : std::string(NAMES[f]); },
+		                    [online](int d) { online(d); }, [online] { online(0); } });
 		o.items.push_back({ tr::CU_RENAME, tr::CU_RENAME_HELP, {}, {}, then(rename_look) });
 		o.items.push_back({ tr::CU_COPY_NEXT, tr::CU_COPY_HELP, {}, {}, then(copy_next) });
 		o.items.push_back({ tr::CU_SHARE, tr::CU_SHARE_HELP, {}, {}, then(share) });

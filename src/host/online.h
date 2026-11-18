@@ -40,6 +40,10 @@ struct OnlineSettings
 	// this player's fighter in a match (Cheats' random fighters, VF1's), whichever side they're on: "" the select as ever,
 	// "*" a random fighter (a new one at every select), or a named fighter's name
 	std::string fighter;
+	// Game > Customize's look this player takes online (looks::online_extra: "C" + letters; "" none), the main program's
+	// from Player 1's looks (looks.ini): sent only to a peer whose game knows looks (the lobby's word), worn when that
+	// fighter's picked; else, and with a fighter above, as made
+	std::string look;
 	std::string seed_name;        // (the Cheats page's name last typed, offered as a choice; not saved here)
 	std::function<bool(const std::string &)> seed_ok;   // (whether a fighter has this seed: the host program's)
 	// Create room: its name (filled in from the player's), and whether it's listed in Rooms (2; 0 not: the code only, as
@@ -104,6 +108,10 @@ public:
 	std::string pool;
 	std::vector<std::string> accepts;
 	std::string terms;            // (the match's, as the session's identity has it)
+	// (Customize's looks: whether the other player's game knows them, by the lobby's "them" (their version, with
+	// vf2net::LOOKS_TAG): 1 yes, 0 no or not known (a match by address), -1 not known yet (a code's room's host before
+	// anyone's in it: its look said in its welcome, which a release's game only shows))
+	int peer_looks = 0;
 
 	// With a room code: open a room (the code comes in a moment: room_code()), or join one
 	// (want: the room's code from before, kept if it's free: a match's Play again; patient: no room yet is waited for,
@@ -258,7 +266,10 @@ public:
 	// Who plays (player 1 the host): a match's or a watched one's, for the HUD and the screens
 	std::string player_name(int p) const;
 	std::string player_country(int p) const;
-	std::string player_extra(int p) const;   // (their fighter, as the handshake carries it: Cheats' random fighters)
+	std::string player_extra(int p) const;   // (their fighter, as the match plays it: Cheats' random fighters, Customize's looks)
+	// (this player's look not in the match: the other's game doesn't know looks (a release's, or a match by address, or
+	// the terms an older version's); said as it begins: "Your look shows only to players with Customize")
+	bool look_left_out() const;
 	// How many watch: this match's (the host told by the lobby with each upload, the guest asking now and then), or
 	// the watched one's; -1 a match nobody can watch
 	int watchers() const;
@@ -373,6 +384,7 @@ private:
 	// online version, the identity's as main.cpp made it from Online > Settings > Your fighter; else v0.1.16's match)
 	void fighter_identity(const OnlineSettings &s);
 	std::string fighter_choice;   // (Your fighter, as fighter_identity had it)
+	void set_extra();                   // (this player's extra for the match: fighter_choice's, and Customize's look)
 	bool use_terms(const std::string &as);   // the match's terms (the lobby's "as", or "": this side's own): the adapter and the hello set for them
 	vfnet::Identity match_identity() const { vfnet::Identity i = identity; i.build = terms; return i; }
 	tr::line match_said() const;        // (what the match plays, said to both players: each player's own fighter or Normal)

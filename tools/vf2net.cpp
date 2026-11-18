@@ -8,7 +8,9 @@
 //          [--delay D] [--interp] [--soft] [--stage N] [--hashes FILE] [--p1 F] [--p2 F] [--match-seed N] [--mix]
 // --p1, --p2: each player's fighter (Cheats' random fighters), as the handshake carries it (R, S<place>) or as the
 // Cheats page has it (*, a name), either one making it a random fighters' match (start_blob_random's; neither: v0.1.16's
-// match, start_blob's); --match-seed: the host's blob's seed (else a fixed one)
+// match, start_blob's); --match-seed: the host's blob's seed (else a fixed one). Game > Customize's looks: a look's
+// share code (AK-....) or its online form (C..., C alone none, C=R ...): both sides one of these, a looks match
+// (vf2_netplay.h's look forms), each look worn when its fighter's picked; the host's blob its release form
 // --stage N: the host's place in the stages' list (else a random one, as a match has). --hashes FILE: the straight
 // board's state hash every 30 frames ("frame hash", hex): a release's file against the last online release's says
 // whether the two play each other (docs: the online version); with --stage and --random, the same every run
@@ -30,6 +32,7 @@
 // another process's (another build's, another machine's) run against the first's --hashes from the snapshot's frame on.
 #include "../src/host/input_script.h"
 #include "../src/host/vf2_netplay.h"
+#include "../src/host/looks.h"
 #include "../src/machine/model2a.h"
 #include "../src/net/session.h"
 #include "../src/net/watch.h"
@@ -301,8 +304,12 @@ int main(int argc, char **argv)
 	}
 	// (each player's fighter as the handshake has it: the host's in its blob and its hello, the guest's in its hello)
 	auto extra = [&](const std::string &v) {
-		const bool sent = v.empty() || v == "R" || (v.size() > 1 && v[0] == 'S' && isdigit(uint8_t(v[1])));
-		return sent ? v : vf2net::fighter_extra(v, *A.m);
+		const bool sent = v.empty() || v == "R" || (v.size() > 1 && v[0] == 'S' && isdigit(uint8_t(v[1]))) || vf2net::look_form(v);
+		if (sent) return v;
+		int f = -1;   // (Game > Customize's: a look's share code, sent as its online form)
+		looks::Look l;
+		if (v.find('-') != std::string::npos && looks::read_code(v, f, l)) return looks::online_extra(f, l);
+		return vf2net::fighter_extra(v, *A.m);
 	};
 	p1 = extra(p1);
 	p2 = extra(p2);
@@ -315,7 +322,9 @@ int main(int argc, char **argv)
 	B.adapter->own_extra = p2;
 	if (!p1.empty() || !p2.empty()) printf("fighters: host %s (%s), guest %s (%s)\n", p1.empty() ? "Normal" : p1.c_str(), vf2net::fighter_words(p1, *A.m).c_str(),
 	                                    p2.empty() ? "Normal" : p2.c_str(), vf2net::fighter_words(p2, *A.m).c_str());
-	std::vector<uint8_t> blob = random ? vf2net::start_blob_random(*A.m, 0, p1, match_seed) : vf2net::start_blob(*A.m);
+	const bool looks_both = vf2net::look_form(p1) && vf2net::look_form(p2);   // (Customize's looks: both sides' this form)
+	if (looks_both) printf("looks: both sides Customize's (%s, %s)\n", p1.c_str(), p2.c_str());
+	std::vector<uint8_t> blob = random ? vf2net::start_blob_random(*A.m, 0, vf2net::release_form(p1), match_seed) : vf2net::start_blob(*A.m);
 	if (stage >= 0) blob[4 + A.m->backup_ram().size() + 64 * 2 + 1] = uint8_t(stage % vf2net::STAGES);
 	if (blob_in) {
 		FILE *f = fopen(blob_in, "rb");
@@ -411,6 +420,7 @@ int main(int argc, char **argv)
 				if (!vw::decode(b, st) || !vf2net::watch_blob_split(st.blob, session_blob, guest)) { printf("a watcher: the start didn't decode\n"); return; }
 				st.blob = session_blob;
 				w.b->adapter->hosting = false;
+				w.b->adapter->watching = true;
 				w.b->adapter->own_extra = w.b->adapter->random_fighters ? guest : std::string();
 				if (!w.sp->start(st)) printf("a watcher: the start didn't load\n");
 				w.b->adapter->sound_starts = true;
@@ -477,12 +487,22 @@ int main(int argc, char **argv)
 			const auto s0 = Clock::now();
 			snapper.before_step(sa);
 			midi_live[0] = sa.frame();
-			if (sa.step(word(real[std::min(na, real.size() - 1)], 0))) { na++; score_a.frame(*A.m); score_a_at[sa.frame()] = score_a; }
+			if (sa.step(word(real[std::min(na, real.size() - 1)], 0))) {
+				na++; score_a.frame(*A.m); score_a_at[sa.frame()] = score_a;
+				// (Customize's looks: each player's carrier in a fight, the first time, on the host's board)
+				static bool said[2] = { false, false };
+				if (A.adapter->looks_match && A.m->game_mode() == 9)
+					for (int pl = 0; pl < 2; pl++)
+						if (const uint32_t bl = A.m->peek32(0x500804 + 4 * uint32_t(pl)); !said[pl] && bl >= 0x500000 && A.m->read_byte(bl + 0x1b0) == 11 + pl) {
+							said[pl] = true;
+							printf("a look worn: player %d on their carrier in a fight, frame %u (%s)\n", pl + 1, sa.frame(), vf2net::fighter_words(A.adapter->extras[pl], *A.m).c_str());
+						}
+			}
 			if (!feed_on && sa.state() == vfnet::Session::State::running) {   // (the host's match to the lobby, as the game sends it)
 				vw::Start st;
 				st.match = 0x5eed;
 				st.meta = { "vf2", build, vw::hex(content), build, { "HOST", "GUEST" }, { "", "" } };
-				st.blob = vf2net::watch_blob(blob, sa.opponent_extra());
+				st.blob = A.adapter->looks_match ? vf2net::watch_blob_looks(blob, A.adapter->extras[0], A.adapter->extras[1]) : vf2net::watch_blob(blob, sa.opponent_extra());
 				feed.begin(st, t);
 				feed_on = true;
 				A.adapter->sound_log = watch_snap;
@@ -556,7 +576,7 @@ int main(int argc, char **argv)
 	if (!failed) {
 		auto pc = std::make_unique<Board>();
 		Board &C = *pc;
-		if (!C.open(load(), interp, error) || (C.adapter->random_fighters = random, C.adapter->own_extra = p2, !C.adapter->begin(blob))) { fprintf(stderr, "vf2net: the straight board didn't start\n"); return 1; }
+		if (!C.open(load(), interp, error) || (C.adapter->random_fighters = random, C.adapter->own_extra = p2, C.adapter->peer_extra(p1), !C.adapter->begin(blob))) { fprintf(stderr, "vf2net: the straight board didn't start\n"); return 1; }
 		C.adapter->checkpoint_every = hashes_path ? 30 : 300;
 		C.adapter->sound_out = [&](const std::vector<uint8_t> &b) { straight_sound.insert(straight_sound.end(), b.begin(), b.end()); midi_live[2] = C.adapter->frame_now(); midi_log(2, midi_live[2], b); };
 		int won[2] = {}, by[2] = {};   // (each versus match as it ends: its rounds)
