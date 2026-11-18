@@ -71,7 +71,7 @@
 .cu-cat.on { color: #ffffff; border-left-color: #d8213a; decorator: horizontal-gradient(#d8213a40 #d8213a00); }
 .cu-cat.none { color: #4c557f; }
 .cu-catname { position: absolute; left: 14dp; top: 0; right: 34dp; line-height: 44dp; font-size: 20dp; font-weight: 700; white-space: nowrap; }
-.cu-count { position: absolute; right: 8dp; top: 0; line-height: 44dp; font-size: 14dp; font-weight: 600; color: #6f79a8; }
+.cu-count { position: absolute; right: 8dp; top: 13dp; line-height: 18dp; font-size: 14dp; font-weight: 600; color: #6f79a8; }
 
 /* Final Tuned's change moves: each move's label, then its two options by name, the one on in yellow */
 .cu-moves { margin: 6dp 4dp 0 14dp; }

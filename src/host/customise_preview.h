@@ -37,6 +37,10 @@ public:
 	bool picture(std::vector<uint32_t> &px, int &w, int &h, uint64_t &seq);
 	// A moves row demonstrated (look_preview::demo's script; "" the showroom again)
 	void demo(const std::string &script, bool opponent);
+	// Paced: the showroom's frames one a tick() (a recording's: a picture each pass, at its own clock), not the arcade's 57.5
+	// a second; and a tick, given n frames' time
+	void paced(bool on);
+	void tick(int frames = 1);
 	// Held, it stops between pictures (the screen not shown)
 	void hold(bool on);
 	enum class State { off, booting, loading, showing, failed };

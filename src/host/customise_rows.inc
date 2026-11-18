@@ -16,17 +16,17 @@ constexpr const char *ROW_KEYS[11][fighter_look::ROWS] = {
 };
 // ROW_DEMO: the preview's demonstration of the row (look_preview::demo's script), its first move
 constexpr const char *ROW_DEMO[11][fighter_look::ROWS] = {
-	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:90 PG:4", "walk:30 f:2 -:1 f:2 fK:4", "u:3 w:8 K:4", "walk:60 o:PG:4 w:45 K:4", "walk:60 PG:4 w:100 u:2 uP:4" },
-	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:90 PG:4", "walk:30 KG:4", "u:3 w:8 K:4", "walk:60 o:PG:4 w:45 K:4", "walk:60 PG:4 w:100 u:2 uP:4" },
-	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:90 PG:4", "walk:30 KG:4", "u:3 w:8 K:4", "walk:60 o:PG:4 w:45 K:4", "walk:60 PG:4 w:100 u:2 uP:4" },
-	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:90 f:2 -:1 f:2 -:1 f:2 fPG:4", "walk:30 b:2 bKG:4", "walk:30 u:2 uK:4", "walk:60 o:PG:4 w:45 K:4", "" },
-	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:90 b:2 bP:4", "walk:30 KG:4", "walk:30 u:2 uK:4", "walk:60 o:PG:4 w:45 K:4", "walk:60 PG:4 w:100 u:2 uP:4" },
-	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:90 f:2 fP:4", "walk:30 d:2 dPK:4", "walk:30 u:2 uK:4", "walk:60 o:PG:4 w:45 K:4", "" },
-	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:90 PG:4", "walk:30 KG:4", "walk:30 u:2 uK:4", "walk:60 o:PG:4 w:45 K:4", "walk:60 PG:4 w:100 u:2 uP:4" },
-	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:90 f:2 fP:4", "walk:30 KG:4", "walk:30 u:2 uK:4", "walk:60 o:PG:4 w:45 K:4", "walk:60 PG:4 w:100 u:2 uK:4" },
-	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:90 PG:4", "walk:30 KG:4", "walk:30 u:2 uK:4", "walk:60 o:PG:4 w:45 K:4", "walk:60 PG:4 w:100 d:2 dPK:4" },
+	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:150 PG:4", "walk:30 f:2 -:1 f:2 fK:4", "u:3 w:8 K:4", "walk:60 o:PG:4 w:45 K:4", "walk:60 PG:4 w:100 u:2 uP:4" },
+	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:150 PG:4", "walk:30 KG:4", "u:3 w:8 K:4", "walk:60 o:PG:4 w:45 K:4", "walk:60 PG:4 w:100 u:2 uP:4" },
+	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:150 PG:4", "walk:30 KG:4", "u:3 w:8 K:4", "walk:60 o:PG:4 w:45 K:4", "walk:60 PG:4 w:100 u:2 uP:4" },
+	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:150 f:2 -:1 f:2 -:1 f:2 fPG:4", "walk:30 b:2 bKG:4", "walk:30 u:2 uK:4", "walk:60 o:PG:4 w:45 K:4", "" },
+	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:150 b:2 bP:4", "walk:30 KG:4", "walk:30 u:2 uK:4", "walk:60 o:PG:4 w:45 K:4", "walk:60 PG:4 w:100 u:2 uP:4" },
+	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:150 f:2 fP:4", "walk:30 d:2 dPK:4", "walk:30 u:2 uK:4", "walk:60 o:PG:4 w:45 K:4", "" },
+	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:150 PG:4", "walk:30 KG:4", "walk:30 u:2 uK:4", "walk:60 o:PG:4 w:45 K:4", "walk:60 PG:4 w:100 u:2 uP:4" },
+	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:150 f:2 fP:4", "walk:30 KG:4", "walk:30 u:2 uK:4", "walk:60 o:PG:4 w:45 K:4", "walk:60 PG:4 w:100 u:2 uK:4" },
+	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:150 PG:4", "walk:30 KG:4", "walk:30 u:2 uK:4", "walk:60 o:PG:4 w:45 K:4", "walk:60 PG:4 w:100 d:2 dPK:4" },
 	{ "", "", "", "", "", "", "", "" },
-	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:90 PG:4", "walk:30 d:2 dKG:4", "walk:30 u:2 uK:4", "walk:60 o:PG:4 w:45 K:4", "walk:60 PG:4 w:100 u:2 uP:4" },
+	{ "walk:30 P:4", "walk:30 K:4", "walk:30 d:2 dK:4", "walk:150 PG:4", "walk:30 d:2 dKG:4", "walk:30 u:2 uK:4", "walk:60 o:PG:4 w:45 K:4", "walk:60 PG:4 w:100 u:2 uP:4" },
 };
 // ROW_INEXACT: a row not exactly its fighter's own on a look (the game's code tests the fighter's number: on a look
 // another fighter is carrying it): Shun's P+G and P+K+G moves (his drinks), Lion's throws (another comes out)

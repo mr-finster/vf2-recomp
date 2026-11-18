@@ -26,6 +26,8 @@ struct Preview::Impl
 	bool shape_new = true;
 	std::string demo;
 	bool demo_opponent = false;
+	bool paced = false;
+	int ticks = 0;
 	// (made: the newest picture)
 	std::vector<uint32_t> px;
 	int w = 0, h = 0;
@@ -107,6 +109,16 @@ void Preview::demo(const std::string &script, bool opponent)
 	d->demo = script, d->demo_opponent = opponent;
 }
 
+void Preview::paced(bool on) { std::lock_guard<std::mutex> lk(d->mx); d->paced = on; d->cv.notify_all(); }
+void Preview::tick(int frames)
+{
+	{
+		std::lock_guard<std::mutex> lk(d->mx);
+		d->ticks += frames;
+	}
+	d->cv.notify_all();
+}
+
 void Preview::hold(bool on)
 {
 	{
@@ -184,11 +196,24 @@ void Preview::run()
 			next = clock_::now();
 			continue;
 		}
-		// the showroom's next frame, at the arcade's pace (57.5 a second)
-		next += std::chrono::microseconds(17391);
-		const auto now = clock_::now();
-		if (next > now) std::this_thread::sleep_until(next);
-		else if (now - next > std::chrono::milliseconds(100)) next = now;
+		// the showroom's next frame, at the arcade's pace (57.5 a second), or paced: one a tick
+		bool paced_now;
+		{
+			std::unique_lock<std::mutex> lk(d->mx);
+			paced_now = d->paced;
+			if (paced_now) {
+				d->cv.wait(lk, [&] { return d->quit || d->ticks > 0 || d->gen != g; });
+				if (d->quit) return;
+				if (d->ticks <= 0) continue;
+				d->ticks--;
+			}
+		}
+		if (!paced_now) {
+			next += std::chrono::microseconds(17391);
+			const auto now = clock_::now();
+			if (next > now) std::this_thread::sleep_until(next);
+			else if (now - next > std::chrono::milliseconds(100)) next = now;
+		}
 		publish(pv->step());
 	}
 }

@@ -3876,6 +3876,7 @@ int main(int argc, char **argv)
 		if (const int st = cu.status(); st != preview_said) { preview_said = st; menu.refresh(); }   // (its words: made again)
 		if (!preview) return;
 		preview->hold(false);
+		if (rec.on || getenv("VF2_RECORD")) { preview->paced(true); preview->tick(); cu.paced_dt = 1.0f / float(rec.hz); }   // (a recording: the showroom a frame a picture)
 		int ow = 0, oh = 0;
 		SDL_GetCurrentRenderOutputSize(r, &ow, &oh);
 		const SDL_FRect whole{ 0, 0, float(ow), float(oh) };

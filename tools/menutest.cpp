@@ -2174,6 +2174,14 @@ int main(int argc, char **argv)
 		check(ak.row[fighter_look::ROW_THROWS] == 10, "the throws Lion's");
 		for (int i = 0; i < 4; i++) shot("", w, h);
 		shot("customize_moves_inexact.png", w, h);
+		// (Up row by row to the preset, then Up again: back to the category shown, Moves; Left and Right turn the rows)
+		for (int i = 0; i < 6; i++) key(SDL_SCANCODE_UP);
+		{
+			const auto cats = gm.boxes("cu-cat"), sel = gm.boxes("selected");
+			bool back = false;
+			for (const auto &b : sel) back = back || (!cats.empty() && b.y0 == cats.back().y0 && b.x0 == cats.back().x0);
+			check(back, "Up from the moves' preset: back to the category, Moves");
+		}
 		gm.close();
 	}
 	pages(gm, w, h);

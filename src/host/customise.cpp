@@ -296,6 +296,24 @@ std::string mv_keys(int r, int who)
 	if (r < MV_MOVE || r >= MV_POSE || who < 0 || who >= FIGHTERS) return "";
 	return ROW_KEYS[who][r - MV_MOVE];
 }
+// The same in the row's own column (16 letters of the mono font at most): whole inputs only, then "…" when some are left
+// for the info bar, never one cut through
+std::string mv_hint(int r, int who)
+{
+	const std::string all = mv_keys(r, who);
+	auto letters = [](const std::string &t) { int n = 0; for (unsigned char ch : t) n += (ch & 0xc0) != 0x80; return n; };
+	if (letters(all) <= 16) return all;
+	std::string out;
+	for (size_t at = 0; at < all.size();) {
+		size_t sp = all.find(' ', at);
+		if (sp == std::string::npos) sp = all.size();
+		const std::string word = all.substr(at, sp - at);
+		if (letters(out) + (out.empty() ? 0 : 1) + letters(word) > 14) break;
+		out += (out.empty() ? "" : " ") + word;
+		at = sp + 1;
+	}
+	return out + " \u2026";
+}
 
 } // namespace
 
@@ -399,7 +417,9 @@ menu_page page(Host &h)
 		sent = l, sent_fighter = fighter(), sent_costume = shown_costume();
 		if (h.show) h.show(fighter(), shown_costume(), l);
 	};
-	auto show = [look, send] { hover = -1; send(look()); };
+	// (the look as kept, nothing tried on; but in Moves, where nothing's tried on by resting, the row rested on goes on
+	// being demonstrated: a row turned, the preset, Random, another fighter, the picture shows it with the new moves)
+	auto show = [look, send] { if (cat != C_MOVES) hover = -1; send(look()); };
 	auto put_on = [&h, look, with, send](int c, int t) {
 		look() = with(look(), c, t);
 		h.changed();
@@ -721,6 +741,10 @@ menu_page page(Host &h)
 			}
 			// (the moves: the preset in the panel's head, the rows under it, Up and Down between them, none past the last)
 			if (cat == C_MOVES && along > 0 && sel == TILE + int(MV_ROWS)) return true;
+			// (the first row: Up to the preset, not the costume above; and Up from the preset back to the category shown:
+			// Left and Right turn the rows, so Left can't; VF1's)
+			if (cat == C_MOVES && along < 0 && sel == TILE + 1) { h.menu.select_row(TILE); return true; }
+			if (cat == C_MOVES && along < 0 && sel == TILE) { h.menu.select_row(CAT + cat); return true; }
 			// (the looks' row: Up to the profile above it, and Down from the profile or costume back to the look worn)
 			if (along < 0 && sel >= SLOT && sel <= OPTIONS) { h.menu.select_row(PROFILE); return true; }
 			if (along > 0 && (sel == PROFILE || sel == TYPE_A || sel == TYPE_B)) { h.menu.select_row(SLOT + profile().active[size_t(fighter())]); return true; }
@@ -816,7 +840,7 @@ menu_page page(Host &h)
 			}
 			if (h.demo) h.demo(script, opponent);
 		}
-		if (cam_last && now > cam_last) steer(std::min(0.1f, float(now - cam_last) / 1e9f));
+		if (cam_last && now > cam_last) steer(h.paced_dt > 0 ? h.paced_dt : std::min(0.1f, float(now - cam_last) / 1e9f));
 		cam_last = now;
 		cam_box = box;
 		if (cam != cam_sent && h.camera) { h.camera(cam.yaw, cam.dist, cam.height); cam_sent = cam; }
@@ -896,7 +920,7 @@ menu_page page(Host &h)
 			for (int k = 0; k < MV_ROWS; k++) {
 				const int who = mv_value(lm, f, k);
 				r += "<div " + menu_row(TILE + 1 + k, sel, "cu-mrow" + std::string(who != f ? " set" : "") + (mv_inexact(k, who) && who != f ? " inexact" : "")) + "><div class=\"cu-mrname\">" + E(MV_NAME[k]) + "</div>";
-				r += "<div class=\"cu-mrkeys\">" + E(mv_keys(k, who)) + "</div>";
+				r += "<div class=\"cu-mrkeys\">" + E(mv_hint(k, who)) + "</div>";
 				r += "<div class=\"cu-mrsrc\"><span class=\"tri back\"></span>" + E(SHORT[who]) + "<span class=\"tri\"></span></div></div>";
 			}
 			r += "</div>";

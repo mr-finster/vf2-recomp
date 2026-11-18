@@ -29,6 +29,8 @@ struct Host
 	// The picture demonstrating a moves row (look_preview::demo's script, the look shown doing it over and over; opponent:
 	// the other fighter drawn, for throws and the floor's), "" the showroom again
 	std::function<void(const std::string &script, bool opponent)> demo;
+	// A recording: each picture this many seconds (the camera's keys turn it by the pictures, not the clock); 0 the clock
+	float paced_dt = 0;
 	// What would refuse a look on a fighter in a costume (model2a::check_look: arms of another size than the torso's
 	// frame, textures with no room): the rows that would make it dimmed, with the reason. None: nothing refused
 	std::function<model2a::look_fit(const looks::Look &look, int fighter, int costume)> fit;

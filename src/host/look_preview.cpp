@@ -314,6 +314,9 @@ void look_preview::demo(const std::string &script, bool opponent)
 			st.frames = atoi(body.c_str() + c + 1);
 		}
 		if (st.frames > 0) m_demo.push_back(st);
+		// (a walk in, then let go 20 frames, as vf2moves' probe stood when it found the rows' moves: a throw pressed from the
+		// walk (forward never let go) came out as the base's own →P instead)
+		if (st.walk) m_demo.push_back(demo_step{ st.who, "-", 20, false });
 	}
 }
 
@@ -349,6 +352,8 @@ void look_preview::demo_frame()
 		}
 		return b;
 	};
+	// (a walk in stops as close as vf2moves' probe stood to find the rows' moves: a throw's range is that close)
+	constexpr float CLOSE = 0.95f;
 	m_held[1] = m_held[2] = 0;
 	if (m_demo_at < m_demo.size()) {
 		const demo_step &st = m_demo[m_demo_at];
@@ -356,8 +361,8 @@ void look_preview::demo_frame()
 		const u32 b = m.peek32(0x500804 + 4 * u32(m_side));
 		float dist = 9;
 		if (b) { const u32 v = m.peek32(b + 0x5f4); memcpy(&dist, &v, 4); }
-		if (!(st.walk && dist < 1.05f)) m_held[1 + pl] = mask(st.mask, pl);
-		if (--m_demo_left <= 0 || (st.walk && dist < 1.05f)) {
+		if (!(st.walk && dist < CLOSE)) m_held[1 + pl] = mask(st.mask, pl);
+		if (--m_demo_left <= 0 || (st.walk && dist < CLOSE)) {
 			m_demo_at++;
 			m_demo_left = m_demo_at < m_demo.size() ? m_demo[m_demo_at].frames : 0;
 		}
