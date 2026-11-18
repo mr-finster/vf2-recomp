@@ -45,9 +45,11 @@ const std::vector<arcade_setting> KIDS = {
 	{ "free_play", "COIN/CREDIT SETTING", { "OFF", "ON" }, 0, COIN_SETTING, 0xff, { 0x00, FREE_PLAY } },
 };
 
+const std::vector<arcade_setting> NONE;   // Die Hard: not mapped yet
+
 } // namespace
 
-const std::vector<arcade_setting> &arcade_settings(game g) { return g == game::vfkids ? KIDS : REMIX; }
+const std::vector<arcade_setting> &arcade_settings(game g) { return g == game::vfkids ? KIDS : g == game::vfremix ? REMIX : NONE; }
 
 int arcade_setting_index(game g, const std::string &id)
 {
@@ -120,6 +122,7 @@ bool settings_write(game g, std::vector<uint8_t> &d, const std::vector<int> &val
 patch_set free_play_notices(game g)
 {
 	patch_set s;
+	if (g == game::diehard) return s;
 	code_patch p;
 	if (g == game::vfremix)
 	{

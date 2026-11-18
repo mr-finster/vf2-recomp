@@ -111,6 +111,18 @@ void vfremix(patch_set &s, int extra)
 		a.w16(uint16_t(int16_t(703 + extra + 10)));
 		s.patches.push_back(make("VF Remix: a stage models' screen box widened in x", b.at, 4, b.crc, std::move(a.out)));
 	}
+	// The floor at every update: the VBLANK handler (0x060078C0) puts the floor's new rotation and coefficient tables
+	// in (0x060061BE: flips 0x0604EFD8, copies them to VDP2, clears the pending word 0x06077208) only when the SCU DSP
+	// isn't running (byte 0x0609C80D 0). When a camera keeps the master's DSP jobs running into that VBLANK every
+	// update (0x0602FB0C: two programs, then a wait on the byte), the table stays pending, the routine that writes the
+	// next one (0x06005E9C) skips while one is pending, and the floor stands still while the 3D moves (20 updates, then
+	// a jump of up to 50 plane dots and 13% in scale). At 4:3 the ring's far corner is off the picture; in the sides it
+	// is the floor's ring corner left behind, then jumping away. Ours: the test's branch (0x0600793C BF) a NOP, so the
+	// tables go in at that VBLANK whatever the DSP is doing (the copy reads only the floor's own buffers, 0x06076430 up).
+	sh2_asm f{ 0x0600793a, {} };
+	f.w16(0x2338);   // TST R3,R3 (the game's)
+	f.nop();         // was BF 0x0600794C: past the tables when the DSP runs
+	s.patches.push_back(make("VF Remix: the floor's tables go in at every update, the SCU DSP running or not", 0x0600793a, 4, 0x88af8f51u, std::move(f.out)));
 }
 
 } // namespace

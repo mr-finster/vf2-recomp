@@ -14,6 +14,7 @@
 #include "../video/vdp1.h"
 #include "audiocpu.h"
 #include "eeprom93c46.h"
+#include "game.h"
 #include "scu.h"
 #include "smpc.h"
 #include <cstdint>
@@ -48,8 +49,6 @@ struct sound_bus : audiocpu::bus
 	uint16_t read(uint32_t a, uint16_t mem_mask) override;
 	void write(uint32_t a, uint16_t data, uint16_t mem_mask) override;
 };
-
-enum class game { vfremix, vfkids };
 
 struct board
 {

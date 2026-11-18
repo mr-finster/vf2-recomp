@@ -500,7 +500,7 @@ patch_set parallax_patches(game g)
 {
 	patch_set s;
 	if (g == game::vfremix) vfremix(s);
-	else vfkids(s);
+	else if (g == game::vfkids) vfkids(s);
 	if (std::getenv("STV_PARALLAX_LOG")) add_log(s);
 	return s;
 }
