@@ -214,3 +214,19 @@
 /* a moves row's words in the info bar: two lines inside it (VF1 Recomp's 0011) */
 .cu-what.two { top: 3dp; height: 36dp; line-height: 17dp; font-size: 15dp; white-space: normal; overflow: hidden; }
 .cu-what.two .cu-keys { font-size: 12dp; }
+/* a move list's head (the owner's pills): the groups as pills, the open one lit in VF4's selected yellow, four at a time
+   (Z / C, LT / RT); then the row's fighter as a choice, "Fighter ◀ [ Pai ▾ ] ▶" (Left / Right) */
+.cu-pills { display: block; height: 30dp; line-height: 30dp; padding-left: 6dp; white-space: nowrap; overflow: hidden; }
+.cu-pill { display: inline-block; height: 22dp; line-height: 22dp; padding: 0 10dp; margin: 0 4dp 0 0; vertical-align: middle; border-radius: 11dp; font-size: 13dp; font-weight: 700;
+	color: #7f89b8; background-color: #1a2142; }
+.cu-pill.on { color: #121628; background-color: #f2d14b; }
+.cu-pillmore { display: inline-block; width: 8dp; height: 8dp; margin: 0 6dp 0 2dp; vertical-align: middle; decorator: image(tri-right.png); image-color: #6f79a8; }
+.cu-pillmore.back { decorator: image(tri-left.png); margin: 0 6dp 0 0; }
+.cu-mlwho { display: block; height: 32dp; line-height: 30dp; padding-left: 8dp; margin-bottom: 2dp; white-space: nowrap; }
+.cu-mllab { display: inline-block; font-size: 13dp; font-weight: 700; color: #7f89b8; margin-right: 10dp; }
+.cu-mlwho .bigtri { display: inline-block; width: 13dp; height: 13dp; margin: 0 8dp; decorator: image(tri-right.png); image-color: #f2d14b; }
+.cu-mlwho .bigtri.back { decorator: image(tri-left.png); }
+.cu-mlchip { display: inline-block; height: 26dp; line-height: 26dp; padding: 0 10dp 0 12dp; border-width: 1dp; border-color: #4c5585; border-radius: 6dp;
+	background-color: #161c38; font-size: 17dp; font-weight: 700; color: #e8ebf8; }
+.cu-mlchip.set { color: #f2d14b; border-color: #8a7a36; }
+.cu-mlchip .drop { display: inline-block; width: 9dp; height: 9dp; margin-left: 8dp; decorator: image(tri-down.png); image-color: #9aa4cf; }

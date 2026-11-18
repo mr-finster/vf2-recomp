@@ -2205,6 +2205,11 @@ int main(int argc, char **argv)
 			if (!n) printf("ok   customize_moves_list.png: no words over others\n");
 			key(SDL_SCANCODE_RIGHT);
 			check(ak.row[fighter_look::ROW_THROWS] == 7 && customise::test_listing() == throws, "Right in the list: the throws Wolf's, the list open still");
+			check(gm.boxes("cu-pill").size() >= 3 && gm.boxes("cu-mlchip").size() == 1, "the list's head: the groups' pills, the fighter's chip");
+			key(SDL_SCANCODE_C);
+			check(customise::test_listing() == throws + 1, "C: the next group's list (Specials)");
+			key(SDL_SCANCODE_Z);
+			check(customise::test_listing() == throws, "Z: back to Throws");
 			key(SDL_SCANCODE_ESCAPE);
 			check(customise::test_listing() == -1 && gm.selected() == tile + 1 + throws, "B (Esc): back to the throws' row");
 			cu.demo = nullptr;

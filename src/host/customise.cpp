@@ -181,6 +181,10 @@ Look sent{};
 int sent_fighter = -1, sent_costume = -1;
 uint64_t cam_last = 0;
 
+// A row's move list (A on a moves row: every move of the row from its fighter, ROW_MOVES): the row open (MV_MOVE..), -1
+// none; its first line shown
+int listing = -1, list_top = 0;
+
 void steer(float dt)
 {
 	float turn = 0, zoom = 0, rise = 0;
@@ -200,7 +204,7 @@ void steer(float dt)
 				};
 				turn += axis(SDL_GAMEPAD_AXIS_RIGHTX);
 				rise -= axis(SDL_GAMEPAD_AXIS_RIGHTY);
-				zoom += axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) - axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
+				if (listing < 0) zoom += axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) - axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);   // (a move list's: its groups)
 			}
 		SDL_free(ids);
 	}
@@ -300,9 +304,7 @@ std::string mv_keys(int r, int who)
 	if (r < MV_MOVE || r >= MV_POSE || who < 0 || who >= FIGHTERS) return "";
 	return ROW_KEYS[who][r - MV_MOVE];
 }
-// A row's move list (A on a moves row: every move of the row from its fighter, ROW_MOVES): the row open (MV_MOVE..), -1
-// none; its first line shown
-int listing = -1, list_top = 0;
+// A row's move list's lines (listing: steer's)
 constexpr int LIST_LINES = 11;
 std::vector<const row_move *> row_list(int r, int who)
 {
@@ -776,6 +778,27 @@ menu_page page(Host &h)
 					return true;
 				}
 				if (along) { go(std::clamp(at + along, 0, std::max(n - 1, 0))); return true; }
+				// (the groups, the pills over the list: Z / C, LT / RT; LB / RB (Q / E) stay the fighter's, Left / Right the
+				// row's fighter)
+				int group = 0;
+				if (e.type == SDL_EVENT_KEY_DOWN && !(e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) && (e.key.key == SDLK_Z || e.key.key == SDLK_C))
+					group = e.key.key == SDLK_Z ? -1 : 1;
+				if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && (e.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
+					static bool pulled[2];
+					const int k = e.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+					if (e.gaxis.value > 16000 && !pulled[k]) group = k ? 1 : -1;
+					pulled[k] = e.gaxis.value > 8000;
+					if (!group) return true;
+				}
+				if (group) {
+					for (int r = listing, k = 0; k < MV_POSE - MV_MOVE; k++) {
+						r = MV_MOVE + wrap(r - MV_MOVE + group, MV_POSE - MV_MOVE);
+						if (!row_list(r, mv_value(look_now(), fighter(), r)).empty()) { listing = r; break; }
+					}
+					list_top = 0;
+					go(0);
+					return true;
+				}
 				if (across) {
 					moves_turn(1 + listing, across);
 					const int n2 = int(row_list(listing, mv_value(look_now(), fighter(), listing)).size());
@@ -943,7 +966,7 @@ menu_page page(Host &h)
 			r += "<div class=\"cu-stage\"><div class=\"key\">" + std::string(pad ? "View" : "Tab") + "</div><div class=\"cu-label\">" + E(tr::CU_STAGE) + "</div>";
 			r += "<div " + menu_row(STAGE, sel, "cu-tab stage") + "><span class=\"tri back\"></span>" + E(h.stage_name ? h.stage_name(it == h.stages.end() ? -1 : h.stage) : std::string(tr::CU_STAGE)) + "<span class=\"tri\"></span></div></div>";
 		}
-		r += "<div class=\"cu-camhints\">" + (pad ? hint("RS", tr::HINT_ROTATE) + hint("LT/RT", tr::HINT_ZOOM) + hint("R3", tr::HINT_RESET)
+		r += "<div class=\"cu-camhints\">" + (pad ? hint("RS", tr::HINT_ROTATE) + (cat == C_MOVES && listing >= 0 ? std::string() : hint("LT/RT", tr::HINT_ZOOM)) + hint("R3", tr::HINT_RESET)
 		                                       : hint("J/L", tr::HINT_ROTATE) + hint("I/K", tr::HINT_ZOOM) + hint("U/M", tr::HINT_PAN) + hint("Home", tr::HINT_RESET)) + "</div>";
 		r += "<div class=\"cu-title\">" + E(tr::G_CUSTOMISE) + "</div>";
 		// the fighter: LB, an arrow, the name, an arrow, RB
@@ -1002,8 +1025,18 @@ menu_page page(Host &h)
 			const Look &lm = look();
 			const int who = mv_value(lm, f, listing);
 			const std::vector<const row_move *> ms = row_list(listing, who);
-			r += "<div class=\"cu-mv\"><div class=\"cu-mvhead\">" + E(MV_NAME[listing]) + " · <span class=\"cu-mvwho" + std::string(who != f ? " set" : "") +
-			     "\"><span class=\"tri back\"></span>" + E(SHORT[who]) + "<span class=\"tri\"></span></span></div>";
+			// (the groups as pills, the open one lit (VF4's selected yellow), four at a time round it: Z / C, LT / RT; then the
+			// row's fighter as a choice: Left / Right)
+			std::vector<int> groups;
+			for (int g = MV_MOVE; g < MV_POSE; g++) if (!row_list(g, mv_value(lm, f, g)).empty()) groups.push_back(g);
+			const int at = int(std::find(groups.begin(), groups.end(), listing) - groups.begin());
+			const int from = std::clamp(at - 1, 0, std::max(0, int(groups.size()) - 4));
+			r += "<div class=\"cu-mv\"><div class=\"cu-pills\">" + std::string(from > 0 ? "<span class=\"tri back cu-pillmore\"></span>" : "");
+			for (int k = from; k < int(groups.size()) && k < from + 4; k++)
+				r += "<span class=\"cu-pill" + std::string(groups[size_t(k)] == listing ? " on" : "") + "\">" + E(MV_NAME[groups[size_t(k)]]) + "</span>";
+			if (from + 4 < int(groups.size())) r += "<span class=\"tri cu-pillmore\"></span>";
+			r += "</div><div class=\"cu-mlwho\"><span class=\"cu-mllab\">" + E(tr::CU_MV_FIGHTER) + "</span><span class=\"bigtri back\"></span><span class=\"cu-mlchip" +
+			     std::string(who != f ? " set" : "") + "\">" + E(SHORT[who]) + "<span class=\"drop\"></span></span><span class=\"bigtri\"></span></div>";
 			for (int i = list_top; i < int(ms.size()) && i < list_top + LIST_LINES; i++) {
 				const row_move &m = *ms[size_t(i)];
 				r += "<div " + menu_row(TILE + 1 + i, sel, "cu-mrow cu-mline" + std::string(m.demo_ok ? "" : " nodemo")) + "><div class=\"cu-mlkeys\">" + E(m.keys) +
@@ -1183,6 +1216,7 @@ menu_page page(Host &h)
 		                      : sel == TILE ? tr::CU_HELP_MV_PRESET : sel > TILE && sel <= TILE + int(MV_ROWS) ? tr::CU_HELP_MV_ROW : tr::CU_HELP_MOVES;
 		r += "<div class=\"cu-foot\"><div class=\"cu-help\">" + E(help) + "</div><div class=\"cu-hints\">";
 		const bool put = !(cat == C_MOVES && listing >= 0);   // (a move list's line: nothing to put on, A does nothing there)
+		if (!put) r += pad ? hint("LT/RT", tr::CU_HINT_GROUP) : hint("Z/C", tr::CU_HINT_GROUP);   // (a move list's groups)
 		if (pad) r += hint("Y", tr::HINT_RANDOM) + hint("X", tr::HINT_REMOVE) + hint("B", tr::HINT_BACK) + (put ? hint("A", tr::HINT_PUT_ON) : std::string());
 		else r += hint("R", tr::HINT_RANDOM) + hint("Del", tr::HINT_REMOVE) + hint("Esc", tr::HINT_BACK) + (put ? hint("Enter", tr::HINT_PUT_ON) : std::string());
 		r += "</div></div></div>";
