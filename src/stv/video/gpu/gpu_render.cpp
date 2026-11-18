@@ -803,12 +803,15 @@ struct gpu_renderer::impl
 		// Remix's 30 Hz fights: dozens each in-between, the edge strips of arms, backs and legs). A corner it shares
 		// with blended polygons (the same point to the bit) takes their move, its other corners the mean of those. One
 		// joined to none is a model of its own (a hand the game swapped for a fist, a fist's knuckles): the polygons of
-		// it that share corners, together, take the move of the blended corner nearest to them where cur has both, if
-		// one is within JOIN dots and at the depth of the corner it's nearest to (a tenth either way): the wrist the
-		// fist is on. Left where cur had them, a fist stood a whole update's punch ahead of its arm, a hand's width off
-		// it, and knuckles floated above a fist (VF Remix's match, pictures 105 and 420 of clip v4). One with no
-		// blended corner that close, at that depth, is left where cur has it, as moving it with whatever is nearest on
-		// the screen moved it with what is in front of it or behind it
+		// it that share corners, together, take the move of the moved corner nearest to them where cur has both (one
+		// blended, or one of a polygon joined to blended ones: a forearm's end is often that), if one is within JOIN
+		// dots and at the depth of the corner it's nearest to (a tenth either way): the wrist the fist is on. (Blended
+		// corners only, a punch's fist stayed a forearm ahead of its arm: the wrist's polygons were joined ones, the
+		// nearest blended corner 12-20 dots away; VF Remix's match, clip v9 pictures 420-421.) Left where cur had them,
+		// a fist stood a whole update's punch ahead of its arm, a hand's width off it, and knuckles floated above a fist
+		// (VF Remix's match, pictures 105 and 420 of clip v4). One with no moved corner that close, at that depth, is
+		// left where cur has it, as moving it with whatever is nearest on the screen moved it with what is in front of
+		// it or behind it
 		if (!moves.empty())
 		{
 			std::unordered_map<uint64_t, const moved *> at;
@@ -886,7 +889,8 @@ struct gpu_renderer::impl
 				const vdp1_cmd3d &k = *alone[i];
 				auto &b = best.emplace(root(i), std::make_pair(JOIN * JOIN, nullptr)).first->second;
 				for (int j = 0; j < 4; j++)
-					for (const moved &m : moves)
+					for (const auto *set : { &moves, &placed })
+					for (const moved &m : *set)
 					{
 						const float dx = m.x - k.x[j], dy = m.y - k.y[j], d = dx * dx + dy * dy;
 						if (d > b.first || k.w[j] <= 0 || m.w <= 0 || std::fabs(m.w - k.w[j]) > 0.1f * k.w[j]) continue;

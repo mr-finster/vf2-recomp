@@ -34,7 +34,9 @@ struct vdp1_cmd3d
 	uint8_t pad[1] = {};                                 // (pad[0]: set only in smooth motion's in-between copies: not drawn)
 	uint8_t scenery = 0;                                 // 1: one of the stage's own models (VF Remix's ring edge), not a
 	                                                     // fighter's (Lighting lights the fighters only)
-	uint8_t spare = 0;
+	uint8_t snapped = 0;                                 // 1: moved onto the floor's edge (vdp2_draw.h, snap_ring_edges) after its
+	                                                     // words were checked against it: drawn from it though now off them,
+	                                                     // its edges pushed out whole and smoothed (gpu_vdp1.cpp)
 	uint32_t id = 0;                                     // which polygon of which model, the same from frame to frame where
 	                                                     // the game's tables allow (0: unknown), for blending between frames
 };

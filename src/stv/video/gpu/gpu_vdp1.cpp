@@ -976,9 +976,11 @@ struct gpu_vdp1::builder
 		// Its edges are pushed out half a native pixel, so a sharp corner's point goes out by d / sin(half its angle):
 		// a sliver's 2-degree corner by 28 native pixels, a long wisp off a face (VF Remix's chins, noses, fists:
 		// docs/lighting.md). The two edges at a corner sharper than 60 degrees are pushed less, 2 sin(half its angle) of
-		// the push, so that no point goes out more than a native pixel (twice the push); the other edges as before
+		// the push, so that no point goes out more than a native pixel (twice the push); the other edges as before. Not
+		// a ring-edge strip snapped onto the floor's outline (vdp2_draw.h snap_ring_edges, the snapped mark): its
+		// 14-degree corners pushed less, its outer edge lay 0.4 to 0.6 of a line off the line it was put on
 		double push[4] = { 1, 1, 1, 1 };   // (each edge's share of the push: edge i from corner i to i + 1)
-		for (int i = 0; i < 4; i++)
+		for (int i = 0; i < 4 && !(k3 && k3->snapped); i++)
 		{
 			int a = (i + 3) & 3, b = (i + 1) & 3;
 			auto same = [&](int j, int k) { return std::fabs(X[j] - X[k]) < 1e-9 && std::fabs(Y[j] - Y[k]) < 1e-9; };
@@ -1125,7 +1127,9 @@ struct gpu_vdp1::builder
 		// bigger than dots) and across the outer edges (not shadows, not meshes: those keep their hard edges)
 		const bool plain = !(hm & (V1H_MSB_ON | V1H_MESH));
 		if (o.m_sharp && textured && n > 1 && plain) h.flags |= V1F_SHARP;
-		if (o.m_edge && plain) h.flags |= V1F_EDGE;
+		// (and a ring-edge strip snapped onto the floor's outline always: past the floor's corner its outer edge is the
+		// ring's edge, smooth as the floor's own beside it, vdp2.comp rot_cov)
+		if ((o.m_edge || (k3 && k3->snapped)) && plain) h.flags |= V1F_EDGE;
 		if (h.units)
 		{
 			h.unit0 = L.units;
@@ -1162,7 +1166,7 @@ struct gpu_vdp1::builder
 	// is the command's 3D what its own corners say (to a pixel or so)? (sprites: no corners to compare)
 	bool p3d_agrees(int type) const
 	{
-		if (type < 2) return true;
+		if (type < 2 || k3->snapped) return true;
 		const uint16_t xs[4] = { c.xa, c.xb, c.xc, c.xd }, ys[4] = { c.ya, c.yb, c.yc, c.yd };
 		for (int j = 0; j < 4; j++)
 			if (std::fabs(int16_t(xs[j]) - double(k3->x[j])) > 2 || std::fabs(int16_t(ys[j]) - double(k3->y[j])) > 2) return false;
