@@ -2346,7 +2346,7 @@ std::unique_ptr<rbg_probe> rbg_probe_impl::make(const frame_packet &p, const mam
 bool snap_ring_edges(const frame_packet &p, const mame_quirks &q, frame_packet &out)
 {
 	// the strips first (most lists have none: no probe made)
-	struct strip { size_t ev, cmd; };
+	struct strip { size_t ev, cmd; bool agrees; };
 	std::vector<strip> found;
 	for (size_t ei = 0; ei < p.vdp1.size(); ei++)
 	{
@@ -2355,12 +2355,35 @@ bool snap_ring_edges(const frame_packet &p, const mame_quirks &q, frame_packet &
 		const std::vector<uint8_t> &v = *e.vram;
 		auto rd = [&](uint32_t a) { return uint16_t(v[a & 0x7ffff] << 8 | v[(a + 1) & 0x7ffff]); };
 		for (size_t c = 0; c < e.cmds.size(); c++)
-			if (e.cmds3d[c].valid && (rd(e.cmds[c].addr) & 0xf) == 2 && rd(e.cmds[c].addr + 4) == 0x10c0) found.push_back(strip{ ei, c });
+		{
+			const uint32_t a = e.cmds[c].addr;
+			const vdp1_cmd3d &k = e.cmds3d[c];
+			if (!k.valid || (rd(a) & 0xf) != 2 || rd(a + 4) != 0x10c0) continue;
+			// (whether its words are its 3D rounded, as the renderer checks before drawing from the 3D: one moved further
+			// than that is drawn from the moved 3D all the same, the snapped mark, so only one that agreed is)
+			bool agrees = true;
+			for (int j = 0; j < 4; j++)
+				agrees = agrees && std::fabs(int16_t(rd(a + 0x0c + 4 * j)) - double(k.x[j])) <= 2 && std::fabs(int16_t(rd(a + 0x0e + 4 * j)) - double(k.y[j])) <= 2;
+			found.push_back(strip{ ei, c, agrees });
+		}
 	}
 	if (found.empty()) return false;
-	auto pr = make_rbg_probe(p, q, 16);
+	auto pr = make_rbg_probe(p, q, 64);
 	if (!pr) return false;
-	const double reach = 1.5, step = 1.0 / 16;
+	// inset: how far under the floor's own edge an edge over the floor goes, in lines (the floor's smoothed edge then the
+	// one seen: at 0 the strips' own edges showed through it by up to a 4K dot, Jeffry's ring 1.3; 0.25 still 0.4;
+	// 0.4 none, the floor's edge as straight as with no strips, 0.04 of a 4K dot)
+	const double reach = 1.5, step = 1.0 / 16, far_reach = 6, inner_reach = 2.5, inset = 0.4;
+	// (a change of showing between y0 and y1, found at step: halved twice, to the probe's 1/64 of a line, its middle)
+	auto refine = [&](double x, double y0, double y1) {
+		const bool s0 = pr->shows(x, y0);
+		for (int i = 0; i < 2; i++)
+		{
+			const double m = 0.5 * (y0 + y1);
+			if (pr->shows(x, m) == s0) y0 = m; else y1 = m;
+		}
+		return 0.5 * (y0 + y1);
+	};
 	// the outline nearest (x, y) up or down the column: the signed distance to where the floor starts or stops
 	// showing, or NaN past reach
 	auto nearest = [&](double x, double y) {
@@ -2369,11 +2392,44 @@ bool snap_ring_edges(const frame_packet &p, const mame_quirks &q, frame_packet &
 			for (int sg = 1; sg >= -1; sg -= 2)
 			{
 				const double yy = y + sg * d * step;
-				if (pr->shows(x, yy) != s0) return sg > 0 ? (d - 0.5) * step : -(d - 0.5) * step;
+				if (pr->shows(x, yy) != s0) return refine(x, yy - sg * step, yy) - y;
 			}
 		return std::nan("");
 	};
+	// how far down from (x, y), off the floor, the floor starts (NaN: on the floor, or none within far_reach)
+	auto down = [&](double x, double y) {
+		if (pr->shows(x, y)) return std::nan("");
+		for (int d = 1; d <= int(far_reach / step); d++)
+			if (pr->shows(x, y + d * step)) return refine(x, y + (d - 1) * step, y + d * step) - y;
+		return std::nan("");
+	};
+	// the outline under an edge's corner that has none below it (past the floor's corner): the line through the
+	// outline under points along the edge from its other corner, as far as they keep to one line (each side of the
+	// ring is one straight line; past the floor's corner the outline below is its next side's), or NaN
+	auto extend = [&](double xh, double yh, double xm, double ym) {
+		std::vector<std::pair<double, double>> pt;
+		for (int i = 0; i < 20; i++)
+		{
+			const double f = i / 20.0, x = xh + f * (xm - xh), y = yh + f * (ym - yh), dd = down(x, y);
+			if (std::isnan(dd)) break;
+			if (pt.size() >= 2)
+			{
+				const auto &p0 = pt.front(), &p1 = pt.back();
+				if (std::fabs(p0.second + (p1.second - p0.second) * (x - p0.first) / (p1.first - p0.first) - (y + dd)) > 0.1) break;
+			}
+			pt.push_back({ x, y + dd });
+		}
+		if (pt.size() < 3) return std::nan("");
+		double sx = 0, sy = 0, sxx = 0, sxy = 0;
+		for (const auto &q : pt) { sx += q.first; sy += q.second; sxx += q.first * q.first; sxy += q.first * q.second; }
+		const double n = double(pt.size()), den = n * sxx - sx * sx;
+		if (std::fabs(den) < 1e-9) return std::nan("");
+		const double b = (n * sxy - sx * sy) / den, a0 = (sy - b * sx) / n;
+		return a0 + b * xm - ym;
+	};
 	bool moved = false;
+	struct corner { size_t ev; float x, y; };
+	std::vector<corner> inner_moved;   // (the inner corners of strips moved whole, as the game has them)
 	for (const strip &s : found)
 	{
 		const vdp1_event &e = p.vdp1[s.ev];
@@ -2383,6 +2439,66 @@ bool snap_ring_edges(const frame_packet &p, const mame_quirks &q, frame_packet &
 		double ox, oy;
 		p3d_offsets(e, ox, oy);
 		const double lx = e.cmds[s.cmd].local_x + ox - 0.5, ly = e.cmds[s.cmd].local_y + oy - 0.5;
+		// how far down each corner the floor starts (NaN: on the floor, or none in far_reach)
+		double bl[4];
+		bool off[4];
+		for (int j = 0; j < 4; j++)
+		{
+			off[j] = !pr->shows(k.x[j] + lx, k.y[j] + ly);
+			bl[j] = down(k.x[j] + lx, k.y[j] + ly);
+		}
+		// its upper edge (the far one, for a strip lying on the floor's plane beyond the camera's side of it)
+		int a = 0;
+		for (int j = 1; j < 4; j++)
+			if (k.y[j] + k.y[(j + 1) & 3] < k.y[a] + k.y[(a + 1) & 3]) a = j;
+		const int b = (a + 1) & 3, c = (a + 2) & 3, d = (a + 3) & 3;
+		// (a corner with no outline below it in reach, past the floor's corner: the outline carried on from the other)
+		double ma = bl[a], mb = bl[b];
+		if (std::isnan(ma) && !std::isnan(mb) && off[a]) ma = extend(k.x[b] + lx, k.y[b] + ly, k.x[a] + lx, k.y[a] + ly);
+		if (std::isnan(mb) && !std::isnan(ma) && off[b]) mb = extend(k.x[a] + lx, k.y[a] + ly, k.x[b] + lx, k.y[b] + ly);
+		if (std::isnan(ma)) ma = mb;
+		if (std::isnan(mb)) mb = ma;
+		// (an edge over the floor all along goes in under the floor's own edge, inset, so that the floor's smoothed edge
+		// is the one seen; one reaching past the floor's corner lies on the side's line itself, its own edge seen there)
+		if (!std::isnan(bl[a]) && !std::isnan(bl[b])) { ma += inset; mb += inset; }
+		auto move = [&](const double dy[4]) {
+			if (!moved) { out = p; moved = true; }
+			vdp1_cmd3d &o = out.vdp1[s.ev].cmds3d[s.cmd];
+			for (int j = 0; j < 4; j++) o.y[j] = float(o.y[j] + dy[j]);
+			o.snapped = 1;
+		};
+		// a strip wholly off the floor and above its edge (VF Remix's beach, the ring's far side, frame 3471: its inner
+		// edge 1.6 lines above the floor's outline, its outer edge 4, a second band floating over the floor's own):
+		// moved down whole, its outer (upper) edge onto the outline, over the floor's own band (each corner of the
+		// inner edge moved as the outer corner next to it)
+		if (s.agrees && off[0] && off[1] && off[2] && off[3] && !std::isnan(ma) && std::max(ma, mb) > 1e-3 &&
+				(!std::isnan(bl[c]) || !std::isnan(bl[d])) && !(bl[c] > inner_reach) && !(bl[d] > inner_reach))
+		{
+			double dy[4];
+			dy[a] = dy[d] = ma;
+			dy[b] = dy[c] = mb;
+			move(dy);
+			for (int j : { c, d }) inner_moved.push_back({ s.ev, k.x[j], k.y[j] });
+			continue;
+		}
+		// the strip next to one moved whole, joined to its inner edge by its upper one (the first of the ring's side
+		// beyond the far corner): that edge onto the outline too, the moved strip's outer edge, its lower one staying
+		{
+			auto joined = [&](int j) {
+				for (const auto &m : inner_moved)
+					if (m.ev == s.ev && std::fabs(m.x - k.x[j]) < 0.01 && std::fabs(m.y - k.y[j]) < 0.01) return true;
+				return false;
+			};
+			if (s.agrees && joined(a) && joined(b) && off[a] && off[b] && !std::isnan(ma) && std::max(ma, mb) > 1e-3 &&
+					ma <= inner_reach && mb <= inner_reach && k.y[a] + ma < k.y[d] && k.y[b] + mb < k.y[c])
+			{
+				double dy[4] = {};
+				dy[a] = ma;
+				dy[b] = mb;
+				move(dy);
+				continue;
+			}
+		}
 		double t[4];
 		for (int j = 0; j < 4; j++) t[j] = nearest(k.x[j] + lx, k.y[j] + ly);
 		// the edge (two neighbouring corners) both near the outline, the nearer of them
@@ -2395,14 +2511,14 @@ bool snap_ring_edges(const frame_packet &p, const mame_quirks &q, frame_packet &
 			const double m = std::max(std::fabs(t[j]), std::fabs(t[j2]));
 			if (m < bm) { bm = m; best = j; }
 		}
-		if (best < 0 || bm < step) continue;
-		const int a = best, b = (best + 1) & 3, c = (best + 2) & 3, d = (best + 3) & 3;
-		double dy[4];
-		dy[a] = t[a]; dy[b] = t[b];
-		dy[c] = dy[d] = 0;   // (its other edge stays: it lies along the floor's own band, as the game has it)
-		if (!moved) { out = p; moved = true; }
-		vdp1_cmd3d &o = out.vdp1[s.ev].cmds3d[s.cmd];
-		for (int j = 0; j < 4; j++) o.y[j] = float(o.y[j] + dy[j]);
+		if (!s.agrees || best < 0 || bm < 1e-3) continue;
+		double dy[4] = {};   // (its other edge stays: it lies along the floor's own band, as the game has it)
+		for (int j : { best, (best + 1) & 3 })
+		{
+			const double x = k.x[j] + lx, y = k.y[j] + ly + t[j];
+			dy[j] = t[j] + (pr->shows(x, y + 1.0 / 32) ? inset : -inset);   // (inset into the floor, on the side it shows)
+		}
+		move(dy);
 	}
 	return moved;
 }

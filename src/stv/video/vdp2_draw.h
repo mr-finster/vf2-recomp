@@ -44,10 +44,16 @@ struct rbg_probe
 std::unique_ptr<rbg_probe> make_rbg_probe(const frame_packet &p, const mame_quirks &q, int n);
 
 // VF Remix's ring-edge strips (VDP1 distorted sprites with PMOD 0x10C0, with their 3D) snapped onto the floor's own
-// edge (RBG0's outline in the packet the list is drawn in): the strip's edge nearest the outline, both its corners
-// within 1.5 lines of it up or down, moves there; its other edge, along the floor's own band, stays (VDP1's
-// coordinates, the 3D's corners only). The game places the two up to a line apart (Jeffry's ring 0.6 to 1.0
-// lines above, Sarah's 0.7), which shows as a step at 4K. out: p with the corners moved; false when nothing moved
+// edge (RBG0's outline in the packet the list is drawn in, to 1/64 of a line): the strip's edge nearest the outline,
+// both its corners within 1.5 lines of it up or down, moves there; its other edge, along the floor's own band, stays
+// (VDP1's coordinates, the 3D's corners only). The game places the two up to a line apart (Jeffry's ring 0.6 to 1.0
+// lines above, Sarah's 0.7), which shows as a step at 4K. A strip wholly off the floor and above it, its inner edge
+// within 2.5 lines of the outline (VF Remix's beach, the ring's far side: inner edge 1.6 lines above, outer 4), moves
+// down whole, its outer edge onto the outline, over the floor's own band; the strip joined to its inner edge by its
+// upper one (the ring's side past the far corner) has that edge moved onto the outline too. A corner past the floor's
+// corner, with no outline under it, goes onto the side's line carried on from the outline along the strip's edge. An
+// edge over the floor all along goes 0.4 of a line in under the floor's edge, so that the floor's own smoothed edge is
+// the one seen. Moved strips are marked snapped (frame.h). out: p with the corners moved; false when nothing moved
 // (out untouched). Above 1x with the 3D only (gpu_renderer::set_floor_plane)
 bool snap_ring_edges(const frame_packet &p, const mame_quirks &q, frame_packet &out);
 
