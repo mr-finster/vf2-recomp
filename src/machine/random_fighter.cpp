@@ -414,7 +414,8 @@ public:
 	struct made_key { u32 place = 0, colour = 0; u32 look[fighter_look::WORDS] = {}; bool operator==(const made_key &) const = default; } made[2];
 	u32 next_colour(u32 n);
 	void colours(u32 n, int giver);   // (colour number n: the giver's colours, recoloured)
-	void colours_look(u32 n, int giver, int outfit);   // (... a look's: as given)
+	void colours_look(u32 n, int giver, int outfit, const fighter_look::Look &l);   // (... a look's: as given, then its own)
+	void paint_ramp(u32 at, u32 rgb);   // (a ramp of 64 a colour at each level's own brightness: its shading kept)
 	int col_theme = THEME_TURN;       // (... its theme and turn, for the rows put in after)
 	float col_turn = 0;
 	bool col_plain = false;           // (TESTONLY: VF2_NOCOLOUR, the colours as given)
@@ -441,6 +442,7 @@ public:
 	// (dry: nothing written, the side's textures as they were: what a build would find, its textures with no room and
 	// its rows unmatched, check)
 	void build_textures(int f, const plan &p, int side, const int slot_rec[16], int giver, u32 n, bool dry = false, int *lost_out = nullptr, int *unmatched_out = nullptr);
+	void detail_rows(u32 n, int hue);   // (a look's details: rows 2-6, their colours given a hue)
 	u32 flat_of(int rec) const { return rec < 13 ? FLAT + FLAT_SIZE * u32(rec) : FLAT2 + FLAT_SIZE * u32(rec - 13); }   // (a record's rows as loaded: the base layer's copy's)
 	// A look's fit (model2a::look_fit): the arms' size against the torso's (Random fighter's guard), textures with no room
 	model2a::look_fit check(const fighter_look::Look &l, int base, int costume);
@@ -920,11 +922,11 @@ void random_fighters::build(int f, const plan &p, int side)
 	const u32 n = COLOUR_NUMBER[f == 11 ? 0 : f == 12 ? 1 : 2];
 	int giver = p.head + (f >= 13 || p.head_costume ? 13 : 0);
 	if (getenv("VF2_GIVER")) giver = p.rec[G_TORSO];   // TESTONLY: the torso's colours (to compare a body with its own)
-	if (p.custom) colours_look(n, giver, p.base_rec);
+	if (p.custom) colours_look(n, giver, p.look.outfit != fighter_look::OWN ? p.look.outfit : p.base_rec, p.look);
 	else colours(n, giver);
 	// (its hair's hue: from the colours' draw as it stands (online, the match's seed's), not a draw of its own; a look's
 	// its own, none as made)
-	hair_hue[f] = p.custom ? -1 : int(((colour_rng ^ 0x5bd1e995u) * 2654435761u >> 8) % 1000u);
+	hair_hue[f] = p.custom ? (p.look.hair >= 0 ? p.look.hair * 1000 / fighter_look::HUES : -1) : int(((colour_rng ^ 0x5bd1e995u) * 2654435761u >> 8) % 1000u);
 	if (f >= 11 && f <= 12) hair_hue[f + 13] = hair_hue[f];
 	custom[f] = p.custom;
 	if (f >= 11 && f <= 12) custom[f + 13] = p.custom;
@@ -963,6 +965,7 @@ void random_fighters::build(int f, const plan &p, int side)
 	put32(hdr + 0x40, rd0(record(slot_rec[2]) + 0x40));
 	put32(hdr + 0x48, rd0(record(slot_rec[2]) + 0x48));   // (its portrait's hair, hair_model: its head's, not its torso's)
 	if (!old) build_textures(f, p, side, slot_rec, giver, n);
+	if (p.custom && p.look.detail >= 0) detail_rows(n, p.look.detail);
 	put32(RECORDS + 4 * u32(f), hdr);
 	if (f >= 11 && f <= 12) put32(RECORDS + 4 * u32(f + 13), hdr);
 	// the head: its faces (Dural has none: her head is part 2) and what swings from it
@@ -1083,17 +1086,61 @@ void random_fighters::colours(u32 n, int giver)
 }
 
 // A look's colours (Customize's: nothing drawn): the giver's (its head's: the skin and the faces' rows) as they are;
-// the clothes' main colour the outfit's (a record's main ramp: the base fighter's own, in the costume picked)
-void random_fighters::colours_look(u32 n, int giver, int outfit)
+// the clothes' main colour the outfit's (a record's main ramp: the base fighter's own, in the costume picked, or a set
+// chosen) or a colour of its own, the skin a colour of its own, each at the ramp's own shading (paint_ramp); the rows'
+// clothes colours (not faces: flat_copy) given the details' hue, else as they are
+void random_fighters::colours_look(u32 n, int giver, int outfit, const fighter_look::Look &l)
 {
 	col_theme = THEME_TURN;
 	col_turn = 0;
-	col_plain = true;   // (the rows as they are)
+	col_plain = true;   // (the rows as they are: the details' hue once they're all in, detail_rows)
 	const u32 sr = RAMP_NEW + RAMP_SIZE * u32(giver), dr = RAMP_NEW + RAMP_SIZE * n;
 	const u32 mr = outfit >= 0 && outfit < N_RECORDS ? RAMP_NEW + RAMP_SIZE * u32(outfit) : sr;
 	for (u32 k = 0; k < 0x180; k += 2) put16(dr + k, rd16(sr + k));
 	for (u32 k = 0x180; k < RAMP_SIZE; k += 2) put16(dr + k, rd16(mr + k));
+	if (l.skin) paint_ramp(dr, l.skin);
+	if (l.main) paint_ramp(dr + 0x180, l.main);
 	for (u32 row = 0; row < 7; row++) flat_copy(n, row, u32(giver), row);
+	if (getenv("VF2_RANDLOG")) fprintf(stderr, "COLOURS %u from %d: a look's, outfit %d skin %06x main %06x detail %d\n", n, giver, l.outfit, l.skin & 0xffffff, l.main & 0xffffff, l.detail);   // TESTONLY
+}
+
+// A look's details: colour number n's rows 2-6 (0 and 1 are the faces': brows, lids, eyes, lips; build_textures keeps
+// them the head's), each colour in them not grey, black or white given the hue (0 to fighter_look::HUES), its
+// saturation and brightness kept: the clothes' patterns and prints, and what the head wears in them (Pai's gold row 3:
+// her trousers' embroidery and her hair's ornament), golds and browns too (Random fighter's themes keep every warm
+// colour, as faces')
+void random_fighters::detail_rows(u32 n, int hue)
+{
+	for (u32 r = 2; r < 7; r++) {
+		const u32 at = FLAT_NEW + FLAT_SIZE * n + 0x60 * r;
+		for (u32 i = 0; i < 16; i++) {
+			const u32 a = at + 2 * i;
+			hsv c = to_hsv(level(rd16(a)), level(rd16(a + 0x20)), level(rd16(a + 0x40)));
+			if (c.s <= 0.28f || c.v <= 0.12f) continue;   // (greys, black and white as they are)
+			c.h = float(hue) / float(fighter_look::HUES);
+			float cr, cg, cb;
+			to_rgb(c, cr, cg, cb);
+			put16(a, raw(cr)); put16(a + 0x20, raw(cg)); put16(a + 0x40, raw(cb));
+		}
+	}
+}
+
+// A ramp (64 levels, its channels 0x80 apart) the colour rgb (0x01RRGGBB) at each level's own brightness (its brightest
+// channel's, against the ramp's brightest): the shading as it was, in that colour
+void random_fighters::paint_ramp(u32 at, u32 rgb)
+{
+	const float cr = float(rgb >> 16 & 255) / 255.f, cg = float(rgb >> 8 & 255) / 255.f, cb = float(rgb & 255) / 255.f;
+	float v[64], top = 0;
+	for (int i = 0; i < 64; i++) {
+		const u32 q = at + 2 * u32(i);
+		v[i] = std::max({ level(rd16(q)), level(rd16(q + 0x80)), level(rd16(q + 0x100)) });
+		top = std::max(top, v[i]);
+	}
+	for (int i = 0; i < 64; i++) {
+		const float k = top > 0 ? v[i] / top : 1.f;
+		const u32 q = at + 2 * u32(i);
+		put16(q, raw(cr * k)); put16(q + 0x80, raw(cg * k)); put16(q + 0x100, raw(cb * k));
+	}
 }
 
 // A row of the textures' colours (16), from colour number from's row to n's: its cool colours turned as the clothes'
