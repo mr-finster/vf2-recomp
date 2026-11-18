@@ -300,6 +300,7 @@ public:
 	// it now: model2a::wear_look_now); a side's fighter not drawn in a fight (0, 1; -1 none)
 	bool preview = false;
 	int hide_side = -1;
+	bool customizing() const { return custom_on[0] || custom_on[1] || preview; }   // (Customize's part in the save states)
 	bool custom_built[2] = { false, false };   // (this VS screen's: the player's look made)
 	u32 rng = 0;
 	bool picking[2] = { false, false };
@@ -2445,9 +2446,14 @@ constexpr u32 STATE_TAG = 0x52324656;   // "VF2R"
 struct random_host_state {   // (u32s only: no padding in a state)
 	u32 mode[2], seed[2], cpu, picking[2], cpu_made[2], at_select[2], fighting[2], from_select, head_of[N_RECORDS];
 	u32 seeded, draw_rng, colour_rng, made[2][2], tex_fighter[2], tex_applied[2], tex_busy[2], tex_head_set[2], select_at, scene_ptr[2], hair_hue[N_RECORDS];
-	// (Game > Customize: each fighter number's a look's or not, each player's on, its look made this VS screen, the look
-	// made on its carrier (made[]'s, fighter_look's words: none, zeros) and each fighter's worn look)
-	u32 custom[N_RECORDS], custom_on[2], custom_built[2], made_look[2][fighter_look::WORDS], looks[2][13][fighter_look::WORDS];
+};
+// Game > Customize's, after it only while a look is set (or the preview's board): so a random fighters' match's states
+// are byte for byte the release's (its desync check hashes them, across releases). Each fighter number's a look's or
+// not, each player's look made this VS screen, the look made on each carrier (made[]'s: fighter_look's words, zeros
+// none) and each player's look worn by each fighter
+constexpr u32 CUSTOM_TAG = 0x55433256;   // "V2CU"
+struct custom_host_state {
+	u32 tag, custom[N_RECORDS], custom_built[2], made_look[2][fighter_look::WORDS], looks[2][13][fighter_look::WORDS];
 };
 }
 
@@ -2461,16 +2467,23 @@ void random_fighters::save(m2::StateWriter &io)
 		h.mode[i] = u32(mode[i]); h.seed[i] = seed[i]; h.picking[i] = picking[i]; h.cpu_made[i] = u32(cpu_made[i]);
 		h.at_select[i] = at_select[i]; h.fighting[i] = fighting[i];
 		h.made[i][0] = made[i].place; h.made[i][1] = made[i].colour;
-		memcpy(h.made_look[i], made[i].look, sizeof made[i].look);
-		h.custom_on[i] = custom_on[i]; h.custom_built[i] = custom_built[i];
-		for (int b = 0; b < 13; b++) fighter_look::to_words(looks[i][b], b, 0, h.looks[i][b]);
 		h.tex_fighter[i] = u32(tex[i].fighter); h.tex_applied[i] = tex[i].applied; h.tex_busy[i] = tex[i].busy; h.tex_head_set[i] = tex[i].head_set;
 	}
 	h.cpu = cpu; h.from_select = from_select;
-	for (int f = 0; f < N_RECORDS; f++) { h.head_of[f] = u32(head_of[f]); h.hair_hue[f] = u32(hair_hue[f]); h.custom[f] = custom[f]; }
+	for (int f = 0; f < N_RECORDS; f++) { h.head_of[f] = u32(head_of[f]); h.hair_hue[f] = u32(hair_hue[f]); }
 	h.seeded = seeded; h.draw_rng = draw_rng; h.colour_rng = colour_rng;
 	h.select_at = select_at; h.scene_ptr[0] = scene_ptr[0]; h.scene_ptr[1] = scene_ptr[1];
 	io.pod(h);
+	if (!customizing()) return;
+	custom_host_state c{};
+	c.tag = CUSTOM_TAG;
+	for (int f = 0; f < N_RECORDS; f++) c.custom[f] = custom[f];
+	for (int i = 0; i < 2; i++) {
+		c.custom_built[i] = custom_built[i];
+		memcpy(c.made_look[i], made[i].look, sizeof made[i].look);
+		for (int b = 0; b < 13; b++) fighter_look::to_words(looks[i][b], b, 0, c.looks[i][b]);
+	}
+	io.pod(c);
 }
 
 void random_fighters::load(m2::StateReader &io)
@@ -2481,27 +2494,31 @@ void random_fighters::load(m2::StateReader &io)
 	for (size_t i = 0; i < std::size(STATE_SPANS); i++) src[i] = io.take(STATE_SPANS[i].n);
 	random_host_state h{};
 	io.pod(h);
-	if (!io.ok || tag != STATE_TAG) { io.ok = false; return; }
+	custom_host_state c{};
+	const bool with_custom = customizing();   // (as the state was saved: the same settings on the board that reads it)
+	if (with_custom) io.pod(c);
+	if (!io.ok || tag != STATE_TAG || (with_custom && c.tag != CUSTOM_TAG)) { io.ok = false; return; }
 	// (what's used as an index or a fighter number: in range, as the board makes them, else the state's refused)
 	{
 		bool good = h.cpu <= 1 && h.from_select <= 1 && h.seeded <= 1;
 		for (int i = 0; i < 2; i++)
 			good = good && h.mode[i] <= 2 && h.picking[i] <= 1 && h.at_select[i] <= 1 && h.fighting[i] <= 1 && h.tex_applied[i] <= 1 && h.tex_busy[i] <= 1 &&
 			       (h.cpu_made[i] == ~0u || h.cpu_made[i] < u32(N_RECORDS)) && (h.tex_fighter[i] == ~0u || h.tex_fighter[i] < u32(N_RECORDS));
-		for (int f = 0; f < N_RECORDS; f++) good = good && (h.hair_hue[f] == ~0u || h.hair_hue[f] < 1000) && int(h.head_of[f]) >= -1 && int(h.head_of[f]) < 64 && h.custom[f] <= 1;
-		for (int i = 0; i < 2; i++) {
-			good = good && h.custom_on[i] <= 1 && h.custom_built[i] <= 1;
+		for (int f = 0; f < N_RECORDS; f++) good = good && (h.hair_hue[f] == ~0u || h.hair_hue[f] < 1000) && int(h.head_of[f]) >= -1 && int(h.head_of[f]) < 64;
+		for (int f = 0; f < N_RECORDS && with_custom; f++) good = good && c.custom[f] <= 1;
+		for (int i = 0; i < 2 && with_custom; i++) {
+			good = good && c.custom_built[i] <= 1;
 			fighter_look::Look l;
 			int base, costume;
-			if (h.made_look[i][0]) good = good && fighter_look::from_words(h.made_look[i], fighter_look::VF2, l, base, costume) && base < 11;
-			for (int b = 0; b < 13; b++) good = good && fighter_look::from_words(h.looks[i][b], fighter_look::VF2, l, base, costume) && base == b;
+			if (c.made_look[i][0]) good = good && fighter_look::from_words(c.made_look[i], fighter_look::VF2, l, base, costume) && base < 11;
+			for (int b = 0; b < 13; b++) good = good && fighter_look::from_words(c.looks[i][b], fighter_look::VF2, l, base, costume) && base == b;
 		}
 		if (!io.check(good)) return;
 	}
 	// (the players' fighters the state had: made again, from their places and colours' draws, if they're others now)
 	for (int i = 0; i < 2; i++) {
 		made_key k{ h.made[i][0], h.made[i][1], {} };
-		memcpy(k.look, h.made_look[i], sizeof k.look);
+		if (with_custom) memcpy(k.look, c.made_look[i], sizeof k.look);
 		if (k == made[i]) continue;
 		fighter_look::Look l;
 		int base, costume;
@@ -2522,11 +2539,11 @@ void random_fighters::load(m2::StateReader &io)
 		tex[i].fighter = int(h.tex_fighter[i]); tex[i].applied = h.tex_applied[i]; tex[i].busy = h.tex_busy[i]; tex[i].head_set = h.tex_head_set[i];
 	}
 	cpu = h.cpu; from_select = h.from_select;
-	for (int f = 0; f < N_RECORDS; f++) { head_of[f] = int(h.head_of[f]); hair_hue[f] = int(h.hair_hue[f]); custom[f] = h.custom[f]; }
+	for (int f = 0; f < N_RECORDS; f++) { head_of[f] = int(h.head_of[f]); hair_hue[f] = int(h.hair_hue[f]); custom[f] = with_custom && c.custom[f]; }
 	for (int i = 0; i < 2; i++) {
-		custom_on[i] = h.custom_on[i]; custom_built[i] = h.custom_built[i];
+		custom_built[i] = with_custom && c.custom_built[i];
 		int base, costume;
-		for (int b = 0; b < 13; b++) fighter_look::from_words(h.looks[i][b], fighter_look::VF2, looks[i][b], base, costume);
+		if (with_custom) for (int b = 0; b < 13; b++) fighter_look::from_words(c.looks[i][b], fighter_look::VF2, looks[i][b], base, costume);
 	}
 	seeded = h.seeded; draw_rng = h.draw_rng; colour_rng = h.colour_rng;
 	select_at = h.select_at; scene_ptr[0] = h.scene_ptr[0]; scene_ptr[1] = h.scene_ptr[1];
