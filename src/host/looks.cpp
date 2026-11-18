@@ -1,0 +1,458 @@
+// Game > Customize's saved looks and share codes (looks.h)
+#include "looks.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+namespace looks {
+
+using namespace fighter_look;
+
+Book::Book()
+{
+	for (int p = 0; p < PROFILES; p++) profiles[size_t(p)].name = "PLAYER " + std::to_string(p + 1);
+}
+
+namespace {
+std::string trim(const std::string &s)
+{
+	const size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
+	return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+}
+} // namespace
+
+bool Book::load(const std::string &path)
+{
+	FILE *f = fopen(path.c_str(), "r");
+	if (!f) return false;
+	char line[512];
+	int at = -1;   // (the profile being read)
+	while (fgets(line, sizeof line, f))
+	{
+		const std::string l = line;
+		const size_t eq = l.find('=');
+		if (eq == std::string::npos || l[0] == '#') continue;
+		const std::string k = trim(l.substr(0, eq)), v = trim(l.substr(eq + 1));
+		if (k == "player1" || k == "player2") player[k == "player2"] = std::clamp(atoi(v.c_str()), 0, PROFILES - 1);
+		else if (k == "profile") { if (++at < PROFILES) profiles[size_t(at)].name = v.substr(0, MAX_NAME); }
+		else if (at < 0 || at >= PROFILES) continue;
+		else if (k == "active")
+		{
+			const char *q = v.c_str();
+			for (int i = 0; i < FIGHTERS; i++)
+			{
+				char *e;
+				const long n = strtol(q, &e, 10);
+				if (e == q) break;
+				profiles[size_t(at)].active[size_t(i)] = uint8_t(std::clamp<long>(n, 0, SLOTS - 1));
+				q = e;
+			}
+		}
+		else if (k == "slot")   // fighter, slot, the look's share code, then its name
+		{
+			int fi = -1, si = -1, n = 0;
+			char code[64] = {};
+			if (sscanf(v.c_str(), "%d %d %63s %n", &fi, &si, code, &n) < 3 || fi < 0 || fi >= FIGHTERS || si < 0 || si >= SLOTS) continue;
+			int cf = -1;
+			Look lk;
+			if (!read_code(code, cf, lk) || cf != fi) continue;
+			Slot &s = profiles[size_t(at)].slots[size_t(fi)][size_t(si)];
+			s.look = lk;
+			s.name = n > 0 ? trim(v.substr(size_t(n))).substr(0, MAX_NAME) : std::string();
+		}
+	}
+	fclose(f);
+	return true;
+}
+
+void Book::save(const std::string &path) const
+{
+	const std::string tmp = path + ".new";
+	FILE *f = fopen(tmp.c_str(), "w");
+	if (!f) return;
+	fprintf(f, "# Game > Customize's looks: each profile, the look worn by each fighter (active: Akira, Jacky, Sarah, Kage, Lau,\n");
+	fprintf(f, "# Jeffry, Pai, Wolf, Shun, Dural, Lion), and its looks (slot = fighter, slot, the look's share code, its name)\n");
+	fprintf(f, "player1 = %d\nplayer2 = %d\n", player[0], player[1]);
+	for (const Profile &p : profiles)
+	{
+		fprintf(f, "\nprofile = %s\nactive =", p.name.c_str());
+		for (uint8_t a : p.active) fprintf(f, " %d", a);
+		fprintf(f, "\n");
+		for (int fi = 0; fi < FIGHTERS; fi++)
+			for (int si = 0; si < SLOTS; si++)
+				if (const Slot &s = p.slots[size_t(fi)][size_t(si)]; !(s == Slot{}))
+					fprintf(f, "slot = %d %d %s%s%s\n", fi, si, share_code(fi, s.look).c_str(), s.name.empty() ? "" : " ", s.name.c_str());
+	}
+	fclose(f);
+	std::rename(tmp.c_str(), path.c_str());
+}
+
+std::array<Look, FIGHTERS> Book::worn_by(int pl) const
+{
+	std::array<Look, FIGHTERS> out{};
+	const Profile &p = profiles[size_t(std::clamp(player[size_t(pl & 1)], 0, PROFILES - 1))];
+	for (int f = 0; f < FIGHTERS; f++) out[size_t(f)] = p.worn(f);
+	return out;
+}
+
+bool Book::any() const
+{
+	for (int pl = 0; pl < 2; pl++)
+		for (const Look &l : worn_by(pl))
+			if (!l.made()) return true;
+	return false;
+}
+
+// ---- chips ----
+
+const std::array<uint32_t, 16> &skin_chips()
+{
+	static const std::array<uint32_t, 16> c = [] {
+		static const uint32_t RGB[16] = { 0xffe0d0, 0xf6cfb4, 0xeab896, 0xd9a07a, 0xc68a62, 0xb07450, 0x965e3e, 0x7c4a2e,   // (light to deep)
+		                                  0x603822, 0x48281a, 0xc8c8c8, 0x7aa0e0, 0x80c070, 0xd04040, 0xd8b040, 0x404040 };   // (grey, blue, green, red, gold, dark)
+		std::array<uint32_t, 16> o{};
+		for (int i = 0; i < 16; i++) o[size_t(i)] = rgb15(RGB[i]);
+		return o;
+	}();
+	return c;
+}
+
+const std::array<uint32_t, 16> &main_chips()
+{
+	static const std::array<uint32_t, 16> c = [] {
+		static const uint32_t RGB[16] = { 0xf0f0f0, 0x202020, 0x808080, 0xd02020, 0x801818, 0xe87018, 0xf0d020, 0xc09030,
+		                                  0x30a030, 0x185818, 0x20a0a0, 0x60a8f0, 0x2040d0, 0x182060, 0x8030c0, 0xf080b0 };
+		std::array<uint32_t, 16> o{};
+		for (int i = 0; i < 16; i++) o[size_t(i)] = rgb15(RGB[i]);
+		return o;
+	}();
+	return c;
+}
+
+// ---- share codes ----
+
+namespace {
+const char *const DIGITS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";   // (Crockford's: no I, L, O, U)
+constexpr int VERSION = 1;
+// A part's source: 0 the base's own, else 1 + 2 x the cast's index + the costume; the cast's index alone in 4 bits
+const int SRC = 1 + 2 * GAME.n;
+const int CAST_BITS = 4;
+static_assert(GAME.n <= 15, "a cast index in 4 bits (and one more for own)");
+// the move groups a code carries: Random fighter's 8 less P+G (3: a throw is P+G's key, group 6; 3 stays empty)
+constexpr int CODE_GROUPS[7] = { 0, 1, 2, 4, 5, 6, 7 };
+// the upper body's places, the lower body's: each own, all one source's, or each its own
+constexpr int UPPER[4] = { TORSO, UPPER_ARMS, FOREARMS, HANDS }, LOWER[4] = { HIPS, THIGHS, SHINS, FEET };
+
+int bits_for(uint64_t values) { int n = 0; while ((uint64_t(1) << n) < values) n++; return n; }
+uint64_t power(uint64_t r, int k) { uint64_t v = 1; while (k-- > 0) v *= r; return v; }
+
+struct writer
+{
+	std::vector<uint8_t> b;   // (a bit each, the most significant first)
+	void put(uint64_t v, int n) { for (int i = n - 1; i >= 0; i--) b.push_back(uint8_t(v >> i & 1)); }
+	void radix(const int *v, int k, int r)   // (k values under r, as one number: the fewest bits)
+	{
+		uint64_t x = 0;
+		for (int i = 0; i < k; i++) x = x * uint64_t(r) + uint64_t(v[i]);
+		put(x, bits_for(power(uint64_t(r), k)));
+	}
+};
+struct reader
+{
+	const std::vector<uint8_t> &b;
+	size_t at = 0, end;
+	bool ok = true;
+	reader(const std::vector<uint8_t> &bits, size_t e) : b(bits), end(e) {}
+	uint64_t get(int n)
+	{
+		uint64_t v = 0;
+		for (int i = 0; i < n; i++) { if (at >= end) { ok = false; return 0; } v = v << 1 | b[at++]; }
+		return v;
+	}
+	bool radix(int *v, int k, int r)
+	{
+		uint64_t x = get(bits_for(power(uint64_t(r), k)));
+		if (x >= power(uint64_t(r), k)) return ok = false;
+		for (int i = k - 1; i >= 0; i--) { v[i] = int(x % uint64_t(r)); x /= uint64_t(r); }
+		return true;
+	}
+};
+
+int src_of(int8_t rec)
+{
+	if (rec == OWN) return 0;
+	const int i = GAME.index_of(rec);
+	return i < 0 ? 0 : 1 + 2 * i + GAME.costume_of(rec);
+}
+bool rec_of(int v, int8_t &rec)
+{
+	if (v == 0) { rec = OWN; return true; }
+	const int i = (v - 1) / 2, c = (v - 1) % 2;
+	if (i >= GAME.n || (c && GAME.cast[i].costumes < 2)) return false;
+	rec = int8_t(GAME.record_of(i, c));
+	return true;
+}
+int cast_of(int8_t number) { return number == OWN ? GAME.n : std::max(0, GAME.index_of(number)); }   // (GAME.n: own / none)
+bool number_of(int v, int8_t &number)
+{
+	if (v == GAME.n) { number = OWN; return true; }
+	if (v < 0 || v > GAME.n) return false;
+	number = GAME.cast[v].number;
+	return true;
+}
+int chip_of(uint32_t rgb, const std::array<uint32_t, 16> &chips)
+{
+	for (int i = 0; i < 16; i++) if (chips[size_t(i)] == rgb) return i;
+	return -1;
+}
+uint32_t rgb15_bits(uint32_t c) { return (c >> 19 & 31) << 10 | (c >> 11 & 31) << 5 | (c >> 3 & 31); }
+uint32_t rgb15_of(uint32_t v) { auto e = [](uint32_t q) { return (q << 3) | (q >> 2); }; return 0x01000000u | e(v >> 10 & 31) << 16 | e(v >> 5 & 31) << 8 | e(v & 31); }
+
+// the look's fields (normalised first)
+void put_fields(writer &w, const Look &l)
+{
+	w.put(VERSION, 2);
+	w.put(l.part[HEAD] != OWN, 1);
+	if (l.part[HEAD] != OWN) w.put(uint64_t(src_of(l.part[HEAD])), 5);
+	for (const int *grp : { UPPER, LOWER }) {
+		int v[4];
+		for (int i = 0; i < 4; i++) v[i] = src_of(l.part[grp[i]]);
+		const bool own = !v[0] && !v[1] && !v[2] && !v[3], one = v[0] && v[0] == v[1] && v[0] == v[2] && v[0] == v[3];
+		w.put(own ? 0 : one ? 1 : 2, 2);
+		if (one) w.put(uint64_t(v[0]), 5);
+		else if (!own) w.radix(v, 4, SRC);
+	}
+	w.put(l.moves, 2);
+	if (l.moves == MOVES_ONE) w.put(uint64_t(cast_of(l.three[0])), CAST_BITS);
+	if (l.moves == MOVES_MIXED) {
+		const int t[3] = { cast_of(l.three[0]), cast_of(l.three[1]), cast_of(l.three[2]) };
+		w.radix(t, 3, GAME.n + 1);
+		int g[7];
+		for (int i = 0; i < 7; i++) g[i] = l.group[CODE_GROUPS[i]];
+		w.radix(g, 7, 3);
+	}
+	w.put(l.stance != OWN, 1); if (l.stance != OWN) w.put(uint64_t(src_of(l.stance)), 5);
+	w.put(l.voice != OWN, 1); if (l.voice != OWN) w.put(uint64_t(cast_of(l.voice)), CAST_BITS);
+	w.put(l.pose != OWN, 1); if (l.pose != OWN) w.put(uint64_t(cast_of(l.pose)), CAST_BITS);
+	w.put(l.size != OWN, 1); if (l.size != OWN) w.put(uint64_t(src_of(l.size)), 5);
+	w.put(l.fit, 1);
+	const bool colours = l.skin || l.main || l.outfit != OWN || l.detail >= 0 || l.hair >= 0;
+	w.put(colours, 1);
+	if (!colours) return;
+	auto rgb = [&](uint32_t c, const std::array<uint32_t, 16> &chips) {
+		const int k = chip_of(c, chips);
+		if (!c) w.put(0, 2);
+		else if (k >= 0) { w.put(1, 2); w.put(uint64_t(k), 4); }
+		else { w.put(2, 2); w.put(rgb15_bits(c), 15); }
+	};
+	rgb(l.skin, skin_chips());
+	if (!l.main && l.outfit != OWN) { w.put(3, 2); w.put(uint64_t(src_of(l.outfit)), 5); }
+	else rgb(l.main, main_chips());
+	for (int16_t h : { l.detail, l.hair }) {
+		if (h < 0) w.put(0, 2);
+		else if (h % 8 == 0) { w.put(1, 2); w.put(uint64_t(h / 8), 4); }
+		else { w.put(2, 2); w.put(uint64_t(h), 7); }
+	}
+}
+
+bool get_fields(reader &r, Look &out)
+{
+	Look l;
+	if (r.get(2) != VERSION) return false;
+	if (r.get(1) && !rec_of(int(r.get(5)), l.part[HEAD])) return false;
+	for (const int *grp : { UPPER, LOWER }) {
+		int v[4] = {};
+		switch (r.get(2)) {
+		case 0: break;
+		case 1: v[0] = v[1] = v[2] = v[3] = int(r.get(5)); if (!v[0]) return false; break;
+		case 2: if (!r.radix(v, 4, SRC)) return false; break;
+		default: return false;
+		}
+		for (int i = 0; i < 4; i++) if (!rec_of(v[i], l.part[grp[i]])) return false;
+	}
+	l.moves = uint8_t(r.get(2));
+	if (l.moves == MOVES_ONE) { if (!number_of(int(r.get(CAST_BITS)), l.three[0]) || l.three[0] == OWN) return false; }
+	else if (l.moves == MOVES_MIXED) {
+		int t[3], g[7];
+		if (!r.radix(t, 3, GAME.n + 1) || !r.radix(g, 7, 3)) return false;
+		for (int i = 0; i < 3; i++) if (!number_of(t[i], l.three[i])) return false;
+		for (int i = 0; i < 7; i++) l.group[CODE_GROUPS[i]] = uint8_t(g[i]);
+	}
+	else if (l.moves != MOVES_OWN) return false;
+	if (r.get(1) && (!rec_of(int(r.get(5)), l.stance) || l.stance == OWN)) return false;
+	if (r.get(1) && (!number_of(int(r.get(CAST_BITS)), l.voice) || l.voice == OWN)) return false;
+	if (r.get(1) && (!number_of(int(r.get(CAST_BITS)), l.pose) || l.pose == OWN)) return false;
+	if (r.get(1) && (!rec_of(int(r.get(5)), l.size) || l.size == OWN)) return false;
+	l.fit = r.get(1);
+	if (r.get(1)) {
+		auto rgb = [&](uint32_t &c, const std::array<uint32_t, 16> &chips, int8_t *outfit) {
+			switch (r.get(2)) {
+			case 0: c = 0; return true;
+			case 1: c = chips[size_t(r.get(4))]; return true;
+			case 2: c = rgb15_of(uint32_t(r.get(15))); return true;
+			default: return outfit && rec_of(int(r.get(5)), *outfit) && *outfit != OWN;
+			}
+		};
+		if (!rgb(l.skin, skin_chips(), nullptr) || !rgb(l.main, main_chips(), &l.outfit)) return false;
+		for (int16_t *h : { &l.detail, &l.hair }) {
+			switch (r.get(2)) {
+			case 0: *h = -1; break;
+			case 1: *h = int16_t(r.get(4) * 8); break;
+			case 2: *h = int16_t(r.get(7)); break;
+			default: return false;
+			}
+		}
+	}
+	if (!r.ok) return false;
+	out = l;
+	return true;
+}
+
+// (a 10-bit check of the fighter and the bits before it, each 5 of them from the last: VF4's, seeded per game)
+uint32_t check(int fighter, const std::vector<uint8_t> &b, size_t n)
+{
+	uint32_t h = uint32_t(GAME.code_seed) ^ uint32_t(fighter) * 0x9E37u;
+	for (size_t end = n; end >= 5; end -= 5) {
+		uint32_t g = 0;
+		for (size_t i = end - 5; i < end; i++) g = g << 1 | b[i];
+		h = (h * 31 + g + 7) & 0xFFFFF;
+	}
+	return (h ^ h >> 10) & 0x3FF;
+}
+
+std::string letters(const std::vector<uint8_t> &b)
+{
+	std::string s;
+	for (size_t i = 0; i + 5 <= b.size(); i += 5) {
+		int v = 0;
+		for (size_t k = i; k < i + 5; k++) v = v << 1 | b[k];
+		s += DIGITS[v];
+	}
+	return s;
+}
+bool bits_of(const std::string &s, std::vector<uint8_t> &b)
+{
+	b.clear();
+	for (char c : s) {
+		const char *d = strchr(DIGITS, c);
+		if (!d || !*d) return false;
+		const int v = int(d - DIGITS);
+		for (int k = 4; k >= 0; k--) b.push_back(uint8_t(v >> k & 1));
+	}
+	return true;
+}
+std::string body(const std::string &code, std::string &tag)   // (the letters after the tag, as the alphabet reads them; the tag as typed)
+{
+	std::string s;
+	tag.clear();
+	for (char c : code) {
+		if (!isalnum(uint8_t(c))) continue;
+		c = char(toupper(uint8_t(c)));
+		if (tag.size() < 2) { if (isalpha(uint8_t(c))) tag += c; else return ""; continue; }
+		if (c == 'I' || c == 'L') c = '1';
+		if (c == 'O') c = '0';
+		s += c;
+	}
+	return s;
+}
+} // namespace
+
+Look normalise(const Look &in)
+{
+	Look l = in;
+	l.random = false;
+	auto rec = [](int8_t &r) {   // (a part's: the cast's, a one-costume fighter's first)
+		if (r == OWN) return;
+		const int i = GAME.index_of(r);
+		r = i < 0 ? OWN : int8_t(GAME.record_of(i, GAME.costume_of(r)));
+	};
+	auto number = [](int8_t &n) { if (n == OWN) return; const int i = GAME.index_of(n); n = i < 0 ? OWN : GAME.cast[i].number; };
+	for (int8_t &p : l.part) rec(p);
+	rec(l.stance); rec(l.size); rec(l.outfit);
+	number(l.voice); number(l.pose);
+	for (int8_t &t : l.three) number(t);
+	if (l.moves > MOVES_MIXED) l.moves = MOVES_OWN;
+	if (l.moves == MOVES_ONE && l.three[0] == OWN) l.moves = MOVES_OWN;
+	if (l.moves != MOVES_MIXED) { l.three[1] = l.three[2] = OWN; memset(l.group, 0, sizeof l.group); }
+	if (l.moves == MOVES_OWN) l.three[0] = OWN;
+	if (l.moves == MOVES_MIXED) {
+		const int n = l.three[2] == OWN ? 2 : 3;
+		for (uint8_t &g : l.group) g = uint8_t(g % n);
+		l.group[3] = 0;
+	}
+	if (l.skin) l.skin = rgb15(l.skin);
+	if (l.main) { l.main = rgb15(l.main); l.outfit = OWN; }
+	if (l.detail < -1 || l.detail >= HUES) l.detail = -1;
+	if (l.hair < -1 || l.hair >= HUES) l.hair = -1;
+	return l;
+}
+
+std::string share_code(int fighter, const Look &look)
+{
+	if (fighter < 0 || fighter >= GAME.n) return "";
+	writer w;
+	put_fields(w, normalise(look));
+	const size_t total = (w.b.size() + 10 + 19) / 20 * 20;   // (whole groups of 4 letters)
+	w.put(0, int(total - 10 - w.b.size()));
+	w.put(check(fighter, w.b, w.b.size()), 10);
+	const std::string s = letters(w.b);
+	std::string code = GAME.cast[fighter].tag;
+	for (size_t i = 0; i < s.size(); i += 4) code += "-" + s.substr(i, 4);
+	return code;
+}
+
+bool read_code(const std::string &code, int &fighter, Look &look)
+{
+	std::string tag;
+	const std::string s = body(code, tag);
+	if (tag.size() != 2 || s.empty() || s.size() % 4) return false;
+	int f = -1;
+	for (int i = 0; i < GAME.n; i++) if (tag == GAME.cast[i].tag) f = i;
+	std::vector<uint8_t> b;
+	if (f < 0 || !bits_of(s, b) || b.size() < 20) return false;
+	const size_t n = b.size() - 10;
+	uint32_t c = 0;
+	for (size_t i = n; i < b.size(); i++) c = c << 1 | b[i];
+	if (c != check(f, b, n)) return false;
+	reader r(b, n);
+	Look l;
+	if (!get_fields(r, l)) return false;
+	for (size_t i = r.at; i < n; i++) if (b[i]) return false;
+	// (exactly the code this look has: the fewest groups, its fields as they're written: a look has one code)
+	std::string again, t2;
+	if (body(share_code(f, l), t2) != s) return false;
+	fighter = f;
+	look = l;
+	return true;
+}
+
+std::string online_code(int fighter, const Look &look)
+{
+	const Look l = normalise(look);
+	if (fighter < 0 || fighter >= GAME.n || l.made()) return "";
+	writer w;
+	w.put(uint64_t(fighter), CAST_BITS);
+	put_fields(w, l);
+	w.put(0, int((5 - w.b.size() % 5) % 5));
+	return "C" + letters(w.b);
+}
+
+bool read_online_code(const std::string &extra, int &fighter, Look &look)
+{
+	if (extra.size() < 2 || extra.size() > MAX_ONLINE || extra[0] != 'C') return false;
+	std::vector<uint8_t> b;
+	if (!bits_of(extra.substr(1), b)) return false;
+	reader r(b, b.size());
+	const int f = int(r.get(CAST_BITS));
+	Look l;
+	if (f >= GAME.n || !get_fields(r, l)) return false;
+	if (online_code(f, l) != extra) return false;   // (the one way it's written)
+	fighter = f;
+	look = l;
+	return true;
+}
+
+} // namespace looks

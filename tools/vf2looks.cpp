@@ -9,6 +9,7 @@
 //   vf2looks <vf2.zip> SCRIPT OUTDIR     a script (below): pictures, hashes and timings into OUTDIR
 // Script lines (# comments):
 //   look P BASE SPEC     player P's (1, 2) look for fighter BASE (0-10): "-" as made, else key=value;... (lookspec)
+//   code P CODE          player P's look from a share code (looks.h), worn by the code's fighter
 //   apply                the looks set (set_custom_looks), random fighters' path on if any, the board reset and booted
 //                        to the title on free play, the warning shortened (as the game's own boot)
 //   wait N | press BUTTONS [N] | hold BUTTONS | release BUTTONS|all | seq B:N B:N ... ("-" none)
@@ -26,6 +27,7 @@
 //   (record) voice pose (fighter numbers) size (record) fit=1; outfit (record) skin main (RRGGBB) detail hair (hue 0-127)
 #include "../src/machine/model2a.h"
 #include "../src/host/png.h"
+#include "../src/host/looks.h"
 #if __has_include("../src/host/look_preview.h")
 #include "../src/host/look_preview.h"
 #define LOOK_PREVIEW 1
@@ -229,7 +231,14 @@ int main(int argc, char **argv)
 			int p, b; std::string spec; ss >> p >> b >> spec;
 			if (p < 1 || p > 2 || b < 0 || b > 10 || !lookspec(spec, looks[p - 1][b])) { fprintf(stderr, "vf2looks: %s?\n", line.c_str()); return 2; }
 			const model2a::look_fit f = m.check_look(looks[p - 1][b], b, 0);
-			printf("look p%d %d: %s, arms %d lost %d unmatched %d\n", p, b, spec.c_str(), f.arms, f.lost, f.unmatched);
+			printf("look p%d %d: %s, arms %d lost %d unmatched %d, code %s\n", p, b, spec.c_str(), f.arms, f.lost, f.unmatched, looks::share_code(b, looks[p - 1][b]).c_str());
+		}
+		else if (cmd == "code") {
+			int p; std::string c; ss >> p >> c;
+			int b; fighter_look::Look l;
+			if (p < 1 || p > 2 || !looks::read_code(c, b, l)) { fprintf(stderr, "vf2looks: %s: not a code\n", line.c_str()); return 2; }
+			looks[p - 1][b] = l;
+			printf("code p%d %s: fighter %d\n", p, c.c_str(), b);
 		}
 		else if (cmd == "apply") {
 			for (int p = 0; p < 2; p++) m.set_custom_looks(p, looks[p], 11);
