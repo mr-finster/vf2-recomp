@@ -10,6 +10,7 @@
 #include "../src/host/links.h"
 #include "../src/host/text.h"
 #include "../src/host/png.h"
+#include "../src/host/customise.h"
 #include "synthetic_rom.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -2080,6 +2081,69 @@ int main(int argc, char **argv)
 			none = none && !vf2net::watch_blob_split(x, back, guest);
 		}
 		check(none, "a watched start cut short or spoilt: refused");
+	}
+	// Game > Customize's screen (customise.cpp, VF4's by way of VF1's port): each category's panel and its tabs drawn (no
+	// preview here), no words over others, none past their box; Random dresses the look, a row the game would refuse
+	// (here: a stand-in check that refuses Wolf's torso, as check_look refuses arms too big for a frame) is dimmed and
+	// not worn, Delete puts a place back to the fighter's own
+	{
+		looks::Book book;
+		customise::Host cu{ gm, book };
+		int saves = 0;
+		cu.changed = [&] { saves++; };
+		cu.status = [] { return 3; };
+		cu.fit = [](const looks::Look &l, int, int) { model2a::look_fit f; if (l.part[fighter_look::TORSO] == 7) f.arms = 1; return f; };
+		cu.swatch = [](int rec) { return int32_t(0x203040 + 0x0a0805 * rec); };
+		for (int k = 0; k <= 10; k++) cu.stages.push_back(k);
+		cu.stage_name = [](int k) { return tr::fill(tr::A_STAGE_N, { { "n", std::to_string(k + 1) } }); };
+		// (the picture's place as the game fills it before its first picture: the screen's dark, not menutest's stand-in
+		// for a game (its bars and figures), which a player never sees under this screen)
+		cu.picture = [](SDL_Renderer *r, const SDL_FRect &) {
+			int ow = 0, oh = 0;
+			SDL_GetCurrentRenderOutputSize(r, &ow, &oh);
+			const SDL_FRect all{ 0, 0, float(ow), float(oh) };
+			SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+			SDL_SetRenderDrawColor(r, 11, 16, 38, 255);
+			SDL_RenderFillRect(r, &all);
+		};
+		static const char *const CAT[] = { "head", "upper", "lower", "colors", "moves", "voice" };
+		for (int c = 0; c < 6; c++)
+			for (int t = 0; t < (c == 1 || c == 2 ? 4 : c == 4 ? 3 : 1); t++) {
+				gm.close();
+				gm.open(root());
+				customise::test_show(6, c, t);
+				gm.push(customise::page(cu));
+				const std::string name = std::string("customize_") + CAT[c] + (c == 1 || c == 2 || c == 4 ? "_" + std::to_string(t) : "") + ".png";
+				for (int i = 0; i < 4; i++) shot("", w, h);
+				shot(name.c_str(), w, h);
+				// (none over another's words; but a chip's number on its own colour in its corner, as VF4's, is meant)
+				int n = 0;
+				for (const std::string &x : gm.clashes())
+					if (x.rfind("#.cu-swatch over", 0)) { check(false, (name + ": " + x).c_str()); n++; }
+				if (!n) printf("ok   %s: no words over others\n", name.c_str());
+			}
+		const looks::Look &pai = book.profiles[0].worn(6);
+		key(SDL_SCANCODE_R);
+		check(!pai.made() && saves > 0, ("R: a random look for Pai, saved (" + looks::share_code(6, pai) + ")").c_str());
+		gm.close();
+		gm.open(root());
+		customise::test_show(0, 1, 1);   // (Akira, Upper body, Torso)
+		book.profiles[0].worn(0) = looks::Look{};
+		gm.push(customise::page(cu));
+		key(SDL_SCANCODE_RIGHT);   // (into the list: Own)
+		key(SDL_SCANCODE_RIGHT);   // (the second column: 11, Jeffry's)
+		for (int i = 0; i < 4; i++) key(SDL_SCANCODE_DOWN);   // (15, Wolf's: refused)
+		key(SDL_SCANCODE_RETURN);
+		check(book.profiles[0].worn(0).part[fighter_look::TORSO] == fighter_look::OWN, "Wolf's torso on Akira: dimmed, not worn (the game's check)");
+		for (int i = 0; i < 4; i++) shot("", w, h);
+		shot("customize_refused.png", w, h);
+		key(SDL_SCANCODE_UP);
+		key(SDL_SCANCODE_UP);   // (13, Pai's)
+		key(SDL_SCANCODE_RETURN);
+		check(book.profiles[0].worn(0).part[fighter_look::TORSO] == 6, "Pai's torso on Akira: worn");
+		key(SDL_SCANCODE_DELETE);
+		check(book.profiles[0].worn(0).made(), "Delete: Akira's own torso again, the look as made");
+		gm.close();
 	}
 	pages(gm, w, h);
 	// Game > Language changed with a page open (as main.cpp's set_language: tr::set, then the menu's set_language): the

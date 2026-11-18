@@ -826,3 +826,99 @@ T(FAIL_VIDEO, "No se pudo iniciar el vídeo: {why}")
 T(FAIL_WINDOW, "No se pudo abrir la ventana: {why}")
 T(FAIL_GRAPHICS, "No se pudieron iniciar los gráficos: {why}")
 T(FAIL_PICTURE, "No se pudo crear la imagen: {why}")
+
+// ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
+T(G_CUSTOMISE, "Personalizar")
+T(G_CUSTOMISE_HELP, "Each fighter's look: heads and body parts from the whole cast, moves, a stance and a voice of their own, colors. Worn when that fighter's picked, offline. Put on or taken off as the game next shows its title: never mid-game, and no restart.")   // TODO translate
+T(G_LOOKS_P1, "Aspectos del jugador 1")
+T(G_LOOKS_P2, "Aspectos del jugador 2")
+T(G_LOOKS_HELP, "De quién son los aspectos que lleva este jugador: un perfil de Personalizar.")
+T(CU_HEAD, "Cabeza")
+T(CU_UPPER, "Torso")
+T(CU_LOWER, "Piernas")
+T(CU_COLOURS, "Colores")
+T(CU_MOVES, "Movimientos")
+T(CU_VOICE, "Voice")   // TODO translate
+T(CU_TAB_ALL, "All")   // TODO translate
+T(CU_TAB_TORSO, "Torso")   // TODO translate
+T(CU_TAB_ARMS, "Arms")   // TODO translate
+T(CU_TAB_HANDS, "Hands")   // TODO translate
+T(CU_TAB_HIPS, "Hips")   // TODO translate
+T(CU_TAB_LEGS, "Legs")   // TODO translate
+T(CU_TAB_FEET, "Feet")   // TODO translate
+T(CU_SKIN, "Skin")   // TODO translate
+T(CU_HAIR, "Pelo")
+T(CU_OWN, "Own")   // TODO translate
+T(CU_MIXED, "Mixed")   // TODO translate
+T(CU_MIXED_OF, "Mixed: {a}, {b}, {c}")   // TODO translate
+T(CU_COSTUME, "Traje")
+T(CU_TYPE_A, "Tipo A")
+T(CU_TYPE_B, "Tipo B")
+T(CU_ON, "Puesto")
+T(CU_AS_MADE, "Original")
+T(CU_NO_PREVIEW, "Sin vista previa")
+T(CU_GETTING_READY, "Preparando al luchador…")
+T(CU_TRYING, "Probando")
+T(CU_CUSTOM, "Propio")
+T(CU_CUSTOM_TITLE, "Color propio")
+T(CU_CUSTOM_SUB, "6 hex digits, as in 1A2B3C. Kept in share codes, at 32 steps a channel.")   // TODO translate
+T(CU_HEX_SIX, "Escribe los 6 dígitos.")
+T(HEX_LETTERS, "Números 0-9 y letras A-F")
+T(CU_STAGE, "Escenario")
+T(CU_HELP_STAGE, "El escenario detrás del luchador en la imagen: cualquiera del juego. Tab (View en el mando) lo cambia desde cualquier parte.")
+T(CU_HELP_COSTUME, "El traje que muestra la imagen. El aspecto va en los dos.")
+T(CU_HELP_HEAD, "Move onto a head to try it on. A keeps it. Dural: her head and body only, never her moves.")   // TODO translate
+T(CU_HELP_PART, "Move onto a fighter to try their parts on; the tabs choose which. A keeps them.")   // TODO translate
+T(CU_HELP_COLOUR, "Skin, clothes, costume colors, details and hair. The dash is the color as made.")   // TODO translate
+T(CU_HELP_CUSTOM, "A color of your own, typed as 6 hex digits. Kept with your looks and in share codes.")   // TODO translate
+T(CU_HELP_MOVES, "Another fighter's moves, or three mixed as Random fighter deals them. A on Mixed deals again.")   // TODO translate
+T(CU_HELP_VOICE, "Whose voice the fighter shouts with.")   // TODO translate
+T(HINT_RANDOM, "aleatorio")
+T(HINT_REMOVE, "quitar")
+T(HINT_PUT_ON, "poner")
+T(HINT_ROTATE, "girar")
+T(HINT_ZOOM, "zoom")
+T(HINT_PAN, "arriba/abajo")
+T(HINT_RESET, "restablecer")
+T(CU_PROFILE, "Perfil")
+T(CU_LOOK, "Aspecto")
+T(CU_LOOK_N, "Aspecto {n}")
+T(CU_OPTIONS, "Opciones")
+T(CU_RENAME, "Cambiar nombre")
+T(CU_COPY_NEXT, "Copiar al siguiente")
+T(CU_CLEAR, "Borrar este aspecto")
+T(CU_SHARE, "Copiar código")
+T(CU_PASTE, "Pegar código")
+T(CU_NAME_LOOK, "Nombra este aspecto")
+T(CU_NAME_PROFILE, "Nombra este perfil")
+T(CU_NAME_SUB, "Hasta 12 letras.")
+T(CU_CODE_COPIED, "Código copiado: {code}")
+T(CU_CODE_PASTED, "Aspecto pegado en {fighter}")
+T(CU_CODE_BAD, "No hay un código de aspecto en el portapapeles.")
+T(CU_COPIED_TO, "Copiado al aspecto {n}")
+T(CU_LOOKS_FULL, "Los 6 aspectos están en uso.")
+T(CU_HELP_PROFILE, "De quién son los aspectos que cambias. Izquierda y derecha cambian de perfil; A le cambia el nombre.")
+T(CU_HELP_SLOT, "Cada luchador tiene 6 aspectos guardados. El elegido es el que lleva en combate.")
+T(CU_HELP_OPTIONS, "Cambia el nombre, copia, borra o comparte este aspecto.")
+T(CU_RENAME_HELP, "Ponle un nombre a este aspecto, como RED o TOURNAMENT.")
+T(CU_COPY_HELP, "Copia este aspecto en el siguiente vacío y lo elige.")
+T(CU_CLEAR_HELP, "Este aspecto vuelve a como el juego viste al luchador, sin nombre.")
+T(CU_SHARE_HELP, "Copia este aspecto como un código corto que cualquiera puede pegar.")
+T(CU_PASTE_HELP, "Pone el código del portapapeles en el aspecto elegido de su luchador.")
+T(CU_SECOND, "{fighter} B")   // TODO translate
+T(CU_TAB_MOVES, "Moves")   // TODO translate
+T(CU_TAB_STANCE, "Stance")   // TODO translate
+T(CU_TAB_POSE, "Win pose")   // TODO translate
+T(CU_MAIN, "Clothes")   // TODO translate
+T(CU_OUTFIT, "Costume")   // TODO translate
+T(CU_DETAILS, "Details")   // TODO translate
+T(CU_FIT, "Fit the bones")   // TODO translate
+T(CU_ARMS_BIG, "Arms too big for {fighter}'s frame")   // TODO translate
+T(CU_ARMS_SMALL, "Arms too small for {fighter}'s frame")   // TODO translate
+T(CU_NO_ROOM, "No room for its textures")   // TODO translate
+T(CU_AT_TITLE, "Takes effect at the game's next title screen: no restart")   // TODO translate
+T(CU_CUSTOM_HUE_SUB, "6 hex digits, as in 1A2B3C: its hue is taken. Kept in share codes.")   // TODO translate
+T(CU_HELP_FIT, "Each limb's bones its part's owner's, not the torso's: long legs stay long. A turns it on or off.")   // TODO translate
+T(CU_HELP_OUTFIT, "The clothes' main color from another costume's colors. Your own Clothes color goes over it.")   // TODO translate
+T(CU_HELP_STANCE, "Whose stance, walk and guard the fighter has. It's the one they come in with: the picture starts the round again.")   // TODO translate
+T(CU_HELP_POSE, "Whose win pose the fighter strikes.")   // TODO translate

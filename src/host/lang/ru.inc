@@ -826,3 +826,99 @@ T(FAIL_VIDEO, "Не удалось запустить видео: {why}")
 T(FAIL_WINDOW, "Не удалось открыть окно: {why}")
 T(FAIL_GRAPHICS, "Не удалось запустить графику: {why}")
 T(FAIL_PICTURE, "Не удалось создать изображение: {why}")
+
+// ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
+T(G_CUSTOMISE, "Внешний вид")
+T(G_CUSTOMISE_HELP, "Each fighter's look: heads and body parts from the whole cast, moves, a stance and a voice of their own, colors. Worn when that fighter's picked, offline. Put on or taken off as the game next shows its title: never mid-game, and no restart.")   // TODO translate
+T(G_LOOKS_P1, "Образы игрока 1")
+T(G_LOOKS_P2, "Образы игрока 2")
+T(G_LOOKS_HELP, "Чьи образы носит этот игрок: профиль из «Внешнего вида».")
+T(CU_HEAD, "Голова")
+T(CU_UPPER, "Верх")
+T(CU_LOWER, "Низ")
+T(CU_COLOURS, "Цвета")
+T(CU_MOVES, "Приёмы")
+T(CU_VOICE, "Voice")   // TODO translate
+T(CU_TAB_ALL, "All")   // TODO translate
+T(CU_TAB_TORSO, "Torso")   // TODO translate
+T(CU_TAB_ARMS, "Arms")   // TODO translate
+T(CU_TAB_HANDS, "Hands")   // TODO translate
+T(CU_TAB_HIPS, "Hips")   // TODO translate
+T(CU_TAB_LEGS, "Legs")   // TODO translate
+T(CU_TAB_FEET, "Feet")   // TODO translate
+T(CU_SKIN, "Skin")   // TODO translate
+T(CU_HAIR, "Волосы")
+T(CU_OWN, "Own")   // TODO translate
+T(CU_MIXED, "Mixed")   // TODO translate
+T(CU_MIXED_OF, "Mixed: {a}, {b}, {c}")   // TODO translate
+T(CU_COSTUME, "Костюм")
+T(CU_TYPE_A, "Тип A")
+T(CU_TYPE_B, "Тип B")
+T(CU_ON, "Надето")
+T(CU_AS_MADE, "Исходный")
+T(CU_NO_PREVIEW, "Нет превью")
+T(CU_GETTING_READY, "Боец готовится…")
+T(CU_TRYING, "Примерка")
+T(CU_CUSTOM, "Свой")
+T(CU_CUSTOM_TITLE, "Свой цвет")
+T(CU_CUSTOM_SUB, "6 hex digits, as in 1A2B3C. Kept in share codes, at 32 steps a channel.")   // TODO translate
+T(CU_HEX_SIX, "Введите все 6 цифр.")
+T(HEX_LETTERS, "Цифры 0-9 и буквы A-F")
+T(CU_STAGE, "Арена")
+T(CU_HELP_STAGE, "Арена за бойцом на картинке: любая из игры. Tab (View на геймпаде) меняет её откуда угодно.")
+T(CU_HELP_COSTUME, "Костюм на картинке. Внешний вид применяется к обоим.")
+T(CU_HELP_HEAD, "Move onto a head to try it on. A keeps it. Dural: her head and body only, never her moves.")   // TODO translate
+T(CU_HELP_PART, "Move onto a fighter to try their parts on; the tabs choose which. A keeps them.")   // TODO translate
+T(CU_HELP_COLOUR, "Skin, clothes, costume colors, details and hair. The dash is the color as made.")   // TODO translate
+T(CU_HELP_CUSTOM, "A color of your own, typed as 6 hex digits. Kept with your looks and in share codes.")   // TODO translate
+T(CU_HELP_MOVES, "Another fighter's moves, or three mixed as Random fighter deals them. A on Mixed deals again.")   // TODO translate
+T(CU_HELP_VOICE, "Whose voice the fighter shouts with.")   // TODO translate
+T(HINT_RANDOM, "случайно")
+T(HINT_REMOVE, "снять")
+T(HINT_PUT_ON, "надеть")
+T(HINT_ROTATE, "вращать")
+T(HINT_ZOOM, "масштаб")
+T(HINT_PAN, "вверх/вниз")
+T(HINT_RESET, "сброс")
+T(CU_PROFILE, "Профиль")
+T(CU_LOOK, "Образ")
+T(CU_LOOK_N, "Образ {n}")
+T(CU_OPTIONS, "Опции")
+T(CU_RENAME, "Переименовать")
+T(CU_COPY_NEXT, "Копировать в следующий")
+T(CU_CLEAR, "Очистить образ")
+T(CU_SHARE, "Копировать код")
+T(CU_PASTE, "Вставить код")
+T(CU_NAME_LOOK, "Назовите образ")
+T(CU_NAME_PROFILE, "Назовите профиль")
+T(CU_NAME_SUB, "До 12 букв.")
+T(CU_CODE_COPIED, "Код скопирован: {code}")
+T(CU_CODE_PASTED, "Образ вставлен: {fighter}")
+T(CU_CODE_BAD, "В буфере обмена нет кода образа.")
+T(CU_COPIED_TO, "Скопировано в образ {n}")
+T(CU_LOOKS_FULL, "Все 6 образов заняты.")
+T(CU_HELP_PROFILE, "Чьи образы вы меняете. Влево и вправо меняют профиль, A переименовывает.")
+T(CU_HELP_SLOT, "У каждого бойца 6 образов. Выбранный надевается в боях.")
+T(CU_HELP_OPTIONS, "Переименовать, копировать, очистить или поделиться образом.")
+T(CU_RENAME_HELP, "Дайте образу имя, например RED или TOURNAMENT.")
+T(CU_COPY_HELP, "Копирует образ в следующий пустой и выбирает его.")
+T(CU_CLEAR_HELP, "Образ возвращается к исходному, имя стирается.")
+T(CU_SHARE_HELP, "Копирует образ коротким кодом, который можно вставить.")
+T(CU_PASTE_HELP, "Ставит код из буфера на выбранный образ его бойца.")
+T(CU_SECOND, "{fighter} B")   // TODO translate
+T(CU_TAB_MOVES, "Moves")   // TODO translate
+T(CU_TAB_STANCE, "Stance")   // TODO translate
+T(CU_TAB_POSE, "Win pose")   // TODO translate
+T(CU_MAIN, "Clothes")   // TODO translate
+T(CU_OUTFIT, "Costume")   // TODO translate
+T(CU_DETAILS, "Details")   // TODO translate
+T(CU_FIT, "Fit the bones")   // TODO translate
+T(CU_ARMS_BIG, "Arms too big for {fighter}'s frame")   // TODO translate
+T(CU_ARMS_SMALL, "Arms too small for {fighter}'s frame")   // TODO translate
+T(CU_NO_ROOM, "No room for its textures")   // TODO translate
+T(CU_AT_TITLE, "Takes effect at the game's next title screen: no restart")   // TODO translate
+T(CU_CUSTOM_HUE_SUB, "6 hex digits, as in 1A2B3C: its hue is taken. Kept in share codes.")   // TODO translate
+T(CU_HELP_FIT, "Each limb's bones its part's owner's, not the torso's: long legs stay long. A turns it on or off.")   // TODO translate
+T(CU_HELP_OUTFIT, "The clothes' main color from another costume's colors. Your own Clothes color goes over it.")   // TODO translate
+T(CU_HELP_STANCE, "Whose stance, walk and guard the fighter has. It's the one they come in with: the picture starts the round again.")   // TODO translate
+T(CU_HELP_POSE, "Whose win pose the fighter strikes.")   // TODO translate

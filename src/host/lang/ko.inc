@@ -826,3 +826,99 @@ T(FAIL_VIDEO, "비디오를 시작하지 못했어요: {why}")
 T(FAIL_WINDOW, "창을 열지 못했어요: {why}")
 T(FAIL_GRAPHICS, "그래픽을 시작하지 못했어요: {why}")
 T(FAIL_PICTURE, "화면을 만들지 못했어요: {why}")
+
+// ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
+T(G_CUSTOMISE, "커스터마이즈")
+T(G_CUSTOMISE_HELP, "Each fighter's look: heads and body parts from the whole cast, moves, a stance and a voice of their own, colors. Worn when that fighter's picked, offline. Put on or taken off as the game next shows its title: never mid-game, and no restart.")   // TODO translate
+T(G_LOOKS_P1, "1P 룩")
+T(G_LOOKS_P2, "2P 룩")
+T(G_LOOKS_HELP, "이 플레이어가 대전에서 입을 저장된 룩: 커스터마이즈의 프로필입니다.")
+T(CU_HEAD, "머리")
+T(CU_UPPER, "상반신")
+T(CU_LOWER, "하반신")
+T(CU_COLOURS, "색")
+T(CU_MOVES, "기술")
+T(CU_VOICE, "Voice")   // TODO translate
+T(CU_TAB_ALL, "All")   // TODO translate
+T(CU_TAB_TORSO, "Torso")   // TODO translate
+T(CU_TAB_ARMS, "Arms")   // TODO translate
+T(CU_TAB_HANDS, "Hands")   // TODO translate
+T(CU_TAB_HIPS, "Hips")   // TODO translate
+T(CU_TAB_LEGS, "Legs")   // TODO translate
+T(CU_TAB_FEET, "Feet")   // TODO translate
+T(CU_SKIN, "Skin")   // TODO translate
+T(CU_HAIR, "머리")
+T(CU_OWN, "Own")   // TODO translate
+T(CU_MIXED, "Mixed")   // TODO translate
+T(CU_MIXED_OF, "Mixed: {a}, {b}, {c}")   // TODO translate
+T(CU_COSTUME, "코스튬")
+T(CU_TYPE_A, "타입 A")
+T(CU_TYPE_B, "타입 B")
+T(CU_ON, "착용")
+T(CU_AS_MADE, "원래 색")
+T(CU_NO_PREVIEW, "미리보기 없음")
+T(CU_GETTING_READY, "파이터 준비 중…")
+T(CU_TRYING, "착용 미리보기")
+T(CU_CUSTOM, "커스텀")
+T(CU_CUSTOM_TITLE, "커스텀 색")
+T(CU_CUSTOM_SUB, "6 hex digits, as in 1A2B3C. Kept in share codes, at 32 steps a channel.")   // TODO translate
+T(CU_HEX_SIX, "6자리를 모두 입력하세요.")
+T(HEX_LETTERS, "숫자 0-9와 영문 A-F")
+T(CU_STAGE, "스테이지")
+T(CU_HELP_STAGE, "화면 속 캐릭터 뒤의 스테이지입니다. 게임의 어느 스테이지든 고를 수 있습니다. Tab(패드는 View)으로 어디서든 바꿉니다.")
+T(CU_HELP_COSTUME, "그림에 보이는 코스튬입니다. 꾸민 모습은 둘 다에 적용됩니다.")
+T(CU_HELP_HEAD, "Move onto a head to try it on. A keeps it. Dural: her head and body only, never her moves.")   // TODO translate
+T(CU_HELP_PART, "Move onto a fighter to try their parts on; the tabs choose which. A keeps them.")   // TODO translate
+T(CU_HELP_COLOUR, "Skin, clothes, costume colors, details and hair. The dash is the color as made.")   // TODO translate
+T(CU_HELP_CUSTOM, "A color of your own, typed as 6 hex digits. Kept with your looks and in share codes.")   // TODO translate
+T(CU_HELP_MOVES, "Another fighter's moves, or three mixed as Random fighter deals them. A on Mixed deals again.")   // TODO translate
+T(CU_HELP_VOICE, "Whose voice the fighter shouts with.")   // TODO translate
+T(HINT_RANDOM, "랜덤")
+T(HINT_REMOVE, "해제")
+T(HINT_PUT_ON, "착용")
+T(HINT_ROTATE, "회전")
+T(HINT_ZOOM, "줌")
+T(HINT_PAN, "위/아래")
+T(HINT_RESET, "초기화")
+T(CU_PROFILE, "프로필")
+T(CU_LOOK, "룩")
+T(CU_LOOK_N, "룩 {n}")
+T(CU_OPTIONS, "옵션")
+T(CU_RENAME, "이름 바꾸기")
+T(CU_COPY_NEXT, "다음 룩에 복사")
+T(CU_CLEAR, "이 룩 지우기")
+T(CU_SHARE, "공유 코드 복사")
+T(CU_PASTE, "공유 코드 붙여넣기")
+T(CU_NAME_LOOK, "룩 이름 짓기")
+T(CU_NAME_PROFILE, "프로필 이름 짓기")
+T(CU_NAME_SUB, "최대 12자.")
+T(CU_CODE_COPIED, "공유 코드 복사됨: {code}")
+T(CU_CODE_PASTED, "{fighter}에게 룩을 붙여넣었습니다")
+T(CU_CODE_BAD, "클립보드에 룩 코드가 없습니다.")
+T(CU_COPIED_TO, "룩 {n}에 복사됨")
+T(CU_LOOKS_FULL, "룩 6개를 모두 쓰고 있습니다.")
+T(CU_HELP_PROFILE, "바꾸고 있는 룩의 주인입니다. 좌우로 프로필을 바꾸고 A로 이름을 바꿉니다.")
+T(CU_HELP_SLOT, "파이터마다 저장된 룩이 6개 있습니다. 고른 룩을 대전에서 입습니다.")
+T(CU_HELP_OPTIONS, "이 룩의 이름을 바꾸거나 복사, 지우기, 공유합니다.")
+T(CU_RENAME_HELP, "RED나 TOURNAMENT처럼 이 룩에 이름을 붙입니다.")
+T(CU_COPY_HELP, "이 룩을 다음 빈 룩에 복사하고 고릅니다.")
+T(CU_CLEAR_HELP, "이 룩을 게임 기본 차림으로 되돌리고 이름을 지웁니다.")
+T(CU_SHARE_HELP, "누구나 붙여넣을 수 있는 짧은 코드로 이 룩을 복사합니다.")
+T(CU_PASTE_HELP, "클립보드의 룩 코드를 해당 파이터의 선택된 룩에 넣습니다.")
+T(CU_SECOND, "{fighter} B")   // TODO translate
+T(CU_TAB_MOVES, "Moves")   // TODO translate
+T(CU_TAB_STANCE, "Stance")   // TODO translate
+T(CU_TAB_POSE, "Win pose")   // TODO translate
+T(CU_MAIN, "Clothes")   // TODO translate
+T(CU_OUTFIT, "Costume")   // TODO translate
+T(CU_DETAILS, "Details")   // TODO translate
+T(CU_FIT, "Fit the bones")   // TODO translate
+T(CU_ARMS_BIG, "Arms too big for {fighter}'s frame")   // TODO translate
+T(CU_ARMS_SMALL, "Arms too small for {fighter}'s frame")   // TODO translate
+T(CU_NO_ROOM, "No room for its textures")   // TODO translate
+T(CU_AT_TITLE, "Takes effect at the game's next title screen: no restart")   // TODO translate
+T(CU_CUSTOM_HUE_SUB, "6 hex digits, as in 1A2B3C: its hue is taken. Kept in share codes.")   // TODO translate
+T(CU_HELP_FIT, "Each limb's bones its part's owner's, not the torso's: long legs stay long. A turns it on or off.")   // TODO translate
+T(CU_HELP_OUTFIT, "The clothes' main color from another costume's colors. Your own Clothes color goes over it.")   // TODO translate
+T(CU_HELP_STANCE, "Whose stance, walk and guard the fighter has. It's the one they come in with: the picture starts the round again.")   // TODO translate
+T(CU_HELP_POSE, "Whose win pose the fighter strikes.")   // TODO translate

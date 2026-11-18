@@ -827,3 +827,99 @@ T(FAIL_VIDEO, "Video başlatılamadı: {why}")
 T(FAIL_WINDOW, "Pencere açılamadı: {why}")
 T(FAIL_GRAPHICS, "Grafik başlatılamadı: {why}")
 T(FAIL_PICTURE, "Görüntü oluşturulamadı: {why}")
+
+// ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
+T(G_CUSTOMISE, "Özelleştir")
+T(G_CUSTOMISE_HELP, "Each fighter's look: heads and body parts from the whole cast, moves, a stance and a voice of their own, colors. Worn when that fighter's picked, offline. Put on or taken off as the game next shows its title: never mid-game, and no restart.")   // TODO translate
+T(G_LOOKS_P1, "1. oyuncunun görünümleri")
+T(G_LOOKS_P2, "2. oyuncunun görünümleri")
+T(G_LOOKS_HELP, "Bu oyuncunun giydiği görünümler: Özelleştir'deki bir profil.")
+T(CU_HEAD, "Baş")
+T(CU_UPPER, "Üst beden")
+T(CU_LOWER, "Alt beden")
+T(CU_COLOURS, "Renkler")
+T(CU_MOVES, "Hareketler")
+T(CU_VOICE, "Voice")   // TODO translate
+T(CU_TAB_ALL, "All")   // TODO translate
+T(CU_TAB_TORSO, "Torso")   // TODO translate
+T(CU_TAB_ARMS, "Arms")   // TODO translate
+T(CU_TAB_HANDS, "Hands")   // TODO translate
+T(CU_TAB_HIPS, "Hips")   // TODO translate
+T(CU_TAB_LEGS, "Legs")   // TODO translate
+T(CU_TAB_FEET, "Feet")   // TODO translate
+T(CU_SKIN, "Skin")   // TODO translate
+T(CU_HAIR, "Saç")
+T(CU_OWN, "Own")   // TODO translate
+T(CU_MIXED, "Mixed")   // TODO translate
+T(CU_MIXED_OF, "Mixed: {a}, {b}, {c}")   // TODO translate
+T(CU_COSTUME, "Kostüm")
+T(CU_TYPE_A, "Tip A")
+T(CU_TYPE_B, "Tip B")
+T(CU_ON, "Takılı")
+T(CU_AS_MADE, "Orijinal")
+T(CU_NO_PREVIEW, "Önizleme yok")
+T(CU_GETTING_READY, "Dövüşçü hazırlanıyor…")
+T(CU_TRYING, "Deneniyor")
+T(CU_CUSTOM, "Özel")
+T(CU_CUSTOM_TITLE, "Özel renk")
+T(CU_CUSTOM_SUB, "6 hex digits, as in 1A2B3C. Kept in share codes, at 32 steps a channel.")   // TODO translate
+T(CU_HEX_SIX, "6 rakamın hepsini yaz.")
+T(HEX_LETTERS, "Rakamlar 0-9 ve harfler A-F")
+T(CU_STAGE, "Sahne")
+T(CU_HELP_STAGE, "Resimdeki dövüşçünün arkasındaki sahne: oyundakilerden herhangi biri. Tab (gamepad'de View) her yerden değiştirir.")
+T(CU_HELP_COSTUME, "Resimde görünen kostüm. Görünüm ikisinde de geçerli.")
+T(CU_HELP_HEAD, "Move onto a head to try it on. A keeps it. Dural: her head and body only, never her moves.")   // TODO translate
+T(CU_HELP_PART, "Move onto a fighter to try their parts on; the tabs choose which. A keeps them.")   // TODO translate
+T(CU_HELP_COLOUR, "Skin, clothes, costume colors, details and hair. The dash is the color as made.")   // TODO translate
+T(CU_HELP_CUSTOM, "A color of your own, typed as 6 hex digits. Kept with your looks and in share codes.")   // TODO translate
+T(CU_HELP_MOVES, "Another fighter's moves, or three mixed as Random fighter deals them. A on Mixed deals again.")   // TODO translate
+T(CU_HELP_VOICE, "Whose voice the fighter shouts with.")   // TODO translate
+T(HINT_RANDOM, "rastgele")
+T(HINT_REMOVE, "çıkar")
+T(HINT_PUT_ON, "tak")
+T(HINT_ROTATE, "döndür")
+T(HINT_ZOOM, "yakınlaştır")
+T(HINT_PAN, "yukarı/aşağı")
+T(HINT_RESET, "sıfırla")
+T(CU_PROFILE, "Profil")
+T(CU_LOOK, "Görünüm")
+T(CU_LOOK_N, "Görünüm {n}")
+T(CU_OPTIONS, "Seçenekler")
+T(CU_RENAME, "Yeniden adlandır")
+T(CU_COPY_NEXT, "Sonrakine kopyala")
+T(CU_CLEAR, "Bu görünümü temizle")
+T(CU_SHARE, "Paylaşım kodunu kopyala")
+T(CU_PASTE, "Paylaşım kodunu yapıştır")
+T(CU_NAME_LOOK, "Bu görünüme ad ver")
+T(CU_NAME_PROFILE, "Bu profile ad ver")
+T(CU_NAME_SUB, "En fazla 12 harf.")
+T(CU_CODE_COPIED, "Kod kopyalandı: {code}")
+T(CU_CODE_PASTED, "Görünüm {fighter} için yapıştırıldı")
+T(CU_CODE_BAD, "Panoda görünüm kodu yok.")
+T(CU_COPIED_TO, "Görünüm {n} içine kopyalandı")
+T(CU_LOOKS_FULL, "6 görünümün hepsi kullanılıyor.")
+T(CU_HELP_PROFILE, "Kimin görünümlerini değiştirdiğin. Sol ve sağ profili değiştirir, A adını değiştirir.")
+T(CU_HELP_SLOT, "Her dövüşçünün 6 kayıtlı görünümü var. Seçilen dövüşlerde giyilir.")
+T(CU_HELP_OPTIONS, "Bu görünümü yeniden adlandır, kopyala, temizle ya da paylaş.")
+T(CU_RENAME_HELP, "Bu görünüme RED ya da TOURNAMENT gibi bir ad ver.")
+T(CU_COPY_HELP, "Bu görünümü sonraki boş olana kopyalar ve onu seçer.")
+T(CU_CLEAR_HELP, "Bu görünüm oyunun orijinal hâline döner, adı silinir.")
+T(CU_SHARE_HELP, "Bu görünümü herkesin yapıştırabileceği kısa bir kod olarak kopyalar.")
+T(CU_PASTE_HELP, "Panodaki kodu ilgili dövüşçünün seçili görünümüne koyar.")
+T(CU_SECOND, "{fighter} B")   // TODO translate
+T(CU_TAB_MOVES, "Moves")   // TODO translate
+T(CU_TAB_STANCE, "Stance")   // TODO translate
+T(CU_TAB_POSE, "Win pose")   // TODO translate
+T(CU_MAIN, "Clothes")   // TODO translate
+T(CU_OUTFIT, "Costume")   // TODO translate
+T(CU_DETAILS, "Details")   // TODO translate
+T(CU_FIT, "Fit the bones")   // TODO translate
+T(CU_ARMS_BIG, "Arms too big for {fighter}'s frame")   // TODO translate
+T(CU_ARMS_SMALL, "Arms too small for {fighter}'s frame")   // TODO translate
+T(CU_NO_ROOM, "No room for its textures")   // TODO translate
+T(CU_AT_TITLE, "Takes effect at the game's next title screen: no restart")   // TODO translate
+T(CU_CUSTOM_HUE_SUB, "6 hex digits, as in 1A2B3C: its hue is taken. Kept in share codes.")   // TODO translate
+T(CU_HELP_FIT, "Each limb's bones its part's owner's, not the torso's: long legs stay long. A turns it on or off.")   // TODO translate
+T(CU_HELP_OUTFIT, "The clothes' main color from another costume's colors. Your own Clothes color goes over it.")   // TODO translate
+T(CU_HELP_STANCE, "Whose stance, walk and guard the fighter has. It's the one they come in with: the picture starts the round again.")   // TODO translate
+T(CU_HELP_POSE, "Whose win pose the fighter strikes.")   // TODO translate
