@@ -157,6 +157,7 @@ T(CPU_WHY_EMUDRIVER, "CRT Emudriver can't run the GPU renderer")   // ({why}: af
 T(CPU_WHY_CLOSED, "the graphics driver closed the game the last time the GPU started")
 T(CPU_WHY_RENDERER, "the GPU renderer wouldn't start")
 T(CPU_WHY_NO_DRIVER, "this computer has no graphics driver for its GPU, so the CPU's own 3D is faster here")
+T(CPU_WHY_NO_VULKAN, "this computer has no Vulkan graphics driver (OpenGL shows the picture)")   // (no SDL_GPU backend here at all: Linux without a Vulkan driver, an older board; SDL's OpenGL renderer shows the picture)
 T(CPU_WHY_NO_RENDERER, "the GPU renderer couldn't start here")
 T(CPU_WHY_STOPPED, "the GPU's 3D stopped working")
 T(CPU_WHY_WRONG, "the GPU drew the 3D wrongly here")

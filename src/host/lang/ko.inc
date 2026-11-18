@@ -152,6 +152,7 @@ T(CPU_WHY_EMUDRIVER, "CRT Emudriver에서는 GPU 렌더러를 쓸 수 없어요"
 T(CPU_WHY_CLOSED, "지난번 GPU를 시작할 때 그래픽 드라이버가 게임을 닫았어요")
 T(CPU_WHY_RENDERER, "GPU 렌더러가 시작하지 않았어요")
 T(CPU_WHY_NO_DRIVER, "이 컴퓨터에 GPU용 그래픽 드라이버가 없어서 CPU 3D가 더 빨라요")
+T(CPU_WHY_NO_VULKAN, "이 컴퓨터에는 Vulkan 그래픽 드라이버가 없어요 (화면은 OpenGL로 보여요)")
 T(CPU_WHY_NO_RENDERER, "여기서는 GPU 렌더러를 시작할 수 없었어요")
 T(CPU_WHY_STOPPED, "GPU 3D가 멈췄어요")
 T(CPU_WHY_WRONG, "여기서 GPU가 3D를 잘못 그렸어요")

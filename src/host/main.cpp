@@ -1403,6 +1403,11 @@ int main(int argc, char **argv)
 	tr::line cpu_why_line, cpu_todo;
 	bool cpu_why_new = false, cpu_why_cut = false;
 	bool gpu_crashed = false;   // (the last start closed while starting the GPU: the menu's row says so until a choice there)
+	// No SDL_GPU here at all (SDL_GPU has Vulkan, Direct3D 12 and Metal, no OpenGL): an older board or a computer without a
+	// Vulkan driver (a Raspberry Pi 3, Mali-400, Mali Midgard; Linux on an old card). SDL's usual renderer (OpenGL or
+	// OpenGL ES there) shows the picture and the CPU draws the 3D, as before; said as it is, not "update the driver", and
+	// the render scale the game picks itself is 1x (the CPU's 3D at 2x is 4 times the work). (VF3's)
+	bool no_gpu_here = false;
 	bool gpu_unavailable = false;   // (the gpu renderer won't start here, or isn't tried (CRT Emudriver): the row's not "from the next start")
 	// (why: what happened, in a player's words; then what to do. None with a renderer chosen by hand, SDL_RENDER_DRIVER)
 #ifdef __APPLE__
@@ -1565,7 +1570,18 @@ int main(int argc, char **argv)
 				}
 			}
 			marker_live = marker; marker_until = SDL_GetTicks() + 15000;
-			if (!ren) { fprintf(stderr, "SDL's gpu renderer: %s (SDL's usual renderer, the CPU's 3D)\n", SDL_GetError()); on_cpu_because(tr::CPU_WHY_RENDERER, UPDATE); gpu_unavailable = true; }
+			if (!ren) {
+				fprintf(stderr, "SDL's gpu renderer: %s (SDL's usual renderer, the CPU's 3D)\n", SDL_GetError());
+				// (any SDL_GPU backend here at all? None: no Vulkan driver (Direct3D 12 and Metal aside), so nothing to update or retry)
+				no_gpu_here = !SDL_GPUSupportsShaderFormats(SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL | SDL_GPU_SHADERFORMAT_MSL, nullptr);
+				if (no_gpu_here) fprintf(stderr, "SDL_GPU: no backend here (no Vulkan driver): SDL's usual renderer shows the picture, the CPU draws the 3D\n");
+#if !defined(_WIN32) && !defined(__APPLE__)
+				if (no_gpu_here) on_cpu_because(tr::CPU_WHY_NO_VULKAN, tr::CPU_TODO_CHOOSE_CPU);
+				else
+#endif
+				on_cpu_because(tr::CPU_WHY_RENDERER, UPDATE);
+				gpu_unavailable = true;
+			}
 			else fprintf(stderr, "SDL's gpu renderer started in %.0f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 		}
 	}
@@ -1669,6 +1685,11 @@ int main(int argc, char **argv)
 		const int cores = int(std::thread::hardware_concurrency());
 		const int most = cores >= 8 ? DEFAULT_MAX_SCALE : cores >= 6 ? 3 : 2;
 		scale = std::clamp(int(std::ceil(tall / double(model2a::HEIGHT) - 0.1)), 2, std::max(2, most));
+		// (no SDL_GPU here: the CPU draws every picture's 3D, ~4 times the work at 2x: 1x until the player chooses a scale)
+		if (no_gpu_here) {   // (only set where the GPU was wanted: Auto or GPU)
+			scale = 1;
+			fprintf(stderr, "render scale: 1x (no GPU for the 3D here; Display > Quality > Render scale chooses another)\n");
+		}
 	}
 	// The picture drawn at most as wide as 32:9 at 8x (10,576 pixels: 80:9's 3,306 at 8x would be 26,448, and
 	// its buffers 1.5 GB): wider shapes at a lower scale and antialiasing, the player's own kept for narrower
@@ -1716,7 +1737,11 @@ int main(int argc, char **argv)
 		if (name && !strncmp(name, "opengl", 6))
 			if (auto get = reinterpret_cast<const unsigned char *(*)(unsigned)>(SDL_GL_GetProcAddress("glGetString")))
 				gl = reinterpret_cast<const char *>(get(0x1F01));   // GL_RENDERER
-		if (gl) fprintf(stderr, "OpenGL: %s\n", gl);
+		if (gl) {   // (and which OpenGL: a board's driver's version, as VF1's and VF3's say it)
+			const char *v = nullptr;
+			if (auto get = reinterpret_cast<const unsigned char *(*)(unsigned)>(SDL_GL_GetProcAddress("glGetString"))) v = reinterpret_cast<const char *>(get(0x1F02));   // GL_VERSION
+			fprintf(stderr, "OpenGL: %s, %s\n", v ? v : "?", gl);
+		}
 		// (SDL's gpu renderer: the device's name, as GL_RENDERER: Mesa's llvmpipe is Vulkan drawn on the CPU)
 		if (SDL_GPUDevice *gd = name && !strcmp(name, "gpu") ? SDL_GetGPURendererDevice(ren) : nullptr) {
 			gl = SDL_GetStringProperty(SDL_GetGPUDeviceProperties(gd), SDL_PROP_GPU_DEVICE_NAME_STRING, nullptr);
