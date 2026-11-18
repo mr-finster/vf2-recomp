@@ -279,9 +279,11 @@ public:
 		double side[2][3] = {}; bool side_ok[2] = {};  // each side's fighter's place (its models' middle), and its lowest
 		double low[2] = {};                            // model's height along u (the feet's: the floor's, nearly)
 		double focal[2] = {};                          // the game's focal lengths this frame (x, y: the view's angle)
+		double arm[2][2][3] = {}; bool arms_ok[2] = {}; // each side's upper arms' places (record slots 3 and 6: the shoulders)
 	};
 	std::function<void(freecam_pilot_state &)> m_fc_pilot;
 	std::vector<u32> m_fc_fighters[2];   // (each side's fighter's models, their polygon ROM addresses: the board's freecam_fighters)
+	std::vector<u32> m_fc_arms[2][2];    // (each side's upper arms' models, slot 3's and slot 6's at every distance: the same)
 
 	u32 m_geo_read_start_address = 0;
 	u16 *m_fbvramA = nullptr, *m_fbvramB = nullptr;

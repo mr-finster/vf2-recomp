@@ -3106,7 +3106,7 @@ void model2a::freecam_fighters(int only)
 		if (size_t(o) + 4 > r.size()) return 0;
 		u32 v; memcpy(&v, &r[o], 4); return v;
 	};
-	std::vector<u32> obas[2];
+	std::vector<u32> obas[2], arms[2][2];
 	for (int pl = 0; pl < 2; pl++) {
 		u32 b;
 		memcpy(&b, &m_workram[0x804 + 4 * pl], 4);
@@ -3120,11 +3120,20 @@ void model2a::freecam_fighters(int only)
 			for (u32 s = 0; s < 16; s++) {
 				const u32 mdl = rd(q + 4 * s);
 				if (!mdl || mdl >= 0x2000) continue;
-				if (const u32 oba = rd(MODELS + 16 * mdl + 8)) obas[pl].push_back(oba);
+				if (const u32 oba = rd(MODELS + 16 * mdl + 8)) {
+					obas[pl].push_back(oba);
+					if (s == 3 || s == 6) arms[pl][s == 6].push_back(oba);
+				}
 			}
 		}
 	}
-	if (obas[0] != m_video->m_fc_fighters[0] || obas[1] != m_video->m_fc_fighters[1]) { render_wait(); m_video->m_fc_fighters[0] = std::move(obas[0]); m_video->m_fc_fighters[1] = std::move(obas[1]); }
+	if (obas[0] != m_video->m_fc_fighters[0] || obas[1] != m_video->m_fc_fighters[1]) {
+		render_wait();
+		for (int pl = 0; pl < 2; pl++) {
+			m_video->m_fc_fighters[pl] = std::move(obas[pl]);
+			for (int k = 0; k < 2; k++) m_video->m_fc_arms[pl][k] = std::move(arms[pl][k]);
+		}
+	}
 }
 
 bool model2a::freecam_scene() const

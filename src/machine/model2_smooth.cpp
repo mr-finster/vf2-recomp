@@ -873,11 +873,23 @@ void model2_video::replay_into(const moment &mo, std::vector<drawn_poly> &drawn)
 				for (const auto &o : b->objects)
 					if (mine(o)) top[det(o) < 0] = std::max(top[det(o) < 0], up(o));
 				const bool keep = top[1] > top[0];
+				double arm[2][3] = {};
+				int arms[2] = { 0, 0 };
 				for (const auto &o : b->objects)
 					if (mine(o) && (det(o) < 0) == keep) {
 						for (int r = 0; r < 3; r++) at[r].push_back(o.m[9 + r]);
 						low = std::min(low, up(o));
+						for (int k = 0; k < 2; k++)
+							if (std::find(m_fc_arms[pl][k].begin(), m_fc_arms[pl][k].end(), o.oba) != m_fc_arms[pl][k].end()) {
+								for (int r = 0; r < 3; r++) arm[k][r] += Kbi[r] * o.m[9] + Kbi[3 + r] * o.m[10] + Kbi[6 + r] * o.m[11] + Kbi[9 + r];
+								arms[k]++;
+							}
 					}
+				// (its upper arms' places, the shoulders: where the chest faces)
+				if (arms[0] && arms[1]) {
+					for (int k = 0; k < 2; k++) for (int r = 0; r < 3; r++) st.arm[pl][k][r] = arm[k][r] / arms[k];
+					st.arms_ok[pl] = true;
+				}
 				if (at[0].size() < 4) continue;
 				double v[3];
 				for (int r = 0; r < 3; r++) {
