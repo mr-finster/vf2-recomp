@@ -2034,10 +2034,17 @@ void vdp2_draw::compose(const frame_packet &p, const vdp1_draw &v1, workers &poo
 		if (nb[k].enabled && nb[k].vcs) note("VDP2 vertical cell scroll");
 		if (nb[k].enabled && nb[k].depth >= 3) nb[k].enabled = false;
 		if (nb[k].enabled) ns[k] = f.scrolls(nb[k]);
+		// (not one behind the floor: with RBG0 on, an NBG under it in priority is the stage's backdrop, still for a
+		// while (VF Remix's night city in Sarah's round intros, its scroll 0): kept in the middle it left the sides to
+		// the wing fill, each line's edge dot drawn on, streaks. A HUD is drawn over the floor)
+		auto behind_floor = [&](int n) {
+			const int pn = (f.R(n < 2 ? 0x0f8 : 0x0fa) >> ((n & 1) * 8)) & 7, pr = f.R(0x0fc) & 7;
+			return (f.R(0x020) & 0x10) && pr > 0 && pn > 0 && pn < pr;
+		};
 		// widescreen: HUD layers stay in the 4:3 middle: the ones named, or else any NBG fixed to the screen
 		// across (no horizontal scroll, fraction included, and no horizontal line scroll)
 		if (f.ml || f.mr)
-			nb[k].hud = hud_layers >= 0 ? bool((hud_layers >> k) & 1) : (nb[k].scrollx == 0 && nb[k].fracx == 0 && !nb[k].ls_x && !(k == 0 && (f.R(0x020) & 0x20)));
+			nb[k].hud = hud_layers >= 0 ? bool((hud_layers >> k) & 1) : (nb[k].scrollx == 0 && nb[k].fracx == 0 && !nb[k].ls_x && !(k == 0 && (f.R(0x020) & 0x20)) && !behind_floor(k));
 	}
 	const bool rbg1 = f.R(0x020) & 0x20;
 	if (rbg1) note("VDP2 RBG1");
