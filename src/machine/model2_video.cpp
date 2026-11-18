@@ -721,6 +721,16 @@ void model2_video::model2_3d_process_polygon(raster_state *raster, u32 attr)
 	object.texheader[2] = thr(2);
 	object.texheader[3] = thr(3);
 
+	if (m_test_use && m_test_use_obj) {   // TESTONLY: an object not the fighters': what its polygons use
+		const u16 *h = object.texheader;
+		m_test_use->colours.insert((h[3] >> 6) & 0x3ff);
+		if ((h[0] >> 13) & 2) {
+			m_test_use->lumas.insert(h[1] & 0xff);
+			const u32 w = 32u << (h[0] & 7), ht = 32u << ((h[0] >> 3) & 7), x = 32u * (h[2] & 0x3f), y = 32u * ((h[2] >> 6) & 0x1f), sheet = (h[2] & 0x1000) ? 1 : 0;
+			for (u32 ty = y / 32; ty < (y + ht) / 32 && ty < 64; ty++)
+				for (u32 tx = x / 32; tx < (x + w) / 32 && tx < 64; tx++) m_test_use->tiles.insert(sheet << 16 | ty << 8 | tx);
+		}
+	}
 	/* extract the texture header offset */
 	tho = (attr >> 12) & 0x1f;
 
@@ -2400,6 +2410,8 @@ u32 *model2_video::geo_object_data(geo_state *geo, u32 opcode, u32 *input)
 	if (obc == 0)
 		obc = 0xfffff;
 
+	if (m_test_use)   // TESTONLY
+		m_test_use_obj = !m_test_use->fighters.count(oba);
 	// (Cheats' random fighters' round-1 build: this object's, if it's a fighter's being built)
 	m_build_obj.side = -1;
 	raster->hue = -1;

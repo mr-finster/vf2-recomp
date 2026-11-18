@@ -5,6 +5,7 @@
 // Galibert, ElSemi, Angelo Salese, Matthew Daniels), in a class of their own: model2_video holds
 // the members of model2_state the functions in model2_video.cpp use, under the same names.
 #pragma once
+#include <set>
 #include <unordered_map>
 #include <array>
 #include <functional>
@@ -284,6 +285,11 @@ public:
 	std::function<void(freecam_pilot_state &)> m_fc_pilot;
 	std::vector<u32> m_fc_fighters[2];   // (each side's fighter's models, their polygon ROM addresses: the board's freecam_fighters)
 	std::vector<u32> m_fc_arms[2][2];    // (each side's upper arms' models, slot 3's and slot 6's at every distance: the same)
+	// TESTONLY (vf2looks' stage check): what the polygons of objects not the fighters' (m_fc_fighters) use: texture RAM's
+	// 32 x 32 tiles at their own level (sheet << 16 | ty << 8 | tx), colour numbers (+1000 into palette RAM), luma tables
+	struct test_use { std::set<u32> tiles, colours, lumas, fighters; };   // (fighters: every model of the two fighters, model2a::test_fighter_obas)
+	test_use *m_test_use = nullptr;
+	bool m_test_use_obj = false;
 
 	u32 m_geo_read_start_address = 0;
 	u16 *m_fbvramA = nullptr, *m_fbvramB = nullptr;

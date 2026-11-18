@@ -324,6 +324,11 @@ public:
 	// the timer, the names, the rounds won, the round calls' text), isn't drawn, nor the names put in it; the backdrop's
 	// maps (2, 3) are, their tiles over the 3D too. The picture only: what's drawn never reaches the board's state
 	void set_hud_hidden(bool hidden) { m_hud_hidden = hidden; }
+	// TESTONLY (vf2looks' stage check): what the polygons not the fighters' use, gathered while set (model2_video::
+	// test_use); the video's RAMs as they are now (texture sheets, palette, luma, colour tables)
+	void test_use(model2_video::test_use *u) { render_wait(); m_video->m_test_use = u; }
+	std::vector<u32> test_fighter_obas(int f);   // (every model fighter number f draws: its parts at every distance, what swings from them, its shadow's)
+	void test_video_rams(std::vector<u32> &t0, std::vector<u32> &t1, std::vector<u16> &pal, std::vector<u8> &luma, std::vector<u16> &xlat) { render_wait(); t0 = m_tex0; t1 = m_tex1; pal = m_palram; luma = m_lumaram; xlat = m_colorxlat; }
 	// A Rooms 2 room's match: the game's own CHAMPION n WIN(S) over the energy bars (m2hud::champion_at) and the
 	// CHALLENGER over the other (challenger_at) not drawn, as if map 0 had nothing there, nor what map 0 has in the place of
 	// the room's run of wins (drawn over its holder's bar, in the game's letters: set_hud_names' tags); the rest of the

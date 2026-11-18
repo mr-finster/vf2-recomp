@@ -2177,6 +2177,22 @@ bool model2a::switch_looks_now()
 	return ok;
 }
 
+// TESTONLY (vf2looks' stage check): every model fighter number f draws, as the preview's hidden side counts them (its
+// parts' groups, both costumes' shadow pieces), as polygon addresses
+std::vector<u32> model2a::test_fighter_obas(int f)
+{
+	random_fighters &r = randoms();
+	std::vector<u32> out;
+	if (!r.known || f < 0 || f >= N_RECORDS) return out;
+	std::vector<u32> mdls;
+	for (const auto &[mdl, g] : r.groups(f)) mdls.push_back(mdl);
+	for (int c : { f % 13, f % 13 + 13 })
+		if (const u32 q = r.rdl(ATTACH + 4 * u32(c)))
+			for (u32 k = 0; k < 15; k++) if (const u32 mdl = r.rdl(q + 24 * k + 4); mdl && mdl < 0x2000) mdls.push_back(mdl);
+	for (u32 mdl : mdls) if (const u32 oba = r.rdl(MODELS + 16 * mdl + 8)) out.push_back(oba);
+	return out;
+}
+
 bool model2a::looks_switch_safe() const
 {
 	if (m_workram[0x2b] != 3) return false;   // (the attract: no select, no VS screen, no fight of the players')

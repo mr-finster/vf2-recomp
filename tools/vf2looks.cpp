@@ -13,11 +13,17 @@
 //   apply                the looks set (set_custom_looks), random fighters' path on if any, the board reset and booted
 //                        to the title on free play, the warning shortened (as the game's own boot)
 //   wait N | press BUTTONS [N] | hold BUTTONS | release BUTTONS|all | seq B:N B:N ... ("-" none)
+//   stage N              the next versus on stage N (0-9, 10 Dural's: its count of fights and stage, the frame before
+//                        its select, as Arcade settings > Stage select)
 //   pick P FIGHTER [COSTUME]  at the select, player P's cursor moved to FIGHTER's slot and picked (COSTUME 1: Kick)
 //   waitmode M [MAX] | waitfight [MAX]   (game mode M; the fight on: mode 9, round stage 9)
 //   shot NAME | every NAME N K | hash | hashes FILE | ssave NAME | sload NAME | sfile NAME FILE | sloadfile FILE
 //   time LABEL | fighters | health LABEL | dump ADDR N FILE | peek ADDR
 //   smooth on|off | cam on|off | camfly F R U YAW PITCH | camreset | hud on|off
+//   pilot SIDE YAW DIST X Y  the free camera flown round a side's fighter as the preview's (look_preview's camera)
+//   use on|off|clear     what the stage uses gathered (its polygons' texture tiles, colours, luma tables: the objects not
+//                        the fighters'); ramsave NAME | ramcmp NAME LABEL  the video's RAMs kept, and compared: what a
+//                        look changed, and of that what the stage uses (none, for a look to leave every stage as made)
 //   bot N SEED           both players random play for N frames
 //   watchpic N NAME      up to N frames, a shot each: the first whose picture differs from now's
 //   ko P                 player P knocked out now
@@ -202,7 +208,18 @@ int main(int argc, char **argv)
 	std::vector<uint8_t> st;
 	std::map<std::string, std::vector<uint8_t>> saved, snaps;
 	auto hash_now = [&] { m.save_state(st); return vfnet::hash64(st.data() + model2a::STATE_HEADER, st.size() - model2a::STATE_HEADER); };
+	struct video_rams { std::vector<u32> t[2]; std::vector<u16> pal, xlat; std::vector<u8> luma; };
+	std::map<std::string, video_rams> rams;
+	model2_video::test_use use;
+	std::set<u32> own_tiles, own_xlat, own_pal, own_luma;   // (what the game's own fighters change, ramown: theirs to change)
+	int stage_due = -1;   // (stage N: the versus's count of fights and stage, put the frame before its select, mode 6)
+	bool stage_at7 = false;   // (stage7 N: at the select's first frame instead, as online's random stages)
 	auto step = [&] {
+		if (stage_due >= 0 && m.game_mode() == (stage_at7 ? 7 : 6)) {
+			auto &ram = const_cast<std::vector<u8> &>(m.workram());
+			ram[0x5b] = ram[0x64] = u8(stage_due);
+			stage_due = -1;
+		}
 		m.m_in0 = uint8_t(~held[0]); m.m_in1 = uint8_t(~held[1]); m.m_in2 = uint8_t(~held[2]); m.m_sw = 0xff;
 		m.run_frame();
 		fno++;
@@ -256,6 +273,92 @@ int main(int argc, char **argv)
 			printf("booted at frame %d\n", fno);
 		}
 		else if (cmd == "wait") { int n; ss >> n; frames(n); }
+		else if (cmd == "stage" || cmd == "stage7") { ss >> stage_due; stage_at7 = cmd == "stage7"; }
+		else if (cmd == "use") {   // use on|off|clear: the stage's use gathered (the polygons not the fighters')
+			std::string w; ss >> w;
+			if (w == "on") {
+				use.fighters.clear();
+				for (int pl = 0; pl < 2; pl++)
+					for (u32 oba : m.test_fighter_obas(m.read_byte(block(pl) + 0x1b0))) use.fighters.insert(oba);
+				m.test_use(&use);
+			}
+			else if (w == "off") m.test_use(nullptr);
+			else { m.test_use(nullptr); use = model2_video::test_use{}; }
+			if (w == "off") {
+				size_t inside = 0;
+				std::string list;
+				for (u32 t : use.tiles) if ((t & 0xff) < 24 && ((t >> 8) & 0xff) < 32) { inside++; char b[24]; snprintf(b, sizeof b, " %u:%u,%u", t >> 16, (t >> 8) & 0xff, t & 0xff); list += b; }
+				printf("use: %zu tiles (%zu in the fighters' part%s), %zu colours, %zu luma tables\n", use.tiles.size(), inside, list.c_str(), use.colours.size(), use.lumas.size());
+			}
+		}
+		else if (cmd == "ramsave") { std::string n; ss >> n; video_rams &v = rams[n]; m.test_video_rams(v.t[0], v.t[1], v.pal, v.luma, v.xlat); }
+		else if (cmd == "ramown") {   // ramown NAME: what changed against NAME (another as-made pair of fighters) is the fighters'
+			std::string n; ss >> n;
+			const auto it = rams.find(n);
+			if (it == rams.end()) { fprintf(stderr, "vf2looks: no ramsave %s\n", n.c_str()); return 2; }
+			video_rams now;
+			m.test_video_rams(now.t[0], now.t[1], now.pal, now.luma, now.xlat);
+			for (u32 sh = 0; sh < 2; sh++)
+				for (size_t d = 0; d < now.t[sh].size(); d++)
+					if (now.t[sh][d] != it->second.t[sh][d]) own_tiles.insert(sh << 16 | u32(d / 512 * 2 / 32) << 8 | u32(d % 512 * 2 / 32));
+			for (size_t i = 0; i < now.xlat.size(); i++) if (now.xlat[i] != it->second.xlat[i]) own_xlat.insert(u32(i));
+			for (size_t i = 0; i < now.pal.size(); i++) if (now.pal[i] != it->second.pal[i]) own_pal.insert(u32(i));
+			for (size_t i = 0; i < now.luma.size(); i++) if (now.luma[i] != it->second.luma[i]) own_luma.insert(u32(i));
+			printf("ramown: the game's fighters change %zu tiles, %zu colour table entries, %zu palette, %zu luma\n", own_tiles.size(), own_xlat.size(), own_pal.size(), own_luma.size());
+		}
+		else if (cmd == "ramcmp") {   // ramcmp NAME LABEL: the video's RAMs now against NAME's: what changed, and what of it the stage uses
+			std::string n, label; ss >> n >> label;
+			const auto it = rams.find(n);
+			if (it == rams.end()) { fprintf(stderr, "vf2looks: no ramsave %s\n", n.c_str()); return 2; }
+			video_rams now;
+			m.test_video_rams(now.t[0], now.t[1], now.pal, now.luma, now.xlat);
+			std::set<u32> tiles;
+			size_t mip = 0;
+			for (u32 sh = 0; sh < 2; sh++)
+				for (size_t d = 0; d < now.t[sh].size() && d < it->second.t[sh].size(); d++)
+					if (now.t[sh][d] != it->second.t[sh][d]) {
+						const u32 x = u32(d % 512) * 2, y = u32(d / 512) * 2;
+						if (y >= 1024) { mip++; continue; }
+						tiles.insert(sh << 16 | (y / 32) << 8 | (x / 32));
+					}
+			size_t tile_hits = 0, fighters_part = 0;
+			std::string hits;
+			for (u32 t : tiles) {
+				if ((t & 0xff) < 24 && ((t >> 8) & 0xff) < 32) fighters_part++;
+				if (use.tiles.count(t)) { tile_hits++; char b[32]; snprintf(b, sizeof b, " %u:%u,%u", t >> 16, (t >> 8) & 0xff, t & 0xff); hits += b; }
+			}
+			size_t tiles_foreign = 0, xlat_foreign = 0, pal_foreign = 0, luma_foreign = 0;   // (changed where no fighter of the game's own changes)
+			for (u32 t : tiles) if (!own_tiles.count(t)) tiles_foreign++;
+			size_t pal = 0, pal_hits = 0, luma = 0, luma_hits = 0, xlat = 0;
+			for (size_t i = 0; i < now.pal.size(); i++)
+				if (now.pal[i] != it->second.pal[i]) { pal++; if (i >= 0x1000 && use.colours.count(u32(i - 0x1000))) pal_hits++; if (!own_pal.count(u32(i))) pal_foreign++; }
+			for (size_t i = 0; i < now.luma.size(); i++)
+				if (now.luma[i] != it->second.luma[i]) { luma++; if (use.lumas.count(u32(i >> 7))) luma_hits++; if (!own_luma.count(u32(i))) luma_foreign++; }
+			// (the colour tables: three (red, green, blue) of 32 rows of 256, a polygon's rows its palette colour's levels)
+			std::set<u32> rows;
+			for (u32 cb : use.colours) {
+				const u32 c = it->second.pal[0x1000 + cb] & 0x7fff;
+				rows.insert(0u << 8 | (c & 0x1f)); rows.insert(1u << 8 | ((c >> 5) & 0x1f)); rows.insert(2u << 8 | ((c >> 10) & 0x1f));
+			}
+			size_t xlat_hits = 0;
+			std::set<u32> changed_rows;
+			for (size_t i = 0; i < now.xlat.size(); i++)
+				if (now.xlat[i] != it->second.xlat[i]) {
+					xlat++;
+					const u32 row = u32(i / 0x2000) << 8 | u32((i % 0x2000) >> 8);
+					changed_rows.insert(row);
+					if (rows.count(row)) xlat_hits++;
+					if (!own_xlat.count(u32(i))) {
+						xlat_foreign++;
+						if (getenv("VF2_FOREIGN")) printf("  colour table %c row %u entry %u: %04x, was %04x%s\n", "rgb"[i / 0x2000], u32((i % 0x2000) >> 8), u32(i & 0xff), now.xlat[i], it->second.xlat[i], rows.count(row) ? " (a row the stage uses)" : "");
+					}
+				}
+			std::string crow;
+			for (u32 r : changed_rows) { char b[16]; snprintf(b, sizeof b, " %c%u", "rgb"[r >> 8], r & 0xff); crow += b; }
+			printf("ramcmp %s %s: texture tiles changed %zu (%zu in the fighters' part, 24 x 32 a sheet; mipmap units %zu), of them the stage's %zu%s; palette %zu changed, the stage's %zu; luma %zu, the stage's %zu; colour tables %zu changed (rows%s), in the stage's rows %zu (of %zu rows it uses); NOT the game's own fighters' places: tiles %zu, colour tables %zu, palette %zu, luma %zu\n",
+			       n.c_str(), label.c_str(), tiles.size(), fighters_part, mip, tile_hits, hits.c_str(), pal, pal_hits, luma, luma_hits, xlat, crow.c_str(), xlat_hits, rows.size(), tiles_foreign, xlat_foreign, pal_foreign, luma_foreign);
+		}
+		else if (cmd == "readyhold") { int h; ss >> h; m.set_preview(-1, h != 0); }   // (the preview's READY hold, its intro cut short, on this board)
 		else if (cmd == "press") { std::string b; int n = 6; ss >> b >> n; uint8_t h[3]; if (parse(b, h)) { for (int k = 0; k < 3; k++) held[k] |= h[k]; frames(n); for (int k = 0; k < 3; k++) held[k] &= uint8_t(~h[k]); } }
 		else if (cmd == "hold") { std::string b; ss >> b; uint8_t h[3]; if (parse(b, h)) for (int k = 0; k < 3; k++) held[k] |= h[k]; }
 		else if (cmd == "release") { std::string b; ss >> b; if (b == "all") held[0] = held[1] = held[2] = 0; else { uint8_t h[3]; if (parse(b, h)) for (int k = 0; k < 3; k++) held[k] &= uint8_t(~h[k]); } }
@@ -332,6 +435,36 @@ int main(int argc, char **argv)
 		else if (cmd == "cam") { std::string w; ss >> w; m.set_freecam(w == "on"); }
 		else if (cmd == "camfly") { float f, r, u, y, p; ss >> f >> r >> u >> y >> p; const float k = m.freecam_unit(); m.freecam_fly(f * k, r * k, u * k, y, p); }
 		else if (cmd == "camreset") m.freecam_reset();
+		else if (cmd == "pilot") {   // pilot SIDE YAW DIST X Y: the free camera flown as the preview's (look_preview::pilot) round a side's fighter, any board
+			int side; float yaw, dist, ax, ay; ss >> side >> yaw >> dist >> ax >> ay;
+			m.freecam_fighters();
+			m.set_freecam_pilot([&m, side, yaw, dist, ax, ay](model2_video::freecam_pilot_state &st) {
+				const int me = side & 1, him = 1 - me;
+				if (!st.side_ok[me]) return;
+				auto dot = [](const double *p, const double *q) { return p[0] * q[0] + p[1] * q[1] + p[2] * q[2]; };
+				double f[3];
+				for (int r = 0; r < 3; r++) f[r] = st.side_ok[him] ? st.side[him][r] - st.side[me][r] : st.s0[r];
+				const double fu = dot(f, st.u);
+				for (int r = 0; r < 3; r++) f[r] -= fu * st.u[r];
+				const double n = std::sqrt(dot(f, f));
+				for (double &x : f) x /= n;
+				const double left[3] = { f[1] * st.u[2] - f[2] * st.u[1], f[2] * st.u[0] - f[0] * st.u[2], f[0] * st.u[1] - f[1] * st.u[0] };
+				const double half = st.focal[1] > 0 ? 192.0 / st.focal[1] : 0.41421356, a = double(yaw) * 3.14159265358979 / 180, d = double(dist) * 0.41421356 / half;
+				const double base = dot(st.side[me], st.u);
+				double dir[3], at[3], look[3];
+				for (int r = 0; r < 3; r++) {
+					dir[r] = std::cos(a) * left[r] + std::sin(a) * f[r];
+					at[r] = st.side[me][r] + (st.low[me] + 0.58 - base) * st.u[r] + 0.15 * f[r];
+					look[r] = -dir[r];
+				}
+				const double right[3] = { st.u[1] * look[2] - st.u[2] * look[1], st.u[2] * look[0] - st.u[0] * look[2], st.u[0] * look[1] - st.u[1] * look[0] };
+				const double hh = d * half, hw = hh * double(m.aspect());
+				for (int r = 0; r < 3; r++) st.p[r] = at[r] + d * dir[r] - double(ax) * hw * right[r] - double(ay) * hh * st.u[r];
+				st.yaw = std::atan2(dot(look, st.s0), dot(look, st.h0));
+				st.pitch = 0;
+			});
+			m.set_freecam(true);
+		}
 		else if (cmd == "ko") {
 			int p; ss >> p;
 			const u32 b = block(p - 1);
@@ -459,6 +592,21 @@ int main(int argc, char **argv)
 		else if (cmd == "preview_across") { float x, y; ss >> x >> y; if (pv) pv->across(x, y); }
 		else if (cmd == "preview_stage") { int n; ss >> n; if (pv) pv->set_stage(n); }
 		else if (cmd == "preview_hide") { int h; ss >> h; if (pv) pv->board().set_preview(h, true); }   // (test: -1 player 2 drawn)
+		else if (cmd == "preview_settle") {   // preview_settle N: N frames of the showroom, the last at which its colours changed
+			int n; ss >> n;
+			if (pv) {
+				video_rams was, now;
+				pv->board().test_video_rams(was.t[0], was.t[1], was.pal, was.luma, was.xlat);
+				int last = 0;
+				for (int k = 1; k <= n; k++) {
+					pv->step();
+					pv->board().test_video_rams(now.t[0], now.t[1], now.pal, now.luma, now.xlat);
+					if (now.xlat != was.xlat || now.pal != was.pal) last = k;
+					was = now;
+				}
+				printf("preview_settle: colours last changed at frame %d of %d\n", last, n);
+			}
+		}
 		else if (cmd == "preview_step") { int n; ss >> n; if (pv) for (int i = 0; i < n; i++) pv->step(); }
 		else if (cmd == "preview_shot") {
 			std::string n; ss >> n;
