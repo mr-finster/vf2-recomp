@@ -15,7 +15,8 @@
 //   wait N | press BUTTONS [N] | hold BUTTONS | release BUTTONS|all | seq B:N B:N ... ("-" none)
 //   pick P FIGHTER [COSTUME]  at the select, player P's cursor moved to FIGHTER's slot and picked (COSTUME 1: Kick)
 //   waitmode M [MAX] | waitfight [MAX]   (game mode M; the fight on: mode 9, round stage 9)
-//   shot NAME | every NAME N K | hash | hashes FILE | ssave NAME | sload NAME | time LABEL | fighters | health LABEL
+//   shot NAME | every NAME N K | hash | hashes FILE | ssave NAME | sload NAME | sfile NAME FILE | sloadfile FILE
+//   time LABEL | fighters | health LABEL | dump ADDR N FILE | peek ADDR
 //   smooth on|off | cam on|off | camfly F R U YAW PITCH | camreset | hud on|off
 //   bot N SEED           both players random play for N frames
 //   watchpic N NAME      up to N frames, a shot each: the first whose picture differs from now's
@@ -198,7 +199,7 @@ int main(int argc, char **argv)
 	int fno = 0;
 	FILE *hashes = nullptr;
 	std::vector<uint8_t> st;
-	std::map<std::string, std::vector<uint8_t>> saved;
+	std::map<std::string, std::vector<uint8_t>> saved, snaps;
 	auto hash_now = [&] { m.save_state(st); return vfnet::hash64(st.data() + model2a::STATE_HEADER, st.size() - model2a::STATE_HEADER); };
 	auto step = [&] {
 		m.m_in0 = uint8_t(~held[0]); m.m_in1 = uint8_t(~held[1]); m.m_in2 = uint8_t(~held[2]); m.m_sw = 0xff;
@@ -315,6 +316,14 @@ int main(int argc, char **argv)
 		else if (cmd == "hashes") { std::string f; ss >> f; if (hashes) fclose(hashes); hashes = f == "-" ? nullptr : fopen(f.c_str(), "w"); }
 		else if (cmd == "ssave") { std::string n; ss >> n; const auto a = std::chrono::steady_clock::now(); m.save_state(saved[n]); printf("saved %s at frame %d: %zu bytes, %.2f ms\n", n.c_str(), fno, saved[n].size(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count()); }
 		else if (cmd == "sload") { std::string n; ss >> n; const auto a = std::chrono::steady_clock::now(); const bool ok = m.load_state(saved[n].data(), saved[n].size()); printf("loaded %s: %d, %.2f ms\n", n.c_str(), ok, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count()); }
+		else if (cmd == "sloadfile") {   // sloadfile FILE: a state from a file (another run's), the script's frames counted from it
+			std::string f; ss >> f;
+			std::vector<uint8_t> b;
+			if (FILE *i = fopen(f.c_str(), "rb")) { uint8_t buf[65536]; size_t n; while ((n = fread(buf, 1, sizeof buf, i)) > 0) b.insert(b.end(), buf, buf + n); fclose(i); }
+			const bool ok = !b.empty() && m.load_state(b.data(), b.size());
+			printf("loaded %s: %d (%zu bytes)\n", f.c_str(), ok, b.size());
+			fno = 0;
+		}
 		else if (cmd == "sfile") { std::string n, f; ss >> n >> f; FILE *o = fopen(f.c_str(), "wb"); if (o) { fwrite(saved[n].data(), 1, saved[n].size(), o); fclose(o); } }
 		else if (cmd == "time") { std::string t; ss >> t; const auto now = std::chrono::steady_clock::now(); printf("time %s: %.1f ms (frame %d)\n", t.c_str(), std::chrono::duration<double, std::milli>(now - t0).count(), fno); t0 = now; }
 		else if (cmd == "smooth") { std::string w; ss >> w; smooth = w == "on"; m.set_smooth(smooth); }
@@ -333,6 +342,27 @@ int main(int argc, char **argv)
 			std::vector<uint8_t> b(n);
 			for (unsigned k = 0; k < n; k += 4) { const u32 v = m.peek32(a + k); memcpy(&b[k], &v, std::min(4u, n - k)); }
 			if (FILE *o = fopen(f.c_str(), "wb")) { fwrite(b.data(), 1, b.size(), o); fclose(o); }
+		}
+		else if (cmd == "trace8") {   // trace8 ADDR N [SHOTEVERY]: a byte's runs over N frames (and a shot every SHOTEVERY)
+			unsigned a; int n, every = 0; ss >> std::hex >> a >> std::dec >> n >> every;
+			int last = -1, from = fno;
+			for (int i = 0; i < n; i++) {
+				step();
+				const int v = m.read_byte(a);
+				if (v != last) { if (last >= 0) printf("trace %06x: %02x frames %d-%d\n", a, last, from, fno - 1); last = v; from = fno; }
+				if (every && i % every == 0) { char b[32]; snprintf(b, sizeof b, "t_%06d", fno); shot(b); }
+			}
+			printf("trace %06x: %02x frames %d-%d\n", a, last, from, fno);
+		}
+		else if (cmd == "ramsnap") { std::string n; ss >> n; snaps[n] = m.workram(); }
+		else if (cmd == "ramcount") {   // ramcount A B C: the 16-bit words of work RAM's first 64 KB that went A to B to C by the same step
+			std::string a, b, c; ss >> a >> b >> c;
+			const auto &x = snaps[a], &y = snaps[b], &z = snaps[c];
+			int shown = 0;
+			for (size_t k = 0; k + 2 <= 0x10000 && shown < 60; k += 2) {
+				const int va = int16_t(x[k] | x[k + 1] << 8), vb = int16_t(y[k] | y[k + 1] << 8), vc = int16_t(z[k] | z[k + 1] << 8);
+				if (vb != va && vc - vb == vb - va) { printf("count %06zx: %d %d %d\n", 0x500000 + k, va, vb, vc); shown++; }
+			}
 		}
 		else if (cmd == "peek") { unsigned a; ss >> std::hex >> a; printf("peek %08x: %08x\n", a, m.peek32(a)); }
 		else if (cmd == "watchpic") {

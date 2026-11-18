@@ -212,6 +212,7 @@
 #include "crt_colours.h"
 #include "online.h"
 #include "present_rate.h"
+#include "looks.h"
 #include "links.h"
 #include "text.h"
 #include "chime.h"
@@ -1620,6 +1621,11 @@ int main(int argc, char **argv)
 		m.set_ranking_names(text);
 	}
 	uint32_t rank_saved = m.ranking_names_version();
+	// Game > Customize's looks (looks.h): each player's profile's look worn by each fighter, made on their carrier when
+	// they pick it (model2a::set_custom_looks, at the boot below). Read once here; the Customize screen writes it
+	const std::string looks_path = data + "/looks.ini";
+	looks::Book look_book;
+	look_book.load(looks_path);
 	// The backup as loaded: the autosave writes it once it differs (free play set at boot, the
 	// game's first settings, an arcade setting changed in the first seconds).
 	auto nvram_hash = [&] { return fnv(m.eeprom_cells(), 128, fnv(m.backup_ram().data(), m.backup_ram().size())); };
@@ -1701,7 +1707,12 @@ int main(int argc, char **argv)
 				cfg_dirty = true;
 			}
 		m.set_random_opponents(cfg.random_cpu);
-		const bool random_players = !cfg.random_player[0].empty() || !cfg.random_player[1].empty();
+		// (each player's looks, by fighter: worn when they pick one, a player on Normal only; a look as made, nothing)
+		for (int p = 0; p < 2; p++) {
+			const std::array<looks::Look, looks::FIGHTERS> worn = look_book.worn_by(p);
+			m.set_custom_looks(p, worn.data(), int(worn.size()));
+		}
+		const bool random_players = !cfg.random_player[0].empty() || !cfg.random_player[1].empty() || look_book.any();
 		const int secret = random_players && (cfg.secret == 11 || cfg.secret == 12) ? 0 : cfg.secret;
 		if (!m.set_secret_character(secret)) fprintf(stderr, "secret character: not the program known\n");
 		if (!m.apply_random_fighters()) fprintf(stderr, "random fighters: not the program known\n");
