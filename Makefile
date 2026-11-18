@@ -194,6 +194,11 @@ $(BIN)/vf2looks: $(call objs,tools/vf2looks.cpp src/host/looks.cpp src/host/look
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $^ -o $@ $(LDLIBS)
 
+# vf2moves: Game > Customize's Moves rows headless (every input in every situation: the moves each starts)
+$(BIN)/vf2moves: $(call objs,tools/vf2moves.cpp src/host/looks.cpp src/host/stb_image_impl.cpp $(MACHINE) $(HOST) $(CORE) $(GEN_NONE) $(M68000) $(NET)) $(SLJIT_OBJ)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(LDLIBS)
+
 # vf2detect: the game's round counters and who's playing, from RAM (the netplay Score's places)
 $(BIN)/vf2detect: $(call objs,tools/vf2detect.cpp src/host/vf2_netplay.cpp src/host/looks.cpp src/host/stb_image_impl.cpp $(MACHINE) $(HOST) $(CORE) $(GEN_NONE) $(M68000) $(NET)) $(SLJIT_OBJ)
 	@mkdir -p $(dir $@)

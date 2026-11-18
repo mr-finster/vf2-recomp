@@ -60,7 +60,12 @@ constexpr int8_t OWN = -1;
 // shins, the feet. The screen's Arms set upper arms and forearms alike, Legs thighs and shins; Random fighter's book
 // deals them apart
 enum part_id { HEAD, TORSO, UPPER_ARMS, FOREARMS, HANDS, HIPS, THIGHS, SHINS, FEET, PARTS };
-enum moves_id : uint8_t { MOVES_OWN, MOVES_ONE, MOVES_MIXED };
+enum moves_id : uint8_t { MOVES_OWN, MOVES_ONE, MOVES_MIXED, MOVES_ROWS };
+// Customize's moveset, a row each kind of move (VF1 Recomp's one list; VF2's own kinds, from its commands: each command's
+// move classed by random_fighter.cpp's MOVE_ROWS): each row a fighter number (no costume) whose moves of that kind the
+// look takes, OWN the base's (MOVES_ROWS; the book's random fighters keep MOVES_MIXED's three and groups). The stance (+14),
+// the win poses and the voice are rows on the screen too: the look's stance, pose and voice
+enum row_id : uint8_t { ROW_PUNCHES, ROW_KICKS, ROW_LOW, ROW_THROWS, ROW_SPECIALS, ROW_JUMPING, ROW_GETUP, ROW_DOWN, ROWS };
 // Random fighter's move groups (a command key's buttons): P, K, P+K, P+G (empty: a throw), K+G, P+K+G, throws, the rest
 constexpr int MOVE_GROUPS = 8;
 constexpr int HUES = 128;   // (a hue's steps: hair's, the details')
@@ -70,6 +75,7 @@ struct Look {
 	uint8_t moves = MOVES_OWN;
 	int8_t three[3] = { OWN, OWN, OWN };   // fighter numbers (no costume): ONE three[0]'s; MIXED the three (three[2] OWN: two)
 	uint8_t group[MOVE_GROUPS] = {};        // MIXED: each move group's owner, of the three (0-2)
+	int8_t row[ROWS] = { OWN, OWN, OWN, OWN, OWN, OWN, OWN, OWN };   // ROWS: each row's fighter number (no costume), OWN the base's
 	int8_t stance = OWN;   // a record whose basic moves (stance, walk, guards, reactions: +14): OWN the moves' first's
 	int8_t voice = OWN;    // a fighter number (no costume) whose voice: OWN the base's
 	int8_t pose = OWN;     // a fighter number (no costume) whose win poses: OWN the torso's
@@ -91,7 +97,7 @@ struct Look {
 	bool operator==(const Look &o) const
 	{
 		return !memcmp(part, o.part, sizeof part) && moves == o.moves && !memcmp(three, o.three, sizeof three) &&
-		       !memcmp(group, o.group, sizeof group) && stance == o.stance && voice == o.voice && pose == o.pose &&
+		       !memcmp(group, o.group, sizeof group) && !memcmp(row, o.row, sizeof row) && stance == o.stance && voice == o.voice && pose == o.pose &&
 		       size == o.size && fit == o.fit && outfit == o.outfit && skin == o.skin && main == o.main &&
 		       detail == o.detail && hair == o.hair && random == o.random;
 	}
@@ -123,6 +129,9 @@ inline void to_words(const Look &l, int base, int costume, uint32_t w[WORDS])
 	uint32_t g = 0;
 	for (int i = 0; i < MOVE_GROUPS; i++) g |= uint32_t(l.group[i] & 3) << (2 * i);
 	w[k++] = g;
+	uint32_t rw = 0;   // (the rows, 4 bits each: 15 OWN)
+	for (int i = 0; i < ROWS; i++) rw |= uint32_t(l.row[i] == OWN ? 15 : l.row[i] & 15) << (4 * i);
+	w[k++] = rw;
 	w[k++] = uint32_t(int32_t(l.stance)); w[k++] = uint32_t(int32_t(l.voice)); w[k++] = uint32_t(int32_t(l.pose)); w[k++] = uint32_t(int32_t(l.size));
 	w[k++] = uint32_t(l.fit) | uint32_t(l.random) << 1;
 	w[k++] = uint32_t(int32_t(l.outfit)); w[k++] = l.skin; w[k++] = l.main;
@@ -142,13 +151,15 @@ inline bool from_words(const uint32_t w[WORDS], const game_cast &g, Look &l, int
 	for (int8_t &t : o.three) { const int32_t v = sv(); if (!rec(v)) return false; t = int8_t(v); }
 	const uint32_t gr = w[k++];
 	for (int i = 0; i < MOVE_GROUPS; i++) o.group[i] = uint8_t(gr >> (2 * i) & 3);
+	const uint32_t rw = w[k++];
+	for (int i = 0; i < ROWS; i++) { const uint32_t v = rw >> (4 * i) & 15; if (v != 15 && v >= uint32_t(g.per_costume)) return false; o.row[i] = v == 15 ? OWN : int8_t(v); }
 	for (int8_t *x : { &o.stance, &o.voice, &o.pose, &o.size }) { const int32_t v = sv(); if (!rec(v)) return false; *x = int8_t(v); }
 	const uint32_t fl = w[k++];
 	o.fit = fl & 1; o.random = fl >> 1 & 1;
 	{ const int32_t v = sv(); if (!rec(v)) return false; o.outfit = int8_t(v); }
 	o.skin = w[k++]; o.main = w[k++];
 	o.detail = int16_t(sv()); o.hair = int16_t(sv());
-	if (o.moves > MOVES_MIXED || o.detail < -1 || o.detail >= HUES || o.hair < -1 || o.hair >= HUES || (o.skin && o.skin >> 24 != 1) ||
+	if (o.moves > MOVES_ROWS || o.detail < -1 || o.detail >= HUES || o.hair < -1 || o.hair >= HUES || (o.skin && o.skin >> 24 != 1) ||
 	    (o.main && o.main >> 24 != 1) || (fl >> 2))
 		return false;
 	l = o;

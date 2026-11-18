@@ -33,9 +33,12 @@ Look random_look(std::mt19937 &r, int how)
 	auto num = [&]() { return int8_t(VF2.cast[r() % unsigned(VF2.n)].number); };
 	auto maybe = [&](int in) { return int(r() % unsigned(in)) == 0; };
 	const int odds = how == 0 ? 3 : how == 1 ? 2 : 1;   // (0 a few places, 2 everything)
+	auto play = [&]() { int8_t n; do n = num(); while (!VF2.cast[VF2.index_of(n)].moves); return n; };
 	for (int8_t &p : l.part) if (maybe(odds)) p = rec();
-	if (maybe(odds)) { l.moves = MOVES_ONE; l.three[0] = num(); }
-	if (how == 2 || maybe(odds + 1)) {
+	// (the moves: rows, each any playable fighter; now and then version 1's forms, which normalise makes rows)
+	if (how == 2 || maybe(odds)) { l.moves = MOVES_ROWS; for (int8_t &x : l.row) if (how == 2 || maybe(2)) x = play(); }
+	else if (maybe(6)) { l.moves = MOVES_ONE; l.three[0] = num(); }
+	else if (maybe(6)) {
 		l.moves = MOVES_MIXED;
 		for (int8_t &t : l.three) t = num();
 		if (maybe(3)) l.three[2] = OWN;
@@ -54,17 +57,16 @@ Look random_look(std::mt19937 &r, int how)
 	return looks::normalise(l);
 }
 
-// The longest look a code can hold: every place its own source, mixed moves of three, every choice made, every colour
-// its own RGB and hue
+// The longest look a code can hold: every place its own source, every row of moves another fighter's, every choice
+// made, every colour its own RGB and hue
 Look longest()
 {
 	Look l;
 	const int8_t recs[PARTS] = { 14, 20, 3, 18, 6, 17, 2, 21, 23 };
 	memcpy(l.part, recs, sizeof recs);
-	l.moves = MOVES_MIXED;
-	l.three[0] = 7; l.three[1] = 4; l.three[2] = 10;
-	const uint8_t g[MOVE_GROUPS] = { 2, 1, 0, 0, 2, 1, 2, 1 };
-	memcpy(l.group, g, sizeof g);
+	l.moves = MOVES_ROWS;
+	const int8_t rows[ROWS] = { 0, 1, 2, 3, 4, 5, 6, 10 };
+	memcpy(l.row, rows, sizeof rows);
 	l.stance = 20; l.voice = 6; l.pose = 5; l.size = 18; l.fit = true;
 	l.skin = rgb15(0x8a5031); l.main = rgb15(0x13a5e7); l.detail = 37; l.hair = 101;
 	return looks::normalise(l);
@@ -121,7 +123,8 @@ int main()
 	{
 		Look a; examples.push_back({ "as made (Wolf)", 7, a });
 		Look b; b.part[HEAD] = 6; examples.push_back({ "Wolf with Pai's head", 7, b });
-		Look c = b; for (int p : { HIPS, THIGHS, SHINS, FEET }) c.part[p] = 4; c.moves = MOVES_ONE; c.three[0] = 2; examples.push_back({ "... Lau's lower body, Sarah's moves", 7, c });
+		Look c = b; for (int p : { HIPS, THIGHS, SHINS, FEET }) c.part[p] = 4; c.moves = MOVES_ROWS; for (int8_t &x : c.row) x = 2; examples.push_back({ "... Lau's lower body, Sarah's moves", 7, c });
+		Look c2 = c; c2.row[ROW_THROWS] = 5; c2.row[ROW_KICKS] = 4; examples.push_back({ "... Jeffry's throws, Lau's kicks", 7, c2 });
 		Look d = c; d.skin = looks::skin_chips()[3]; d.main = looks::main_chips()[8]; d.hair = 40; examples.push_back({ "... in chips' colours and a hair hue", 7, d });
 		Look e = d; e.skin = rgb15(0x8a5031); e.main = rgb15(0x13a5e7); e.detail = 37; examples.push_back({ "... colours its own (RGB, a details' hue)", 7, e });
 		examples.push_back({ "the longest", 7, longest() });
@@ -134,6 +137,26 @@ int main()
 		for (char ch : c) letters += ch != '-';
 		printf("%-44s %-44s %2zu letters; online %2zu: %s\n", e.what, c.c_str(), letters - 2, o.size(), ok ? "round trip ok" : "ROUND TRIP FAILED");
 		expect(ok, "example round trip", e.what);
+	}
+	// ---- version 1's codes (milestone 2's: looks1) still read, their moves made rows ----
+	{
+		struct old { const char *code; int fighter; int8_t rows[ROWS]; };
+		const old olds[] = {
+			// (made by version 1's looks.cpp, d980fb8) Wolf with Pai's head, Lau's lower body, Sarah's moves (one
+			// fighter's): every row Sarah's
+			{ "WO-DMAA-80PA", 7, { 2, 2, 2, 2, 2, 2, 2, 2 } },
+			// version 1's longest (three mixed: Wolf, Lau, Lion, the groups dealt 2 1 0 0 2 1 2 1): P's (Lion) punches,
+			// low, in the air, getting up, down; K's (Lau) kicks; P+K's (Wolf) specials; the throws' (Lion) throws
+			{ "WO-CJC4-0H3S-TFM5-9QBR-BAV7-8N38-AKJ9-DJG0-00PC", 7, { 10, 4, 10, 10, 7, 10, 10, 10 } },
+		};
+		for (const old &o : olds) {
+			int f = -1; Look l;
+			const bool ok = looks::read_code(o.code, f, l) && f == o.fighter && l.moves == MOVES_ROWS && !memcmp(l.row, o.rows, sizeof o.rows);
+			std::string got;
+			for (int8_t x : l.row) got += " " + std::to_string(x);
+			printf("version 1 %-46s read as rows%s: %s\n", o.code, got.c_str(), ok ? "ok" : "FAILED");
+			expect(ok, "a version 1 code read as rows", o.code);
+		}
 	}
 	// ---- round trips ----
 	int trips = 0;

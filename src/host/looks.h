@@ -33,6 +33,7 @@ struct Profile
 	// Online: one look a side (VF1's way: the handshake's extra holds one), the one this fighter wears (Customize's
 	// Options: Online look); -1 the first fighter, by number, wearing one
 	int online = -1;
+	uint8_t random_lock = 0;   // Random (Y / R) changes: 0 everything, 1 the looks only, 2 the moves only (Options)
 	Look &worn(int fighter) { return slots[size_t(fighter)][active[size_t(fighter)]].look; }
 	const Look &worn(int fighter) const { return slots[size_t(fighter)][active[size_t(fighter)]].look; }
 	int online_fighter() const;   // (the fighter whose look goes online, -1 none: every one as made)
@@ -57,9 +58,10 @@ struct Book
 const std::array<uint32_t, 16> &skin_chips();
 const std::array<uint32_t, 16> &main_chips();
 
-// A look as a share code keeps it, so its code is the same look again: colours on the 15-bit grid, the outfit dropped
-// when the main colour's its own, a one-costume fighter's (Dural's) first costume, the move groups as Random fighter
-// deals them (P+G's empty), a carrier's number or a book fighter's flag gone
+// A look as a share code keeps it, so its code is the same look again: colours on the 15-bit grid, a custom hue on 32
+// steps (the 16 chips' 8th steps as they are), the outfit dropped when the main colour's its own, a one-costume
+// fighter's (Dural's) first costume, the moves as rows (fighter_look::ROWS: an older code's one fighter's or three
+// mixed made rows; a row's fighter one whose moves are offered), a carrier's number or a book fighter's flag gone
 Look normalise(const Look &l);
 
 // A look as a share code, e.g. "WO-CR92-8324": the base fighter's two letters (fighter_look::VF2's tags), then

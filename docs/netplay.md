@@ -156,9 +156,9 @@ player's own fighter in the hello, the host's in its blob), in the extra's own f
 look, its colours any 15-bit RGB, 32 letters, src/net's whole extra; colours are game state on both boards, so they go
 too), or `C=` + one of the forms above (a random fighter, a seed's). A release's begin refuses an extra it can't read
 (the match never starts), so it's sent only to a game that knows looks: the lobby says, with no change to src/net or
-the lobby. This build asks as its online version with `+looks1` (`vf2net::LOOKS_FLAG`, matched exactly: the share
-codes' version 1; a new form, a new flag, so two builds that can't read each other's looks play as made, never
-refused), in the same pool, accepting `looks1`: the lobby's terms are a release's (the pool's, or an older version's),
+the lobby. This build asks as its online version with `+looks2` (`vf2net::LOOKS_FLAG`, matched exactly: the share
+codes' version 2, the moves by rows; `looks1` was version 1's; a new form, a new flag, so two builds that can't read each
+other's looks play as made, never refused), in the same pool, accepting `looks2`: the lobby's terms are a release's (the pool's, or an older version's),
 which it meets as ever, and each side is told the other's version (`them`: a Quick match's answer, a code's join answer,
 a code room host's guest, a Rooms 2 seat). A code's room's host made its session before anyone's in it: its welcome says
 its look, which a release's game only shows (its blob has the release form); when the guest comes, the host's session is
@@ -168,6 +168,6 @@ release's (player 1 from the blob, player 2 from their extra's release form) and
 only to players with Customize". `begin` forgets every offline look first (`random_fighters_forget`), then puts each
 look on through Random fighter's own way (`model2a::set_custom_looks`: made on the carrier as the select ends; the save
 state then holds them). Watchers: the watch blob with the host's look in its fighter's place (`watch_blob_looks`); the
-match's terms `+looks1`, so a release's watcher is told "another version (Customize)". The VS reveal: "LOOK: AKIRA".
+match's terms `+looks2`, so a release's watcher is told "another version (Customize)". The VS reveal: "LOOK: AKIRA".
 Tests: `vf2net --p1 AK-.... --p2 LI-.... --watchers 2` (each look's share code; "a look worn" printed as each fighter
 is in a fight on their carrier), `vf2net --p1 C=R --p2 LI-....`; lookstest's online forms.

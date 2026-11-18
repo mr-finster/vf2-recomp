@@ -37,6 +37,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <map>
+#include <set>
 #include <zlib.h>
 
 namespace {
@@ -81,6 +83,29 @@ constexpr u32 branch(u32 at, u32 to) { return 0x08000000u | ((to - at) & 0x00fff
 constexpr u32 MATCHES_CODE[] = { 0x805af400, MATCHES_MAP, 0x80633400, MATCHES_MAP,   // (ldob MAP(r11),r11; ldob MAP(r12),r12)
 	0x596c581f, 0x704b408b, 0x7053408c, branch(MATCHES_STUB + 0x1c, MATCHES_AT + 12) };  // (as they were; b back)
 constexpr u32 MADE_AT = FREE_AT + 0x4000, MADE = 0x1000;
+// Customize's Moves rows (fighter_look::ROWS): each side's commands made of its rows' owners' (rows_dispatch), a place
+// each side's after the made fighters' (0-12)
+constexpr u32 MOVES_AT = MADE_AT + MADE * 13, MOVES_SIZE = 0x6000;
+// The commands' language: the interpreter at 0x1c7e0 (its 52 ops' table at 0x1d250), an op a byte and its operands. A
+// key's program is a tree: choice points (0f: on failure from here, on at its address with the input's cursor as it
+// was; 27: the cursor as it is), checks (directions in the inputs' history, motions, states, distance, the opponent)
+// that fail to the last choice point, jumps, and the moves it ends in (05, 06: a u16 move number and two flag bytes
+// into the block's +194). 13 is native code inline (called, then on at its address): `lda N,g0; b 0x1d194`
+constexpr u8 OP_LEN[52] = { 3, 3, 2, 4, 2, 5, 5, 2, 2, 2, 2, 2, 2, 5, 7, 5, 1, 5, 4, 5, 5, 9, 3, 1, 1, 1, 5, 5, 2, 4, 2, 4,
+                            2, 5, 2, 2, 3, 2, 1, 5, 13, 2, 2, 3, 2, 1, 1, 2, 2, 2, 5, 5 };
+enum : u8 { OP_MOVE = 0x05, OP_MOVE6 = 0x06, OP_SET_NEXT = 0x0d, OP_KEY = 0x0e, OP_TRY = 0x0f, OP_END = 0x10, OP_GOTO = 0x11,
+            OP_NATIVE = 0x13, OP_CALL = 0x14, OP_KEY_IS = 0x16, OP_TRY_ON = 0x27, OP_BY_DIR = 0x28, OP_COUNT_SET = 0x2c, OP_COUNT_IS = 0x30,
+            OP_IF = 0x32, OP_IF_NOT = 0x33 };
+// Each command's move's row (the moves' table's numbers: the whole game's, so one table): from vf2moves' probe of every
+// input in every situation on each fighter (and the moves' records: a grab's has 05 at +15 and its partner's move at
+// +16, an attack on a fighter down 0d). A move not here is every row's (the game's own common ones)
+struct move_row { u16 move; u8 row; };
+#include "random_fighter_rows.inc"
+int row_of_move(u16 move)
+{
+	const move_row *e = std::lower_bound(std::begin(MOVE_ROWS), std::end(MOVE_ROWS), move, [](const move_row &a, u16 m) { return a.move < m; });
+	return e != std::end(MOVE_ROWS) && e->move == move ? e->row : -1;
+}
 // A side's colours, loaded by the colour's number n (block +1b4, COLOUR_AT): seven rows of 16 (the faces' and details'
 // textures) from 2105800 + n * 0x2a0 (0x754), and two ramps of 64, the skin and the main colour (the clothes, shaded),
 // from 2101000 + n * 0x300 (0x8e0; and 0x7a0 two rows of 16 lighter from them); a second costume's from 2107780 and
@@ -376,6 +401,8 @@ public:
 		std::map<u8, int> giver;       // (make_numeric's: each button group's commands, which of the three)
 		int moves[8] = {};             // (the recipe's: each move group's owner, of the three: P, K, P+K, P+G, K+G, P+K+G, throw, other)
 		std::vector<std::pair<u16, int>> keys;   // (each command key, whose: of the three)
+		bool by_rows = false;          // (a look's moves by rows: rows_dispatch)
+		int rows[fighter_look::ROWS] = {};   // (... each row's owner, a fighter number without the costume)
 		std::string name;
 		u32 place = 0;                 // (make_plan's: its place in the book, from 1)
 		int share = 0;                 // (the most of its looks one character's, in %)
@@ -406,6 +433,12 @@ public:
 	std::vector<entry> entries;
 	static std::string blend_name(const std::map<std::string, int> &made_of);
 	void build(int f, const plan &p, int side);   // (fighter number f made the plan's fighter, for a side)
+	// (a plan by rows: its commands' dispatch at cmds (up to end), its programs in the side's MOVES_AT place; the dispatch's end)
+	u32 rows_dispatch(const plan &p, int side, u32 cmds, u32 end);
+	u32 copy_program(u32 entry, u32 keep, std::map<u32, u32> &at, u32 &w, u32 end, const std::set<u32> &resumes);
+	const std::set<u32> &resumes_of(int fighter);   // (every choice point's address in a fighter's programs: where failures resume)
+	std::map<int, std::set<u32>> resume_sets;
+	u32 moves_used[2] = {};   // (each side's MOVES_AT bytes the last rows_dispatch wrote)
 	void own(int f);                    // (... and its own again)
 	void base_layer();
 	void off();
@@ -709,6 +742,10 @@ random_fighters::plan random_fighters::resolve(const fighter_look::Look &l, int 
 	if (l.moves == MOVES_MIXED) {
 		p.three[0] = who(l.three[0]); p.three[1] = who(l.three[1]); p.three[2] = l.three[2] == OWN ? -1 : l.three[2] % 13;
 		for (int k = 0; k < 8; k++) p.moves[k] = l.group[k] % (p.three[2] < 0 ? 2 : 3);
+	} else if (l.moves == MOVES_ROWS) {   // (the base's keys here; the dispatch made by rows)
+		p.by_rows = true;
+		for (int r = 0; r < ROWS; r++) p.rows[r] = who(l.row[r]);
+		p.three[0] = p.three[1] = p.three[2] = base;
 	} else {
 		const int x = l.moves == MOVES_ONE ? who(l.three[0]) : base;
 		p.three[0] = p.three[1] = p.three[2] = x;
@@ -726,7 +763,7 @@ random_fighters::plan random_fighters::resolve(const fighter_look::Look &l, int 
 		p.keys.push_back({ k, w });
 	}
 	p.voice = who(l.voice);
-	p.basic = l.stance != OWN ? l.stance : l.moves == MOVES_OWN ? base_rec : p.three[0];
+	p.basic = l.stance != OWN ? l.stance : l.moves == MOVES_OWN || l.moves == MOVES_ROWS ? base_rec : p.three[0];
 	p.size = l.size == OWN ? -1 : l.size;
 	p.poses = l.pose == OWN ? -1 : l.pose % 13;
 	p.bar = l.random ? -1 : base;
@@ -905,6 +942,185 @@ void random_fighters::own(int f)
 		if (tex[side].fighter == f) { set_rewrites(side, false); tex[side].fighter = -1; }
 }
 
+// A program copied (entry and all it reaches, those not copied yet: `at`, old address to new, shared by every key's
+// copies of one owner kept to one set of rows) to w (up to end), its moves of rows not in keep (a bit a row) made to
+// fail (16 ffff: a key never pressed) and a next press's program set just before one (0d) a step on (11 to the next);
+// 13's inline code called where it is (14 its address, then 11 on). Its entry's new address, 0 if it didn't fit or the
+// program isn't the language known (the owner's own program then, every row's)
+const std::set<u32> &random_fighters::resumes_of(int who)
+{
+	auto it = resume_sets.find(who);
+	if (it != resume_sets.end()) return it->second;
+	std::set<u32> &out = resume_sets[who], seen;
+	std::vector<u32> todo;
+	for (const auto &[k, a] : dispatch(who)) todo.push_back(a);
+	while (!todo.empty()) {
+		u32 a = todo.back();
+		todo.pop_back();
+		for (int n = 0; n < 4000 && a < 0x80000 && !seen.count(a); n++) {
+			const int op = prog0[a];
+			if (op >= int(sizeof OP_LEN)) break;
+			seen.insert(a);
+			if (op == OP_MOVE || op == OP_MOVE6 || op == OP_END) break;
+			if (op == OP_GOTO || op == OP_NATIVE) { a = rd0(a + 1); continue; }
+			if (op == OP_BY_DIR) { todo.push_back(rd0(a + 1)); todo.push_back(rd0(a + 5)); a = rd0(a + 9); continue; }
+			if (op == OP_TRY || op == OP_TRY_ON) { out.insert(rd0(a + 1)); todo.push_back(rd0(a + 1)); }
+			if (op == OP_IF || op == OP_IF_NOT) todo.push_back(rd0(a + 1));
+			if (op == OP_KEY) todo.push_back(rd0(a + 3));
+			a += OP_LEN[op];
+		}
+	}
+	return out;
+}
+
+u32 random_fighters::copy_program(u32 entry, u32 keep, std::map<u32, u32> &at, u32 &w, u32 end, const std::set<u32> &resumes)
+{
+	if (const auto it = at.find(entry); it != at.end()) return it->second;
+	auto op_at = [&](u32 a) -> int { return a < 0x80000 ? prog0[a] : -1; };
+	auto addr = [&](u32 a) { return rd0(a); };
+	// what the entry reaches (not copied yet)
+	std::set<u32> reach;
+	std::vector<u32> todo{ entry };
+	while (!todo.empty()) {
+		u32 a = todo.back();
+		todo.pop_back();
+		for (int n = 0; n < 4000; n++) {
+			if (at.count(a) || reach.count(a)) break;
+			const int op = op_at(a);
+			if (op < 0 || op >= int(sizeof OP_LEN)) return 0;
+			reach.insert(a);
+			if (op == OP_MOVE || op == OP_MOVE6 || op == OP_END) break;
+			if (op == OP_GOTO) { a = addr(a + 1); continue; }
+			if (op == OP_NATIVE) { a = addr(a + 1); continue; }
+			if (op == OP_BY_DIR) { todo.push_back(addr(a + 1)); todo.push_back(addr(a + 5)); a = addr(a + 9); continue; }
+			if (op == OP_TRY || op == OP_TRY_ON || op == OP_IF || op == OP_IF_NOT) todo.push_back(addr(a + 1));
+			if (op == OP_KEY) todo.push_back(addr(a + 3));
+			a += OP_LEN[op];
+		}
+		if (reach.size() > 4000) return 0;
+	}
+	if (reach.empty()) return at.count(entry) ? at[entry] : 0;
+	// (where a failure resumes, every choice point's address in the owner's programs: there the cut's checked first)
+	// laid out in the program's order; a step that ran on into an op not next here gets a jump to it after
+	auto len_of = [&](u32 a) { const int op = op_at(a); return op >= 0 && op < int(sizeof OP_LEN) ? u32(OP_LEN[op]) : 1u; };
+	auto runs_on = [&](u32 a) { const int op = op_at(a); return op != OP_MOVE && op != OP_MOVE6 && op != OP_END && op != OP_GOTO && op != OP_NATIVE && op != OP_BY_DIR; };
+	auto size_of = [&](u32 a) { return op_at(a) == OP_NATIVE ? 10u : len_of(a); };
+	std::map<u32, u32> next_at;
+	u32 n = w;
+	std::vector<u32> order(reach.begin(), reach.end());
+	for (size_t i = 0; i < order.size(); i++) {
+		const u32 a = order[i];
+		next_at[a] = n;
+		if (resumes.count(a)) n += 2;   // (30 00: the link not cut)
+		n += size_of(a);
+		if (runs_on(a) && (i + 1 == order.size() || order[i + 1] != a + len_of(a))) n += 5;
+	}
+	if (n > end) return 0;
+	at.insert(next_at.begin(), next_at.end());   // (a resume's address its check's)
+	auto rel = [&](u32 t) { const auto it = at.find(t); return it != at.end() ? it->second : t; };
+	for (size_t i = 0; i < order.size(); i++) {
+		const u32 a = order[i], to = at[a];
+		const int op = op_at(a);
+		const u32 len = len_of(a);
+		u32 out = to;
+		if (resumes.count(a)) { put8(out, OP_COUNT_IS); put8(out + 1, 0); out += 2; }
+		if (op == OP_MOVE || op == OP_MOVE6) {
+			const int row = row_of_move(rd0_16(a + 1));
+			if (row >= 0 && !(keep >> row & 1)) {   // (another row's: the link cut (the count 1), then failed: a key never pressed)
+				put8(out, OP_COUNT_SET); put8(out + 1, 1); put8(out + 2, OP_KEY_IS); put8(out + 3, 0xff); put8(out + 4, 0xff);
+				continue;
+			}
+		}
+		if (op == OP_SET_NEXT && i + 1 < order.size() && order[i + 1] == a + len) {
+			const u32 b = order[i + 1];
+			const int row = (op_at(b) == OP_MOVE || op_at(b) == OP_MOVE6) ? row_of_move(rd0_16(b + 1)) : -1;
+			if (row >= 0 && !(keep >> row & 1)) { put8(out, OP_GOTO); put32(out + 1, at[b]); continue; }
+		}
+		if (op == OP_NATIVE) {   // (its inline code called where it is, then on)
+			put8(out, OP_CALL); put32(out + 1, (a + 5 + 3) & ~3u);
+			put8(out + 5, OP_GOTO); put32(out + 6, rel(addr(a + 1)));
+			continue;
+		}
+		for (u32 k = 0; k < len; k++) put8(out + k, prog0[a + k]);
+		switch (op) {
+		case OP_TRY: case OP_TRY_ON: case OP_GOTO: case OP_IF: case OP_IF_NOT: put32(out + 1, rel(addr(a + 1))); break;
+		case OP_KEY: put32(out + 3, rel(addr(a + 3))); break;
+		case OP_BY_DIR: for (u32 k : { 1u, 5u, 9u }) put32(out + k, rel(addr(a + k))); break;
+		default: break;
+		}
+		if (runs_on(a) && (i + 1 == order.size() || order[i + 1] != a + len)) { put8(out + len, OP_GOTO); put32(out + len + 1, rel(a + len)); }
+	}
+	w = n;
+	return at[entry];
+}
+
+// A look's commands by rows: every key any of its rows' owners has, each to a chain over the rows, most particular first
+// (throws, attacks on a fighter down, from the ground, in the air, commands, low, then punches and kicks: a row's
+// moves before the plainer ones its owner would fall back to), a row's owner's program kept to that row's moves; rows
+// one after another of one owner, one program; one owner for every row, its own program as it is
+u32 random_fighters::rows_dispatch(const plan &p, int side, u32 cmds, u32 end)
+{
+	using namespace fighter_look;
+	static constexpr int ORDER[ROWS] = { ROW_THROWS, ROW_DOWN, ROW_GETUP, ROW_JUMPING, ROW_SPECIALS, ROW_LOW, ROW_PUNCHES, ROW_KICKS };
+	const int base = p.base;
+	std::vector<u16> keys;
+	auto add_keys = [&](int who) { for (const auto &[k, a] : dispatch(who)) if (std::find(keys.begin(), keys.end(), k) == keys.end()) keys.push_back(k); };
+	add_keys(base);
+	for (int r = 0; r < ROWS; r++) add_keys(p.rows[r]);
+	auto entry_of = [&](int who, u16 k) -> u32 { for (const auto &[kk, a] : dispatch(who)) if (kk == k) return a; return 0; };
+	// the chain's links: (owner, rows kept), the rows in ORDER, those one after another of one owner as one
+	std::vector<std::pair<int, u32>> links;
+	for (int i = 0; i < ROWS; i++) {
+		const int r = ORDER[i], who = p.rows[r];
+		if (!links.empty() && links.back().first == who) links.back().second |= 1u << r;
+		else links.push_back({ who, 1u << r });
+	}
+	bool one = true;
+	for (const auto &l : links) one = one && l.first == links[0].first;
+	u32 w = MOVES_AT + MOVES_SIZE * u32(side);
+	const u32 w_end = w + MOVES_SIZE;
+	for (u32 a = w; a < w + moves_used[side & 1]; a++) put8(a, 0);   // (the side's last made: gone, so a side's bytes are its look's alone)
+	std::map<std::pair<int, u32>, std::map<u32, u32>> copies;
+	u32 d = cmds;
+	for (const u16 k : keys) {
+		if (d + 8 > end) break;
+		u32 to = 0;
+		bool same = true;   // (every link's owner's program for the key the same one: the game's common ones)
+		for (const auto &l : links) same = same && entry_of(l.first, k) == entry_of(links[0].first, k);
+		if (one || same) to = entry_of(links[0].first, k);
+		if (!to) for (const auto &l : links) if (!to) to = entry_of(l.first, k);   // (one owner has it)
+		if (!(one || same)) {
+			to = 0;
+			// the links whose owner has the key, each a copy of its program kept to its rows
+			std::vector<u32> entries;
+			for (const auto &[who, keep] : links) {
+				const u32 e = entry_of(who, k);
+				if (!e) continue;
+				std::map<u32, u32> &at = copies[{ who, keep }];
+				u32 c = copy_program(e, keep, at, w, w_end, resumes_of(who));
+				entries.push_back(c ? c : e);
+			}
+			if (entries.size() == 1) to = entries[0];
+			else if (entries.size() > 1 && w + 12 * u32(entries.size()) <= w_end) {
+				to = w;   // (each link: the cut cleared (the count 0), on failure the next one from the same input; the last's, the key's)
+				for (size_t i = 0; i < entries.size(); i++) {
+					const bool last = i + 1 == entries.size();
+					put8(w, OP_COUNT_SET); put8(w + 1, 0); w += 2;
+					if (!last) { put8(w, OP_TRY); put32(w + 1, w + 10); w += 5; }
+					put8(w, OP_GOTO); put32(w + 1, entries[i]); w += 5;
+				}
+			}
+			else if (!entries.empty()) to = entries[0];
+		}
+		if (!to) continue;
+		put8(d, OP_KEY); put8(d + 1, u8(k)); put8(d + 2, u8(k >> 8)); put32(d + 3, to);
+		d += 7;
+	}
+	moves_used[side & 1] = w - (MOVES_AT + MOVES_SIZE * u32(side));
+	if (getenv("VF2_RANDLOG")) fprintf(stderr, "rows dispatch side %d: %zu keys, %u bytes of programs\n", side, keys.size(), w - (MOVES_AT + MOVES_SIZE * u32(side)));   // TESTONLY
+	return d;
+}
+
 // Fighter number f made the plan's fighter: its record (in the place for f), and f's entries in the tables by
 // fighter (by its number without the costume: the computer's opponent's both costumes)
 void random_fighters::build(int f, const plan &p, int side)
@@ -991,12 +1207,14 @@ void random_fighters::build(int f, const plan &p, int side)
 	auto where = [&](int i, u16 k) -> u32 { for (const auto &[kk, a] : dispatch(p.three[i])) if (kk == k) return a; return 0; };
 	u32 w = cmds;
 	const u32 cmds_end = at_ + (p.fit ? FIT_AT : MADE);
-	for (const auto &[k, who] : p.keys) {
-		const u32 a = where(who, k);
-		if (!a || w + 8 > cmds_end) continue;
-		put8(w, 0x0e); put8(w + 1, u8(k)); put8(w + 2, u8(k >> 8)); put32(w + 3, a);
-		w += 7;
-	}
+	if (p.by_rows) w = rows_dispatch(p, side, cmds, cmds_end);
+	else
+		for (const auto &[k, who] : p.keys) {
+			const u32 a = where(who, k);
+			if (!a || w + 8 > cmds_end) continue;
+			put8(w, 0x0e); put8(w + 1, u8(k)); put8(w + 2, u8(k >> 8)); put32(w + 3, a);
+			w += 7;
+		}
 	put8(w, 0x10);
 	put32(COMMANDS + 4 * u32(b), cmds);
 	// its voice, the first's move at a round's end; the torso's win poses (a look's chosen)
@@ -1670,6 +1888,17 @@ void random_fighters::frame()
 		if (cpu_made[pl] >= 0) { own(cpu_made[pl]); cpu_made[pl] = -1; }
 		const int other = bl >= 0 && block(pl ^ 1) >= 0 ? ram[block(pl ^ 1) + 0x1b1] : -1;
 		if (f % 13 >= 11 || f % 13 == other % 13) continue;
+		if (const char *t = getenv("VF2_CPU_ROWS")) {   // TESTONLY: the computer's fighter its own, its moves by rows (P,K,L,T,S,J,G,D: fighter numbers, -1 own)
+			fighter_look::Look l;
+			int x[fighter_look::ROWS];
+			if (sscanf(t, "%d,%d,%d,%d,%d,%d,%d,%d", &x[0], &x[1], &x[2], &x[3], &x[4], &x[5], &x[6], &x[7]) == fighter_look::ROWS) {
+				for (int i = 0; i < fighter_look::ROWS; i++) l.row[i] = int8_t(x[i]);
+				l.moves = fighter_look::MOVES_ROWS;
+				build(f, resolve(l, f % 13, f >= 13), pl);
+				cpu_made[pl] = f;
+				continue;
+			}
+		}
 		build(f, make_plan(random_named()), pl);
 		cpu_made[pl] = f;
 	}

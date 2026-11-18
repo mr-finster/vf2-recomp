@@ -31,7 +31,8 @@
 //   preview_cam YAW DIST HEIGHT | preview_step N | preview_hide SIDE   (look_preview)
 // lookspec keys: head torso arms (upper arms and forearms) uarms farms hands hips legs (thighs and shins) thighs shins
 //   feet upper (torso, arms, hands) lower (hips, legs, feet) body (all but the head): a record (fighter number, +13 the
-//   second costume); moves=N (one's) or moves=A,B,C:GGGGGGGG (mixed: the three, each group's owner of them); stance
+//   second costume); moves=N (one's) or moves=A,B,C:GGGGGGGG (mixed: the three, each group's owner of them); rows=P,K,L,T,S,J,G,D
+//   (each row's fighter, -1 own: punches, kicks, low, throws, specials, in the air, getting up, on a fighter down); stance
 //   (record) voice pose (fighter numbers) size (record) fit=1; outfit (record) skin main (RRGGBB) detail hair (hue 0-127)
 #include "../src/machine/model2a.h"
 #include "../src/host/png.h"
@@ -110,6 +111,12 @@ bool lookspec(const std::string &spec, fighter_look::Look &l)
 			for (int i = 0; i < 3; i++) l.three[i] = int8_t(t[i]);
 			const std::string g = v.substr(c + 1);
 			for (size_t i = 0; i < g.size() && i < MOVE_GROUPS; i++) l.group[i] = uint8_t(g[i] - '0');
+		}
+		else if (k == "rows") {   // rows=P,K,L,T,S,J,G,D: each row's fighter (-1 own), punches, kicks, low, throws, specials, air, getting up, down
+			int r[ROWS];
+			if (sscanf(v.c_str(), "%d,%d,%d,%d,%d,%d,%d,%d", &r[0], &r[1], &r[2], &r[3], &r[4], &r[5], &r[6], &r[7]) != ROWS) return false;
+			for (int i = 0; i < ROWS; i++) l.row[i] = int8_t(r[i]);
+			l.moves = MOVES_ROWS;
 		}
 		else if (k == "stance") l.stance = int8_t(x);
 		else if (k == "voice") l.voice = int8_t(x);
@@ -214,6 +221,7 @@ int main(int argc, char **argv)
 	std::set<u32> own_tiles, own_xlat, own_pal, own_luma;   // (what the game's own fighters change, ramown: theirs to change)
 	int stage_due = -1;   // (stage N: the versus's count of fights and stage, put the frame before its select, mode 6)
 	bool stage_at7 = false;   // (stage7 N: at the select's first frame instead, as online's random stages)
+	int trace_mask = 0;   // TESTONLY (trace P|both|off)
 	auto step = [&] {
 		if (stage_due >= 0 && m.game_mode() == (stage_at7 ? 7 : 6)) {
 			auto &ram = const_cast<std::vector<u8> &>(m.workram());
@@ -224,6 +232,16 @@ int main(int argc, char **argv)
 		m.run_frame();
 		fno++;
 		if (hashes) fprintf(hashes, "%d %016llx\n", fno, (unsigned long long)hash_now());
+		if (trace_mask) {   // TESTONLY: the players' move and state words as they change (the Moves rows' study)
+			static std::string was[2];
+			for (int pl = 0; pl < 2; pl++) {
+				if (!(trace_mask & (1 << pl))) continue;
+				const u32 bk = m.peek32(0x500804 + 4 * u32(pl));
+				char t[200];
+				snprintf(t, sizeof t, "move %08x 5b8 %08x st0 %08x 1a4 %08x 19c %08x 1208 %08x", m.peek32(bk + 0x194), m.peek32(bk + 0x5b8), m.peek32(bk), m.peek32(bk + 0x1a4), m.peek32(bk + 0x19c), m.peek32(bk + 0x1208));
+				if (was[pl] != t) { printf("f%d p%d %s\n", fno, pl + 1, t); was[pl] = t; }
+			}
+		}
 	};
 	auto frames = [&](int n) { for (int i = 0; i < n; i++) step(); };
 	bool smooth = false;
@@ -498,6 +516,9 @@ int main(int argc, char **argv)
 				if (vb != va && vc - vb == vb - va) { printf("count %06zx: %d %d %d\n", 0x500000 + k, va, vb, vc); shown++; }
 			}
 		}
+		else if (cmd == "seed") { unsigned x = 0; ss >> x; m.set_random_seed(x); }   // (Random's draws and colours from a seed, as a match's: the same every run)
+		else if (cmd == "cpu") { std::string w; ss >> w; m.set_random_opponents(w == "on"); }   // (Random opponents: the computer's fighters made; VF2_CPU_ROWS: by rows)
+		else if (cmd == "trace") { std::string w; ss >> w; trace_mask = w == "off" ? 0 : w == "both" ? 3 : 1 << (atoi(w.c_str()) - 1); }   // TESTONLY
 		else if (cmd == "peek") { unsigned a; ss >> std::hex >> a; printf("peek %08x: %08x\n", a, m.peek32(a)); }
 		else if (cmd == "watchpic") {
 			int n; std::string name; ss >> n >> name;
