@@ -2174,6 +2174,41 @@ int main(int argc, char **argv)
 		check(ak.row[fighter_look::ROW_THROWS] == 10, "the throws Lion's");
 		for (int i = 0; i < 4; i++) shot("", w, h);
 		shot("customize_moves_inexact.png", w, h);
+		// (A on a row: its move list, a line a move, its fighter's; resting on one: the picture told that move, its
+		// opponent set up as it needs (Pai's reversal: the opponent's jab caught); Right: the row another fighter's, the
+		// list open still; B: back to the row)
+		{
+			std::string told;
+			bool told_opp = false;
+			cu.demo = [&told, &told_opp](const std::string &s, bool o) { told = s, told_opp = o; };
+			gm.toast("");   // (the refused torso's note above, its 2 s not over yet: not over the list's picture)
+			for (int i = 0; i < 10 && ak.row[fighter_look::ROW_THROWS] != 6; i++) key(SDL_SCANCODE_LEFT);   // (Pai's throws)
+			const int throws = 1 + int(fighter_look::ROW_THROWS);   // (the stance first)
+			const int tile = gm.selected() - 1 - throws;            // (the panel's first row: the preset)
+			key(SDL_SCANCODE_RETURN);
+			check(customise::test_listing() == throws && gm.selected() == tile + 1, "A on Pai's throws on Akira: their move list, its first move selected");
+			const size_t lines = gm.boxes("cu-mline").size();
+			check(lines >= 3, ("the list: a line a move (" + std::to_string(lines) + ")").c_str());
+			bool caught = false;
+			for (int i = 0; i < 12 && !caught; i++) {
+				told.clear();
+				for (int k = 0; k < 20 && told.empty(); k++) { shot("", w, h); SDL_Delay(50); }   // (the cursor's rest, 0.15 s)
+				caught = told.find("o:P:3") != std::string::npos && told_opp;
+				if (!caught) key(SDL_SCANCODE_DOWN);
+			}
+			check(caught, ("resting on Pai's reversal: the picture told it, the opponent's jab set up (" + told + ")").c_str());
+			for (int i = 0; i < 4; i++) shot("", w, h);
+			shot("customize_moves_list.png", w, h);
+			int n = 0;
+			for (const std::string &x : gm.clashes())
+				if (x.rfind("#.cu-swatch over", 0)) { check(false, ("customize_moves_list.png: " + x).c_str()); n++; }
+			if (!n) printf("ok   customize_moves_list.png: no words over others\n");
+			key(SDL_SCANCODE_RIGHT);
+			check(ak.row[fighter_look::ROW_THROWS] == 7 && customise::test_listing() == throws, "Right in the list: the throws Wolf's, the list open still");
+			key(SDL_SCANCODE_ESCAPE);
+			check(customise::test_listing() == -1 && gm.selected() == tile + 1 + throws, "B (Esc): back to the throws' row");
+			cu.demo = nullptr;
+		}
 		// (Up row by row to the preset, then Up again: back to the category shown, Moves; Left and Right turn the rows)
 		for (int i = 0; i < 6; i++) key(SDL_SCANCODE_UP);
 		{

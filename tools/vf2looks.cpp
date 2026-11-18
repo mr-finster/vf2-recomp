@@ -638,6 +638,55 @@ int main(int argc, char **argv)
 			printf("preview_look %s: %s%s, load %.2f ms, build %.2f ms, first change +%d frames (%.1f ms), complete +%d (%.1f ms)\n", spec.c_str(), t.ok ? "ok" : "refused",
 				t.replayed ? " (replayed from the select)" : "", t.load_ms, t.build_ms, t.first_frame, t.first_ms, t.complete_frame, t.complete_ms);
 		}
+		else if (cmd == "democheck") {   // democheck IN OUT [BASE]: each move list demonstration (classify.py's demos.txt) run on the preview board, its fighter as made (or on BASE wearing that row), the move seen started or not  TESTONLY
+			std::string in_path, out_path; int on_base = -1;
+			ss >> in_path >> out_path >> on_base;
+			if (!pv) { fprintf(stderr, "democheck: no preview (preview BASE COSTUME SPEC first)\n"); continue; }
+			FILE *in = fopen(in_path.c_str(), "r"), *o = fopen(out_path.c_str(), "w");
+			if (!in || !o) { fprintf(stderr, "democheck: %s / %s?\n", in_path.c_str(), out_path.c_str()); continue; }
+			char buf[512];
+			int shown_base = -2, shown_row = -1, shown_who = -1, n = 0, good = 0;
+			pv->board().set_draw_3d(false);   // (no pictures: the moves only)
+			while (fgets(buf, sizeof buf, in)) {
+				int f = 0, row = 0, mv = 0, opp = 0;
+				char script[400] = {};
+				if (sscanf(buf, "%d\t%d\t%d\t%d\t%399[^\t\n]", &f, &row, &mv, &opp, script) < 5 || !strcmp(script, "-")) continue;
+				const int base = on_base >= 0 ? on_base : f;
+				if (base != shown_base || (on_base >= 0 && (row != shown_row || f != shown_who))) {   // (the fighter, or BASE wearing f's row)
+					fighter_look::Look l;
+					if (on_base >= 0 && f != on_base) { l.row[row] = int8_t(f); l.moves = fighter_look::MOVES_ROWS; }
+					pv->demo("", false);
+					pv->show(base, 0, l);
+					shown_base = base, shown_row = row, shown_who = f;
+				}
+				pv->demo(script, opp != 0);
+				int frames = 120;   // (the script's own frames and a rest after)
+				for (const char *q = script; (q = strchr(q, ':')); q++) frames += atoi(q + 1);
+				bool seen = false;
+				model2a &b = pv->board();
+				std::string got;   // (the moves the fighter did meanwhile: a failure's)
+				u32 last = ~0u;
+				for (int k = 0; k < frames && !seen; k++) {
+					pv->advance();
+					const u32 bl = b.peek32(0x500804);
+					const u32 now = bl ? b.peek32(bl + 0x19c) & 0x7fff : 0;
+					seen = bl && now == (u32(mv) & 0x7fff) && !getenv("VF2LOOKS_DEMO_OPP");
+					if (now && now != last && got.size() < 60) got += (got.empty() ? "" : ",") + std::to_string(now);
+					last = now;
+					if (getenv("VF2LOOKS_DEMO_OPP") && got.size() < 400) {   // (the opponent's moves too, "o" before them: hit or not)
+						static u32 was = ~0u;
+						const u32 b2 = b.peek32(0x500808), v = b2 ? b.peek32(b2 + 0x19c) & 0x7fff : 0;
+						if (v != was) { got += " o" + std::to_string(v) + "@" + std::to_string(k); was = v; }
+					}
+				}
+				fprintf(o, "%d\t%d\t%d\t%s\t%s\t%s\n", f, row, mv, seen ? "ok" : "fail", script, seen ? "" : got.c_str());
+				n++; good += seen;
+			}
+			fclose(in); fclose(o);
+			pv->demo("", false);
+			pv->board().set_draw_3d(true);
+			printf("democheck: %d of %d demonstrations started their move\n", good, n);
+		}
 		else if (cmd == "preview_stop") {   // preview_stop N: a new preview board asked to stop after N frames of its boot: it gives up at once  TESTONLY
 			int n = 0; ss >> n;
 			auto q = std::make_unique<look_preview>(zip);

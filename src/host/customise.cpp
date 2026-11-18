@@ -300,6 +300,28 @@ std::string mv_keys(int r, int who)
 	if (r < MV_MOVE || r >= MV_POSE || who < 0 || who >= FIGHTERS) return "";
 	return ROW_KEYS[who][r - MV_MOVE];
 }
+// A row's move list (A on a moves row: every move of the row from its fighter, ROW_MOVES): the row open (MV_MOVE..), -1
+// none; its first line shown
+int listing = -1, list_top = 0;
+constexpr int LIST_LINES = 11;
+std::vector<const row_move *> row_list(int r, int who)
+{
+	std::vector<const row_move *> v;
+	if (r < MV_MOVE || r >= MV_POSE) return v;
+	for (const row_move &m : ROW_MOVES) if (m.fighter == who && m.row == r - MV_MOVE) v.push_back(&m);
+	return v;
+}
+// A move's plain name: its kind, a reversal's or a counter's with the attack it answers
+std::string move_name(const row_move &m)
+{
+	static const tr::text KIND[] = { tr::CU_MK_PUNCH, tr::CU_MK_KICK, tr::CU_MK_LOW_PUNCH, tr::CU_MK_LOW_KICK, tr::CU_MK_THROW, tr::CU_MK_REVERSAL,
+	                                  tr::CU_MK_COUNTER, tr::CU_MK_SPECIAL, tr::CU_MK_DASH, tr::CU_MK_JUMP_PUNCH, tr::CU_MK_JUMP_KICK,
+	                                  tr::CU_MK_RISING_PUNCH, tr::CU_MK_RISING_KICK, tr::CU_MK_POUNCE, tr::CU_MK_DOWN_ATTACK };
+	static const tr::text ATTACK[] = { tr::CU_ATK_HIGH_PUNCH, tr::CU_ATK_HIGH_PUNCH, tr::CU_ATK_MID_PUNCH, tr::CU_ATK_LOW_PUNCH, tr::CU_ATK_HIGH_KICK,
+	                                    tr::CU_ATK_MID_KICK, tr::CU_ATK_LOW_KICK };
+	return tr::fill(KIND[m.kind], { { "attack", std::string(ATTACK[m.attack]) } });
+}
+
 // The same in the row's own column (16 letters of the mono font at most): whole inputs only, then "…" when some are left
 // for the info bar, never one cut through
 std::string mv_hint(int r, int who)
@@ -323,6 +345,7 @@ std::string mv_hint(int r, int who)
 
 void test_clipboard(const std::string &text) { test_clip_on = true; test_clip = text; }
 std::string test_clipboard() { return test_clip; }
+int test_listing() { return listing; }
 
 void test_show(int f, int c, int t, int k)
 {
@@ -690,6 +713,13 @@ menu_page page(Host &h)
 	for (int t = 0; t < TILES; t++) {
 		p.items[TILE + t].activate = [&h, put_on, custom, guard, guard_why, moves_turn, t] {
 			if (cat == C_COLOURS && t / ROW != R_OUTFIT && t % ROW > CHIPS) { custom(t / ROW); return; }
+			if (cat == C_MOVES && listing >= 0) return;   // (a move of an open list: the picture shows it; nothing to put on)
+			if (cat == C_MOVES && t >= 1 + MV_MOVE && t < 1 + MV_POSE) {   // (a row of moves: its move list, the first move shown)
+				listing = t - 1, list_top = 0;
+				h.menu.refresh();
+				h.menu.select_row(TILE + 1);
+				return;
+			}
 			if (cat == C_MOVES) { moves_turn(t, 0); h.menu.refresh(); return; }   // (the moves: a step on; on a random mix, another)
 			if (const model2a::look_fit g = guard(cat, t); g.refused()) { h.menu.toast(guard_why(cat, t, g), 2); return; }
 			put_on(cat, t);
@@ -709,9 +739,11 @@ menu_page page(Host &h)
 			if (was >= TAB && was < TILE + TILES) { h.menu.select_row(CAT + cat); return; }
 			cat = i - CAT;
 		}
+		if (listing >= 0 && !(i > TILE && i < TILE + TILES)) listing = -1;   // (the cursor out of the move list (the categories, the looks): the rows again)
 		h.menu.refresh();
 	};
-	p.on_event = [&h, random, step_fighter, step_stage, remove, exists, share, paste, profile, moves_turn](const SDL_Event &e) {
+	auto look_now = look;
+	p.on_event = [&h, random, step_fighter, step_stage, remove, exists, share, paste, profile, moves_turn, look_now](const SDL_Event &e) {
 		{
 			const int sel = h.menu.selected();
 			const bool on_cat = sel >= CAT && sel < CAT + CATS;
@@ -719,6 +751,40 @@ menu_page page(Host &h)
 			if (e.type == SDL_EVENT_KEY_DOWN && (e.key.key == SDLK_LEFT || e.key.key == SDLK_RIGHT)) across = e.key.key == SDLK_LEFT ? -1 : 1;
 			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_LEFT || e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_RIGHT))
 				across = e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_LEFT ? -1 : 1;
+			// (a row's move list open: Up / Down its moves, Left / Right the row from another fighter, B / Esc back to the
+			// row, Delete the row the fighter's own again; the rest (Random, the camera, Q / E, codes) as ever)
+			if (cat == C_MOVES && listing >= 0) {
+				const bool back = (e.type == SDL_EVENT_KEY_DOWN && (e.key.key == SDLK_ESCAPE || e.key.key == SDLK_BACKSPACE)) ||
+				                  (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_EAST);
+				int along = 0;
+				if (e.type == SDL_EVENT_KEY_DOWN && (e.key.key == SDLK_UP || e.key.key == SDLK_DOWN)) along = e.key.key == SDLK_UP ? -1 : 1;
+				if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && (e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP || e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN))
+					along = e.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP ? -1 : 1;
+				const int n = int(row_list(listing, mv_value(look_now(), fighter(), listing)).size());
+				const int at = std::clamp(sel - TILE - 1, 0, std::max(n - 1, 0));
+				auto go = [&h](int i) {   // (the line i selected, the lines shown moved to keep it in view)
+					if (i < list_top) list_top = i;
+					if (i >= list_top + LIST_LINES) list_top = i - LIST_LINES + 1;
+					h.menu.refresh();
+					h.menu.select_row(TILE + 1 + i);
+				};
+				if (back) {
+					const int row = listing;
+					listing = -1;
+					h.menu.refresh();
+					h.menu.select_row(TILE + 1 + row);
+					return true;
+				}
+				if (along) { go(std::clamp(at + along, 0, std::max(n - 1, 0))); return true; }
+				if (across) {
+					moves_turn(1 + listing, across);
+					const int n2 = int(row_list(listing, mv_value(look_now(), fighter(), listing)).size());
+					list_top = 0;
+					go(std::clamp(at, 0, std::max(n2 - 1, 0)));
+					return true;
+				}
+				if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_DELETE) { remove(1 + listing); list_top = 0; go(0); return true; }
+			}
 			// (the moves' rows and preset: Left / Right turn them)
 			if (cat == C_MOVES && across && sel >= TILE && sel < TILE + TILES && exists(cat, sel - TILE)) {
 				moves_turn(sel - TILE, across);
@@ -841,7 +907,14 @@ menu_page page(Host &h)
 			// (a moves row rested on: the picture demonstrates it, the look as worn; else the showroom)
 			std::string script;
 			bool opponent = false;
-			if (cat == C_MOVES && hover >= 1 && hover <= MV_ROWS) {
+			if (cat == C_MOVES && listing >= 0) {   // (a move of a row's list: that move, the opponent as it needs; none: the showroom)
+				const std::vector<const row_move *> ms = row_list(listing, mv_value(look(), fighter(), listing));
+				if (hover >= 1 && hover <= int(ms.size()) && ms[size_t(hover - 1)]->demo_ok) {
+					script = ms[size_t(hover - 1)]->demo;
+					opponent = ms[size_t(hover - 1)]->opponent;
+				}
+			}
+			else if (cat == C_MOVES && hover >= 1 && hover <= MV_ROWS) {
 				const int r = hover - 1, who = mv_value(look(), fighter(), r);
 				if (r == MV_STANCE) script = "f:50 w:10 b:40";
 				else if (r >= MV_MOVE && r < MV_POSE && who >= 0 && who < FIGHTERS) script = ROW_DEMO[who][r - MV_MOVE];
@@ -856,6 +929,7 @@ menu_page page(Host &h)
 		if (h.picture) h.picture(r, box);
 	};
 
+	p.timed_note = true;   // (its toasts for their 2-5 s, as VF4's (and VF1 Recomp's), not up till the menu closes)
 	p.screen = [&h, look, exists, is_on, profile, slot_name, guard, guard_why, chip_of](int sel, bool pad) {
 		const int f = fighter();
 		std::string r = "<div class=\"cu\">";
@@ -922,7 +996,25 @@ menu_page page(Host &h)
 			if (c == C_HEAD || is_body(c)) return rec_name(records()[size_t(t - 1)]);
 			return SHORT[t - 1];
 		};
-		if (cat == C_MOVES) {
+		if (cat == C_MOVES && listing >= 0) {
+			// a row's move list: the row and its fighter in the head, then a line a move: its input (grey), its plain name
+			// (dimmed, "no demo", when the picture can't show it)
+			const Look &lm = look();
+			const int who = mv_value(lm, f, listing);
+			const std::vector<const row_move *> ms = row_list(listing, who);
+			r += "<div class=\"cu-mv\"><div class=\"cu-mvhead\">" + E(MV_NAME[listing]) + " · <span class=\"cu-mvwho" + std::string(who != f ? " set" : "") +
+			     "\"><span class=\"tri back\"></span>" + E(SHORT[who]) + "<span class=\"tri\"></span></span></div>";
+			for (int i = list_top; i < int(ms.size()) && i < list_top + LIST_LINES; i++) {
+				const row_move &m = *ms[size_t(i)];
+				r += "<div " + menu_row(TILE + 1 + i, sel, "cu-mrow cu-mline" + std::string(m.demo_ok ? "" : " nodemo")) + "><div class=\"cu-mlkeys\">" + E(m.keys) +
+				     "</div><div class=\"cu-mlname\">" + E(move_name(m)) + "</div>";
+				if (!m.demo_ok) r += "<div class=\"cu-mlno\">" + E(tr::CU_MV_NO_DEMO) + "</div>";
+				r += "</div>";
+			}
+			if (list_top + LIST_LINES < int(ms.size())) r += "<div class=\"cu-mlmore\">…</div>";
+			r += "</div>";
+		}
+		else if (cat == C_MOVES) {
 			// the moveset: a row each, its name, its inputs (grey), its fighter between arrows (yellow: not the fighter's own)
 			const Look &lm = look();
 			r += "<div class=\"cu-mv\"><div class=\"cu-mvhead\">" + E(tr::CU_MV_YOURS) + "</div>";
@@ -989,7 +1081,19 @@ menu_page page(Host &h)
 		std::string what, where;
 		bool two_lines = false;
 		const Look &l = look();
-		if (cat == C_MOVES && sel >= TILE && sel <= TILE + int(MV_ROWS)) {
+		if (cat == C_MOVES && listing >= 0 && sel > TILE && sel < TILE + TILES) {   // (a move of a row's list: its fighter's, its name, its input)
+			const int who = mv_value(l, f, listing);
+			const std::vector<const row_move *> ms = row_list(listing, who);
+			const int i = sel - TILE - 1;
+			if (i >= 0 && i < int(ms.size())) {
+				const row_move &m = *ms[size_t(i)];
+				what = E(SHORT[who]) + " · " + E(move_name(m)) + (*m.keys ? " <span class=\"cu-keys\">" + E(m.keys) + "</span>" : std::string());
+				if (!m.demo_ok) what += " · <span class=\"cu-guard\">" + E(tr::CU_MV_NO_DEMO) + "</span>";
+				two_lines = true;
+				where = std::to_string(i + 1) + " / " + std::to_string(ms.size());
+			}
+		}
+		else if (cat == C_MOVES && sel >= TILE && sel <= TILE + int(MV_ROWS)) {
 			const int t = sel - TILE;
 			if (t == 0) {   // (the preset: its words, and the fighters a mix is made of)
 				what = E(tr::CU_MOVES) + " · " + E(preset_words(l, f));
@@ -1075,10 +1179,12 @@ menu_page page(Host &h)
 		                      : is_body(cat) ? tr::CU_HELP_PART
 		                      : cat == C_COLOURS ? (sel >= TILE && sel < TILE + TILES && (sel - TILE) / ROW != R_OUTFIT && (sel - TILE) % ROW > CHIPS ? tr::CU_HELP_CUSTOM
 		                                            : sel >= TILE && sel < TILE + TILES && (sel - TILE) / ROW == R_OUTFIT ? tr::CU_HELP_OUTFIT : tr::CU_HELP_COLOUR)
+		                      : listing >= 0 ? tr::CU_HELP_MV_LIST
 		                      : sel == TILE ? tr::CU_HELP_MV_PRESET : sel > TILE && sel <= TILE + int(MV_ROWS) ? tr::CU_HELP_MV_ROW : tr::CU_HELP_MOVES;
 		r += "<div class=\"cu-foot\"><div class=\"cu-help\">" + E(help) + "</div><div class=\"cu-hints\">";
-		if (pad) r += hint("Y", tr::HINT_RANDOM) + hint("X", tr::HINT_REMOVE) + hint("B", tr::HINT_BACK) + hint("A", tr::HINT_PUT_ON);
-		else r += hint("R", tr::HINT_RANDOM) + hint("Del", tr::HINT_REMOVE) + hint("Esc", tr::HINT_BACK) + hint("Enter", tr::HINT_PUT_ON);
+		const bool put = !(cat == C_MOVES && listing >= 0);   // (a move list's line: nothing to put on, A does nothing there)
+		if (pad) r += hint("Y", tr::HINT_RANDOM) + hint("X", tr::HINT_REMOVE) + hint("B", tr::HINT_BACK) + (put ? hint("A", tr::HINT_PUT_ON) : std::string());
+		else r += hint("R", tr::HINT_RANDOM) + hint("Del", tr::HINT_REMOVE) + hint("Esc", tr::HINT_BACK) + (put ? hint("Enter", tr::HINT_PUT_ON) : std::string());
 		r += "</div></div></div>";
 		return r;
 	};

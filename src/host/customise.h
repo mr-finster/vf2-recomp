@@ -54,5 +54,7 @@ void test_show(int fighter, int category, int tab, int costume = 0);
 // Tests: the clipboard Copy and Paste use (the user's left alone), and what's on it
 void test_clipboard(const std::string &text);
 std::string test_clipboard();
+// Tests: the moves row whose move list is open (0 the stance, 1 the punches, ...), -1 none
+int test_listing();
 
 } // namespace customise

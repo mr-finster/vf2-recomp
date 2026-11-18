@@ -196,6 +196,20 @@
 .cu .cu-mrow.selected .cu-mrname { color: #ffffff; }
 .cu .cu-mrow.selected .cu-mrkeys { color: #b8c0e6; }
 .cu .cu-mrow.selected .cu-mrsrc .tri { image-color: #ffffff; }
+/* a row's move list (A on a row): a line a move, its input (grey, mono), its plain name; dimmed with "no demo" when the
+   picture can't show it */
+.cu-mvwho { color: #9aa4cf; }
+.cu-mvwho.set { color: #f2d14b; }
+.cu-mvwho .tri { display: inline-block; width: 0.62em; height: 0.62em; margin: 0 0.3em; decorator: image(tri-right.png); image-color: #6f79a8; }
+.cu-mvwho .tri.back { decorator: image(tri-left.png); }
+.cu-mlkeys { position: absolute; left: 8dp; top: 0; width: 84dp; height: 26dp; line-height: 26dp; font-family: "JetBrains Mono"; font-size: 12dp; color: #8a93c4; white-space: nowrap; overflow: hidden; }
+.cu-mlname { position: absolute; left: 96dp; right: 6dp; top: 0; height: 26dp; line-height: 26dp; font-size: 14dp; font-weight: 600; color: #c8cff0; white-space: nowrap; overflow: hidden; }
+.cu-mlno { position: absolute; right: 6dp; top: 0; height: 26dp; line-height: 26dp; font-size: 12dp; color: #6f79a8; white-space: nowrap; }
+.cu-mline.nodemo .cu-mlname, .cu-mline.nodemo .cu-mlkeys { color: #5c6590; }
+.cu-mline.nodemo .cu-mlname { right: 70dp; }   /* (room for its "no demo") */
+.cu .cu-mline.selected .cu-mlname { color: #ffffff; }
+.cu .cu-mline.selected .cu-mlkeys { color: #b8c0e6; }
+.cu-mlmore { display: block; height: 14dp; line-height: 12dp; padding-left: 12dp; font-size: 13dp; color: #6f79a8; }
 .cu-keys { font-family: "JetBrains Mono"; font-size: 13dp; color: #c8cff0; }
 /* a moves row's words in the info bar: two lines inside it (VF1 Recomp's 0011) */
 .cu-what.two { top: 3dp; height: 36dp; line-height: 17dp; font-size: 15dp; white-space: normal; overflow: hidden; }

@@ -956,7 +956,7 @@ T(CU_MV_RANDOM, "Random mix")   // ... each row from one of 1-3 fighters drawn a
 T(CU_MV_MIX, "Your mix")   // ... rows changed one by one
 T(CU_MV_MIX_OF, "Rows from {list}")   // the info bar for a mix: the fighters it's made of
 T(CU_MV_NOT_EXACT, "not exactly {fighter}'s own on a look")   // a row whose moves the game's code ties to its fighter: on a look they play a little differently
-T(CU_HELP_MV_ROW, "Left and Right: this row from any fighter. The picture shows it.")
+T(CU_HELP_MV_ROW, "Left and Right: this row from any fighter. A: its moves, each shown in the picture.")
 T(CU_HELP_MV_PRESET, "Left and Right: your own moves, one fighter's whole moveset, or a random mix. A: another mix.")
 T(CU_RANDOM_LOCK, "Random changes")   // Customize > Options
 T(CU_RANDOM_LOCK_HELP, "What R (Y on a pad) changes: everything, the looks only, or the moves only.")
@@ -964,3 +964,26 @@ T(CU_LOCK_ALL, "Everything")
 T(CU_LOCK_LOOKS, "Looks only")
 T(CU_LOCK_MOVES, "Moves only")
 T(CU_NOT_SAVED, "Your looks couldn't be saved")   // Customize: a toast when looks.ini couldn't be written (the last saved file kept)
+T(CU_MK_PUNCH, "Punch")   // a move list's plain names (Customize > Moves, A on a row): a move's kind
+T(CU_MK_KICK, "Kick")
+T(CU_MK_LOW_PUNCH, "Low punch")
+T(CU_MK_LOW_KICK, "Low kick")
+T(CU_MK_THROW, "Throw")
+T(CU_MK_REVERSAL, "Reversal (catches {attack})")   // a grab taken only as the opponent's attack comes: {attack} one of CU_ATK_*
+T(CU_MK_COUNTER, "Counter (against {attack})")   // a strike that only comes out as the opponent's attack comes
+T(CU_MK_SPECIAL, "Special move")
+T(CU_MK_DASH, "Dashing attack")
+T(CU_MK_JUMP_PUNCH, "Jumping punch")
+T(CU_MK_JUMP_KICK, "Jumping kick")
+T(CU_MK_RISING_PUNCH, "Rising punch")   // an attack getting up off the floor
+T(CU_MK_RISING_KICK, "Rising kick")
+T(CU_MK_POUNCE, "Pounce")   // a jump onto an opponent lying down
+T(CU_MK_DOWN_ATTACK, "Down attack")   // an attack on an opponent lying down
+T(CU_ATK_HIGH_PUNCH, "a high punch")   // (in CU_MK_REVERSAL, CU_MK_COUNTER)
+T(CU_ATK_MID_PUNCH, "a mid punch")
+T(CU_ATK_LOW_PUNCH, "a low punch")
+T(CU_ATK_HIGH_KICK, "a high kick")
+T(CU_ATK_MID_KICK, "a mid kick")
+T(CU_ATK_LOW_KICK, "a low kick")
+T(CU_MV_NO_DEMO, "no demo")   // a move the picture can't show (its situation not set up)
+T(CU_HELP_MV_LIST, "Rest on a move: the picture shows it. Left and Right: another fighter's. B: back to the rows.")

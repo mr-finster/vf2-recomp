@@ -258,8 +258,12 @@ look_preview::timing look_preview::show(int base, int costume, const fighter_loo
 	model2a &m = *m_board;
 	const auto t0 = clock_::now();
 	if (!m_demo.empty()) { m.set_preview(1 - m_side, true); m_demo_saved = false; m_held[0] = m_held[1] = m_held[2] = 0; }   // (a demonstration on: again from this look's READY)
-	if (m_ready.empty() || base != m_base || costume != m_costume || stance_of(base, costume, look) != m_stance || m_stage != m_ready_stage) {
-		// (another fighter, costume or stance: from the select, worn as a match wears it)
+	// (another fighter, costume or stance: from the select, worn as a match wears it; so too a look that wears the hidden
+	// opponent's parts: the drawing tells the sides apart by their fighters' models, and the opponent changed on READY's
+	// state (once worn here) was drawn while the parts the two shared were hidden on the side shown: a fresh opponent
+	// picked at the select instead, as replay does)
+	if (m_ready.empty() || base != m_base || costume != m_costume || stance_of(base, costume, look) != m_stance || m_stage != m_ready_stage ||
+	    (used(base, costume, look) >> m_p2 & 1)) {
 		const int was = m_frames;
 		t.replayed = true;
 		t.ok = replay(base, costume, look) && !m.check_look(look, base, costume).refused();
@@ -270,10 +274,6 @@ look_preview::timing look_preview::show(int base, int costume, const fighter_loo
 	if (!m.load_state(m_ready.data(), m_ready.size())) return t;
 	t.load_ms = ms_since(t0);
 	const auto t1 = clock_::now();
-	// (the hidden opponent never one whose parts the look wears: the drawing tells the sides apart by their models)
-	if (used(base, costume, look) >> m_p2 & 1)
-		for (int f : { 10, 0, 1, 2, 3, 4, 5, 6, 7, 8 })
-			if (!(used(base, costume, look) >> f & 1)) { m.wear_look_now(1 - m_side, fighter_look::Look{}, f, 0); break; }
 	t.ok = m.wear_look_now(m_side, look, base, costume);
 	t.build_ms = ms_since(t1);
 	m.freecam_fighters();   // (the camera's: each side's models, as worn now)

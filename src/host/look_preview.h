@@ -78,6 +78,7 @@ public:
 	int base() const { return m_base; }
 	int costume() const { return m_costume; }
 	model2a &board() { return *m_board; }
+	void advance() { if (!m_demo.empty()) demo_frame(); else frame(); }   // (a frame, no picture: tests' checks)
 
 private:
 	std::unique_ptr<model2a> m_board;

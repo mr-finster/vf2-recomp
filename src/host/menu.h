@@ -46,6 +46,8 @@ struct menu_page
 	                                      // #pagenote (#pagehelp hidden meanwhile), not over the page; its time counted there
 	bool by_select = false;               // (a screen's) made again when the selection moves (what it shows under its rows
 	                                      // depends on it: the create form's rule help)
+	bool timed_note = false;              // (a screen's) a note (toast) over it, at the bottom right, its time counted while it's
+	                                      // shown (Customize's, VF4's 2-5 s), not kept up till the menu closes
 	bool by_height = false;               // (a screen's) made again when the window's height in dp changes (height_dp: what
 	                                      // it shows depends on it, the room page's line)
 };
@@ -158,6 +160,7 @@ private:
 	void draw_spinner();                  // a notice's spinner, over its card
 	std::string m_toast_text;             // (the note up, or waiting)
 	bool page_owns_note() const { return m_open && on_screen() && m_stack.back().own_note; }
+	bool page_times_note() const { return m_open && on_screen() && m_stack.back().timed_note; }
 	void place_note(bool force = false);  // (the note: over the game, in the page's own place, or held back)
 	std::string m_note_was;               // (place_note's last: not set again each picture)
 	long m_built_h = 0;                   // (the window's height in dp the page was made for: menu_page::by_height)
