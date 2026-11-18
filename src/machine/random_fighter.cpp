@@ -94,8 +94,19 @@ constexpr u32 MOVES_AT = MADE_AT + MADE * 13, MOVES_SIZE = 0x6000;
 constexpr u8 OP_LEN[52] = { 3, 3, 2, 4, 2, 5, 5, 2, 2, 2, 2, 2, 2, 5, 7, 5, 1, 5, 4, 5, 5, 9, 3, 1, 1, 1, 5, 5, 2, 4, 2, 4,
                             2, 5, 2, 2, 3, 2, 1, 5, 13, 2, 2, 3, 2, 1, 1, 2, 2, 2, 5, 5 };
 enum : u8 { OP_MOVE = 0x05, OP_MOVE6 = 0x06, OP_SET_NEXT = 0x0d, OP_KEY = 0x0e, OP_TRY = 0x0f, OP_END = 0x10, OP_GOTO = 0x11,
-            OP_NATIVE = 0x13, OP_CALL = 0x14, OP_KEY_IS = 0x16, OP_TRY_ON = 0x27, OP_BY_DIR = 0x28, OP_COUNT_SET = 0x2c, OP_COUNT_IS = 0x30,
-            OP_IF = 0x32, OP_IF_NOT = 0x33 };
+            OP_NATIVE = 0x13, OP_CALL = 0x14, OP_KEY_IS = 0x16, OP_TRY_ON = 0x27, OP_BY_DIR = 0x28, OP_IF = 0x32, OP_IF_NOT = 0x33 };
+// The cut (a link of a key's chain given up once it reaches another row's move: none of its owner's later choices takes
+// the input, the next link does): a flag, bit 31 of the block's +1208 word (the inputs' flags: the programs set only
+// bit 4 (op 22), the game's code tests bits 0-4 and clears the word at a round's start; nothing reads bit 31 or the
+// word whole), set and tested by native code here, called by op 14 (the interpreter's callx, as 13's inline code; the
+// interpreter runs code in this free place, as the bookkeeping's stub). Never set outside a chain: each link clears it
+// first and the last link's failure clears it on its way out. Until 0018 it was the block's +69e count (ops 2c / 30),
+// Kage's: his half-circles' strings count with it (c= c++ c>=1)
+constexpr u32 CUT_FLAGS = 0x1208, CUT_BIT = 31;
+constexpr u32 I960_LD_R3 = 0x901df400, I960_ST_R3 = 0x921df400;          // (ld / st r3 <-> disp(g7), the displacement next)
+constexpr u32 I960_SETBIT = 0x5818c980 | CUT_BIT, I960_CLRBIT = 0x5818ce00 | CUT_BIT;   // (setbit / clrbit 31,r3,r3)
+constexpr u32 I960_BBC = 0x30000000 | CUT_BIT << 19 | 3 << 14 | 1 << 13;   // (bbc 31,r3,+disp)
+constexpr u32 I960_LDA_G4 = 0x8ca03000, I960_RET = 0x0a000000;          // (lda ADDR,g4 with the address next; ret)
 // Each command's move's row (the moves' table's numbers: the whole game's, so one table): from vf2moves' probe of every
 // input in every situation on each fighter (and the moves' records: a grab's has 05 at +15 and its partner's move at
 // +16, an attack on a fighter down 0d). A move not here is every row's (the game's own common ones)
@@ -327,6 +338,9 @@ public:
 	int hide_side = -1;
 	bool customizing() const { return custom_on[0] || custom_on[1] || preview; }   // (Customize's part in the save states)
 	bool custom_built[2] = { false, false };   // (this VS screen's: the player's look made)
+	// (picked at this select: the select's object said picking (bit 1) since its first frame; a winner held through a
+	// challenger's select isn't, so a look put on or changed since their pick waits for their next pick, as VF4's)
+	bool picked[2] = { false, false };
 	u32 rng = 0;
 	bool picking[2] = { false, false };
 	int cpu_made[2] = { -1, -1 };   // (the fighter number each side's computer opponent was made random on)
@@ -436,6 +450,9 @@ public:
 	// (a plan by rows: its commands' dispatch at cmds (up to end), its programs in the side's MOVES_AT place; the dispatch's end)
 	u32 rows_dispatch(const plan &p, int side, u32 cmds, u32 end);
 	u32 copy_program(u32 entry, u32 keep, std::map<u32, u32> &at, u32 &w, u32 end, const std::set<u32> &resumes);
+	struct cut_code { u32 clear = 0, cut = 0, check = 0, fail = 0, last = 0; };   // (a side's: the cut's routines, a failing op, the last link's way out)
+	cut_code cut_at;   // (the side rows_dispatch is making)
+	cut_code put_cut_code(u32 &w);
 	const std::set<u32> &resumes_of(int fighter);   // (every choice point's address in a fighter's programs: where failures resume)
 	std::map<int, std::set<u32>> resume_sets;
 	u32 moves_used[2] = {};   // (each side's MOVES_AT bytes the last rows_dispatch wrote)
@@ -449,6 +466,7 @@ public:
 	// player's fighter as made (its place, the colours' draw before it: a save state's, made again from them)
 	bool seeded = false;
 	u32 draw_rng = 0;
+	u32 named_clock = 0;   // (Random's draw from the clock, offline: this board's, never a static another board's thread writes too)
 	struct made_key { u32 place = 0, colour = 0; u32 look[fighter_look::WORDS] = {}; bool operator==(const made_key &) const = default; } made[2];
 	u32 next_colour(u32 n);
 	void colours(u32 n, int giver);   // (colour number n: the giver's colours, recoloured)
@@ -905,6 +923,7 @@ void random_fighters::off()
 	for (int &h : hair_hue) h = -1;
 	for (bool &c : custom) c = false;
 	custom_built[0] = custom_built[1] = false;
+	picked[0] = picked[1] = false;
 	build_stop();
 	picking[0] = picking[1] = false;
 	cpu_made[0] = cpu_made[1] = -1;
@@ -1011,7 +1030,7 @@ u32 random_fighters::copy_program(u32 entry, u32 keep, std::map<u32, u32> &at, u
 	for (size_t i = 0; i < order.size(); i++) {
 		const u32 a = order[i];
 		next_at[a] = n;
-		if (resumes.count(a)) n += 2;   // (30 00: the link not cut)
+		if (resumes.count(a)) n += 5;   // (14 check: on only if the link isn't cut)
 		n += size_of(a);
 		if (runs_on(a) && (i + 1 == order.size() || order[i + 1] != a + len_of(a))) n += 5;
 	}
@@ -1023,11 +1042,11 @@ u32 random_fighters::copy_program(u32 entry, u32 keep, std::map<u32, u32> &at, u
 		const int op = op_at(a);
 		const u32 len = len_of(a);
 		u32 out = to;
-		if (resumes.count(a)) { put8(out, OP_COUNT_IS); put8(out + 1, 0); out += 2; }
+		if (resumes.count(a)) { put8(out, OP_CALL); put32(out + 1, cut_at.check); out += 5; }
 		if (op == OP_MOVE || op == OP_MOVE6) {
 			const int row = row_of_move(rd0_16(a + 1));
-			if (row >= 0 && !(keep >> row & 1)) {   // (another row's: the link cut (the count 1), then failed: a key never pressed)
-				put8(out, OP_COUNT_SET); put8(out + 1, 1); put8(out + 2, OP_KEY_IS); put8(out + 3, 0xff); put8(out + 4, 0xff);
+			if (row >= 0 && !(keep >> row & 1)) {   // (another row's: the link cut, then failed; 14 cut, its 5 bytes the move's)
+				put8(out, OP_CALL); put32(out + 1, cut_at.cut);
 				continue;
 			}
 		}
@@ -1052,6 +1071,29 @@ u32 random_fighters::copy_program(u32 entry, u32 keep, std::map<u32, u32> &at, u
 	}
 	w = n;
 	return at[entry];
+}
+
+// The cut's native code at w (word aligned), and the ops it fails to: clear (the flag 0), cut (the flag 1, then on at the
+// failing op), check (on at the failing op if the flag's 1), a failing op (16 ffff: a key never pressed), and the
+// last link's way out (14 clear, the failing op)
+random_fighters::cut_code random_fighters::put_cut_code(u32 &w)
+{
+	cut_code c;
+	w = (w + 3) & ~3u;
+	auto op = [&](u32 v) { put32(w, v); w += 4; };
+	c.fail = w + 0x50;
+	c.clear = w;
+	op(I960_LD_R3); op(CUT_FLAGS); op(I960_CLRBIT); op(I960_ST_R3); op(CUT_FLAGS); op(I960_RET);
+	c.cut = w;
+	op(I960_LD_R3); op(CUT_FLAGS); op(I960_SETBIT); op(I960_ST_R3); op(CUT_FLAGS); op(I960_LDA_G4); op(c.fail); op(I960_RET);
+	c.check = w;
+	op(I960_LD_R3); op(CUT_FLAGS); op(I960_BBC | 0x0c); op(I960_LDA_G4); op(c.fail); op(I960_RET);   // (bbc to the ret: 3 words on)
+	while (w < c.fail) op(0);
+	put8(w, OP_KEY_IS); put8(w + 1, 0xff); put8(w + 2, 0xff); w += 3;
+	c.last = w;
+	put8(w, OP_CALL); put32(w + 1, c.clear); put8(w + 5, OP_KEY_IS); put8(w + 6, 0xff); put8(w + 7, 0xff); w += 8;
+	if (m.m_rec) m.m_rec->code_changed(c.clear, c.fail - c.clear);
+	return c;
 }
 
 // A look's commands by rows: every key any of its rows' owners has, each to a chain over the rows, most particular first
@@ -1080,6 +1122,7 @@ u32 random_fighters::rows_dispatch(const plan &p, int side, u32 cmds, u32 end)
 	u32 w = MOVES_AT + MOVES_SIZE * u32(side);
 	const u32 w_end = w + MOVES_SIZE;
 	for (u32 a = w; a < w + moves_used[side & 1]; a++) put8(a, 0);   // (the side's last made: gone, so a side's bytes are its look's alone)
+	if (!one) cut_at = put_cut_code(w);
 	std::map<std::pair<int, u32>, std::map<u32, u32>> copies;
 	u32 d = cmds;
 	for (const u16 k : keys) {
@@ -1101,12 +1144,12 @@ u32 random_fighters::rows_dispatch(const plan &p, int side, u32 cmds, u32 end)
 				entries.push_back(c ? c : e);
 			}
 			if (entries.size() == 1) to = entries[0];
-			else if (entries.size() > 1 && w + 12 * u32(entries.size()) <= w_end) {
-				to = w;   // (each link: the cut cleared (the count 0), on failure the next one from the same input; the last's, the key's)
+			else if (entries.size() > 1 && w + 15 * u32(entries.size()) <= w_end) {
+				to = w;   // (each link: the cut cleared, on failure the next one from the same input; the last's, the cut cleared and failed)
 				for (size_t i = 0; i < entries.size(); i++) {
 					const bool last = i + 1 == entries.size();
-					put8(w, OP_COUNT_SET); put8(w + 1, 0); w += 2;
-					if (!last) { put8(w, OP_TRY); put32(w + 1, w + 10); w += 5; }
+					put8(w, OP_CALL); put32(w + 1, cut_at.clear); w += 5;
+					put8(w, OP_TRY); put32(w + 1, last ? cut_at.last : w + 10); w += 5;
 					put8(w, OP_GOTO); put32(w + 1, entries[i]); w += 5;
 				}
 			}
@@ -1244,6 +1287,7 @@ u32 random_fighters::next_colour(u32 n)
 	if (!x && seeded) x = 1;
 	if (!x && getenv("VF2_COLOUR_SEED")) x = u32(atoi(getenv("VF2_COLOUR_SEED")));   // TESTONLY
 	if (!x) x = u32(std::chrono::steady_clock::now().time_since_epoch().count()) * 2654435761u ^ 0x85ebca6bu;
+	if (!x) x = 1;   // (an xorshift's one state it never leaves: never from the clock either, nor a state's 0)
 	x ^= x << 13; x ^= x >> 17; x ^= x << 5;
 	return n ? x % n : 0;
 }
@@ -1784,8 +1828,8 @@ u32 random_fighters::random_named()
 {
 	m.random_fighter_names();
 	if (entries.empty()) return 1;
-	static u32 clock = u32(std::chrono::steady_clock::now().time_since_epoch().count()) ^ 0x9e3779b9u;
-	u32 &x = seeded ? draw_rng : clock;   // (online: the match's seed's)
+	if (!named_clock) named_clock = u32(std::chrono::steady_clock::now().time_since_epoch().count()) ^ 0x9e3779b9u;
+	u32 &x = seeded ? draw_rng : named_clock;   // (online: the match's seed's; else the board's own: the preview's board runs on its own thread)
 	if (!x) x = 1;
 	x ^= x << 13; x ^= x >> 17; x ^= x << 5;
 	return 1 + x % u32(entries.size());   // (the whole book's)
@@ -1800,7 +1844,7 @@ void random_fighters::frame()
 	auto rd_ram = [&](u32 o) { u32 v; memcpy(&v, &ram[o], 4); return v; };
 	auto block = [&](int pl) -> int { const u32 b = rd_ram(0x804 + 4 * u32(pl)); return b >= 0x500000 && b - 0x500000 + 0x800 < ram.size() ? int(b - 0x500000) : -1; };   // (all of the block this reads and writes, to +76c: a pointer near RAM's end, a snapshot's RAM, wrote past it)
 	const u8 game = ram[0x2b];
-	if (game == 7 && !from_select) select_at = u32(m.m_frame_number);   // (a select's first frame: select_inputs' pace from the next)
+	if (game == 7 && !from_select) { select_at = u32(m.m_frame_number); picked[0] = picked[1] = false; }   // (a select's first frame: select_inputs' pace from the next)
 	// (the select's objects, player 1's at [50083c], player 2's at [500840]: +4 the side, the first word's bit 31
 	// on, 3 in (kept after the select), 1 picking (clear once picked))
 	for (int pl = 0; pl < 2; pl++) {
@@ -1809,6 +1853,7 @@ void random_fighters::frame()
 		const u32 flags = there ? rd_ram(o - 0x500000) : 0;
 		const bool in = (flags >> 31) && (flags & 8), now_picking = in && (flags & 2);
 		if (game == 7) at_select[pl] = (flags & 8) != 0;   // (bit 31 goes on the select's last frame, 3 stays)
+		if (there && (flags & 2)) picked[pl] = true;
 		if (!mode[pl]) { picking[pl] = false; custom_frame(pl, game, flags); continue; }
 		const int carrier = 11 + pl;
 		if (now_picking && !picking[pl]) { build(carrier, make_plan(seed_for(pl)), pl); }
@@ -1941,7 +1986,7 @@ void random_fighters::custom_frame(int pl, int game, u32 flags)
 	auto &ram = m.m_workram;
 	const bool last = game == 7 && (flags & 8) && !(flags >> 31), vs = game == 8 || (game == 9 && from_select);
 	if (!last && !vs) { custom_built[pl] = false; return; }
-	if (!custom_on[pl] || !from_select || !at_select[pl]) return;
+	if (!custom_on[pl] || !from_select || !at_select[pl] || !picked[pl]) return;   // (a winner held through a challenger's select: as at their pick)
 	u32 b;
 	memcpy(&b, &ram[0x804 + 4 * u32(pl)], 4);
 	if (b < 0x500000 || b - 0x500000 + 0x800 >= ram.size()) return;
@@ -2452,6 +2497,17 @@ std::string model2a::random_fighter_name(int pl)
 	return m_random_hud[pl];
 }
 
+std::string model2a::random_made_look(int side)   // TESTONLY
+{
+	if (!m_random || side < 0 || side > 1) return "-";
+	const auto &k = m_random->made[side];
+	if (!k.look[0]) return k.place ? "place " + std::to_string(k.place) : "-";
+	std::string out;
+	char b[12];
+	for (int i = 1; i < fighter_look::WORDS; i++) { snprintf(b, sizeof b, "%x.", k.look[i]); out += b; }
+	return out;
+}
+
 std::string model2a::random_fighter_makeup(const std::string &name)
 {
 	const auto &all = random_fighter_names();
@@ -2754,7 +2810,7 @@ struct random_host_state {   // (u32s only: no padding in a state)
 // none) and each player's look worn by each fighter
 constexpr u32 CUSTOM_TAG = 0x55433256;   // "V2CU"
 struct custom_host_state {
-	u32 tag, custom[N_RECORDS], custom_built[2], made_look[2][fighter_look::WORDS], looks[2][13][fighter_look::WORDS];
+	u32 tag, custom[N_RECORDS], custom_built[2], made_look[2][fighter_look::WORDS], looks[2][13][fighter_look::WORDS], picked[2];
 };
 }
 
@@ -2781,6 +2837,7 @@ void random_fighters::save(m2::StateWriter &io)
 	for (int f = 0; f < N_RECORDS; f++) c.custom[f] = custom[f];
 	for (int i = 0; i < 2; i++) {
 		c.custom_built[i] = custom_built[i];
+		c.picked[i] = picked[i];
 		memcpy(c.made_look[i], made[i].look, sizeof made[i].look);
 		for (int b = 0; b < 13; b++) fighter_look::to_words(looks[i][b], b, 0, c.looks[i][b]);
 	}
@@ -2806,9 +2863,14 @@ void random_fighters::load(m2::StateReader &io)
 			good = good && h.mode[i] <= 2 && h.picking[i] <= 1 && h.at_select[i] <= 1 && h.fighting[i] <= 1 && h.tex_applied[i] <= 1 && h.tex_busy[i] <= 1 &&
 			       (h.cpu_made[i] == ~0u || h.cpu_made[i] < u32(N_RECORDS)) && (h.tex_fighter[i] == ~0u || h.tex_fighter[i] < u32(N_RECORDS));
 		for (int f = 0; f < N_RECORDS; f++) good = good && (h.hair_hue[f] == ~0u || h.hair_hue[f] < 1000) && int(h.head_of[f]) >= -1 && int(h.head_of[f]) < 64;
+		for (int i = 0; i < 2; i++) {   // (a side's head's texture set: none, or one of the cast's records' own; its fighter's place a book's or none)
+			bool set = h.tex_head_set[i] == 0;
+			for (int c = 0; c < N_RECORDS && !set; c++) set = h.tex_head_set[i] == rd0(record(c) + 0x30);
+			good = good && set && h.made[i][0] <= u32(entries.size());
+		}
 		for (int f = 0; f < N_RECORDS && with_custom; f++) good = good && c.custom[f] <= 1;
 		for (int i = 0; i < 2 && with_custom; i++) {
-			good = good && c.custom_built[i] <= 1;
+			good = good && c.custom_built[i] <= 1 && c.picked[i] <= 1;
 			fighter_look::Look l;
 			int base, costume;
 			if (c.made_look[i][0]) good = good && fighter_look::from_words(c.made_look[i], fighter_look::VF2, l, base, costume) && base < 11;
@@ -2843,6 +2905,7 @@ void random_fighters::load(m2::StateReader &io)
 	for (int f = 0; f < N_RECORDS; f++) { head_of[f] = int(h.head_of[f]); hair_hue[f] = int(h.hair_hue[f]); custom[f] = with_custom && c.custom[f]; }
 	for (int i = 0; i < 2; i++) {
 		custom_built[i] = with_custom && c.custom_built[i];
+		picked[i] = with_custom && c.picked[i];
 		int base, costume;
 		if (with_custom) for (int b = 0; b < 13; b++) fighter_look::from_words(c.looks[i][b], fighter_look::VF2, looks[i][b], base, costume);
 	}

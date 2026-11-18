@@ -142,25 +142,33 @@ inline bool from_words(const uint32_t w[WORDS], const game_cast &g, Look &l, int
 	if (w[0] != 0x4c4f4f4bu) return false;
 	int k = 1;
 	auto sv = [&] { return int32_t(w[k++]); };
-	auto rec = [&](int32_t v) { return v == OWN || (v >= 0 && v < g.records); };
+	// (each as a look the game makes has them: a record of the cast's (a costume it has), a fighter number of the cast's,
+	// a row's or a moveset's fighter one whose moves are offered: a save state's or a watcher's snapshot's words can be
+	// anything, and these index the game's tables)
+	auto rec = [&](int32_t v) { const int i = g.index_of(v); return v == OWN || (i >= 0 && g.record_of(i, g.costume_of(v)) == v); };
+	auto number = [&](int32_t v) { return v == OWN || (v >= 0 && v < g.per_costume && g.index_of(v) >= 0); };
+	auto mover = [&](int32_t v) { return v == OWN || (number(v) && g.cast[g.index_of(v)].moves); };
 	base = sv(); costume = sv();
 	if (base < 0 || base >= g.per_costume || costume < 0 || costume > 1) return false;
 	Look o;
 	for (int8_t &p : o.part) { const int32_t v = sv(); if (!rec(v)) return false; p = int8_t(v); }
 	o.moves = uint8_t(w[k++]);
-	for (int8_t &t : o.three) { const int32_t v = sv(); if (!rec(v)) return false; t = int8_t(v); }
+	for (int8_t &t : o.three) { const int32_t v = sv(); if (!mover(v)) return false; t = int8_t(v); }
 	const uint32_t gr = w[k++];
 	for (int i = 0; i < MOVE_GROUPS; i++) o.group[i] = uint8_t(gr >> (2 * i) & 3);
 	const uint32_t rw = w[k++];
-	for (int i = 0; i < ROWS; i++) { const uint32_t v = rw >> (4 * i) & 15; if (v != 15 && v >= uint32_t(g.per_costume)) return false; o.row[i] = v == 15 ? OWN : int8_t(v); }
-	for (int8_t *x : { &o.stance, &o.voice, &o.pose, &o.size }) { const int32_t v = sv(); if (!rec(v)) return false; *x = int8_t(v); }
+	for (int i = 0; i < ROWS; i++) { const uint32_t v = rw >> (4 * i) & 15; if (v != 15 && !mover(int32_t(v))) return false; o.row[i] = v == 15 ? OWN : int8_t(v); }
+	{ const int32_t v = sv(); if (!rec(v)) return false; o.stance = int8_t(v); }
+	{ const int32_t v = sv(); if (!number(v)) return false; o.voice = int8_t(v); }
+	{ const int32_t v = sv(); if (!number(v)) return false; o.pose = int8_t(v); }
+	{ const int32_t v = sv(); if (!rec(v)) return false; o.size = int8_t(v); }
 	const uint32_t fl = w[k++];
 	o.fit = fl & 1; o.random = fl >> 1 & 1;
 	{ const int32_t v = sv(); if (!rec(v)) return false; o.outfit = int8_t(v); }
 	o.skin = w[k++]; o.main = w[k++];
 	o.detail = int16_t(sv()); o.hair = int16_t(sv());
 	if (o.moves > MOVES_ROWS || o.detail < -1 || o.detail >= HUES || o.hair < -1 || o.hair >= HUES || (o.skin && o.skin >> 24 != 1) ||
-	    (o.main && o.main >> 24 != 1) || (fl >> 2))
+	    (o.main && o.main >> 24 != 1) || (fl >> 2) || (gr >> (2 * MOVE_GROUPS)))
 		return false;
 	l = o;
 	return true;

@@ -456,6 +456,7 @@ public:
 	// for them at once: who they got is a surprise as the fight comes in. A player picking as ever there, it shows
 	bool random_select_hidden() const;
 	std::string random_fighter_name(int pl);   // (a player's fighter's now, "" none: the energy bar's)
+	std::string random_made_look(int side);    // TESTONLY: the look a side's carrier was last made with (its words, hex; "-" none)
 	// What a name's fighter is made of, by whose: "head|body|arms|legs|moves (move groups)|voice" ("" none)
 	std::string random_fighter_makeup(const std::string &name);
 	// The book in its order: each name's recipe as the recipe spec's table has it ("name leader second third head

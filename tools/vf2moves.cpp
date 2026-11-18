@@ -163,7 +163,12 @@ int probe(model2a &m, int fighter, const char *out, const std::string &spec = ""
 	std::map<std::string, std::vector<uint8_t>> sit;
 	m.save_state(sit["far"]);
 	// close: walked in to throw range
-	for (int k = 0; k < 400 && r.f(0, 0x5f4) > 0.95f; k++) { r.held[1] = right() ? R : L; r.step(); }
+	const bool walk_log = getenv("VF2MOVES_WALK") != nullptr;   // TESTONLY (the walk in's distance and states)
+	for (int k = 0; k < 400 && r.f(0, 0x5f4) > 0.95f; k++) {
+		r.held[1] = right() ? R : L;
+		r.step();
+		if (walk_log && k % 25 == 0) fprintf(stderr, "walk %d: dist %.3f p1 19c %08x x %.3f p2 x %.3f\n", k, r.f(0, 0x5f4), r.w(0, 0x19c), r.f(0, 0x18), r.f(1, 0x18));
+	}
 	r.held[1] = 0;
 	r.frames(20);
 	fprintf(o, "# fighter %d close at %.3f\n", fighter, r.f(0, 0x5f4));
@@ -181,33 +186,82 @@ int probe(model2a &m, int fighter, const char *out, const std::string &spec = ""
 	m.load_state(sit["stand"].data(), sit["stand"].size());
 	{ const bool rt = right(); r.press(1, rt ? L : R, 2); r.frames(2); r.press(1, rt ? L : R, 2); r.frames(3); }
 	m.save_state(sit["backdash"]);
-	// the opponent down: player 1's P+G from close (a throw for most), then until player 1 stands and the opponent lies
-	m.load_state(sit["stand"].data(), sit["stand"].size());
-	r.press(1, P | G, 4);
-	int down_at = -1;
-	for (int k = 0; k < 240; k++) {
-		r.step();
-		const u32 s1 = r.w(0, 0x19c), s2 = r.w(1, 0x19c);
-		if (k > 20 && (s1 & 0xffff) == 0 && (s1 >> 24) == 1 && (s2 >> 24) != 1 && (s2 >> 24) != 2) { down_at = k; break; }
+	// the opponent down: player 1's P+G from close (a throw for most), then until player 1 stands and the opponent lies;
+	// else (Kage, Jeffry: no throw from where they stop, or one that ends late) each of a list of knockdowns from close
+	// and from far, the first that leaves the opponent lying (19c's state 0d) and player 1 standing
+	auto knock = [&](const std::vector<uint8_t> &from, const char *what, uint8_t dir, uint8_t bt) -> int {
+		m.load_state(from.data(), from.size());
+		const bool rt = right();
+		const uint8_t d = uint8_t((dir & 0x40 ? (rt ? R : L) : 0) | (dir & 0x80 ? (rt ? L : R) : 0) | (dir & (D | U)));
+		if (d) { r.held[1] = d; r.frames(2); }
+		r.held[1] = uint8_t(d | bt); r.frames(4); r.held[1] = 0;
+		for (int k = 0; k < 300; k++) {
+			r.step();
+			const u32 s1 = r.w(0, 0x19c), s2 = r.w(1, 0x19c);
+			if (k > 20 && (s1 & 0xffff) == 0 && (s1 >> 24) == 1 && (s2 >> 24) == 0x0d) {
+				fprintf(o, "# oppdown by %s after %d: p2 19c %08x dist %.3f\n", what, k, s2, r.f(0, 0x5f4));
+				return k;
+			}
+		}
+		return -1;
+	};
+	struct knockdown { const char *name; uint8_t dir, bt; bool far; };
+	static const knockdown KNOCKS[] = { { "close P+G", 0, P | G, false }, { "close f+P+G", 0x40, P | G, false }, { "close b+P+G", 0x80, P | G, false },
+		{ "close d+K", D, K, false }, { "close K+G", 0, K | G, false }, { "close f+K", 0x40, K, false }, { "close ub+K", U | 0x80, K, false },
+		{ "close K", 0, K, false }, { "close d+K+G", D, K | G, false }, { "close f+P+K", 0x40, P | K, false },
+		{ "far f+K", 0x40, K, true }, { "far K+G", 0, K | G, true }, { "far d+K", D, K, true } };   // (sweeps and kicks: another way down)
+	// (two knockdowns, each a way to lie (face up or down, head or feet toward), each as it ends, as close as a walk
+	// gets, and a step back)
+	int downs = 0;
+	for (const knockdown &kd : KNOCKS) {
+		if (downs == 2) break;
+		if (downs == 1 && kd.bt == (P | G)) continue;   // (the second another way down than a throw)
+		if (knock(kd.far ? sit["far"] : sit["stand"], kd.name, kd.dir, kd.bt) < 0) continue;
+		const std::string n = downs ? "oppdown2" : "oppdown";
+		downs++;
+		m.save_state(sit[n]);
+		const std::vector<uint8_t> od = sit[n];
+		int walk = 0;   // (walked in until close, or till they'd get up: then again, 12 frames less)
+		for (; walk < 120 && r.f(0, 0x5f4) > 0.9f && (r.w(1, 0x19c) >> 24) == 0x0d; walk++) { r.held[1] = right() ? R : L; r.step(); }
+		if ((r.w(1, 0x19c) >> 24) != 0x0d) {
+			m.load_state(od.data(), od.size());
+			for (int k = 0; k < walk - 12; k++) { r.held[1] = right() ? R : L; r.step(); }
+		}
+		r.held[1] = 0; r.frames(4);
+		if ((r.w(1, 0x19c) >> 24) == 0x0d) { m.save_state(sit[n + "_near"]); fprintf(o, "# %s_near dist %.3f\n", n.c_str(), r.f(0, 0x5f4)); }
+		m.load_state(od.data(), od.size());
+		{ const bool rt = right(); r.held[1] = rt ? L : R; r.frames(12); r.held[1] = 0; r.frames(4); }
+		if ((r.w(1, 0x19c) >> 24) == 0x0d) { m.save_state(sit[n + "_back"]); fprintf(o, "# %s_back dist %.3f\n", n.c_str(), r.f(0, 0x5f4)); }
 	}
-	fprintf(o, "# oppdown at %d: p2 19c %08x 1a4 %08x dist %.3f\n", down_at, r.w(1, 0x19c), r.w(1, 0x1a4), r.f(0, 0x5f4));
-	if (down_at >= 0) m.save_state(sit["oppdown"]);
-	// player 1 down (Lion's P+G from close: a throw), for the moves from the ground: until player 1 lies
-	m.load_state(sit["stand"].data(), sit["stand"].size());
-	r.press(2, P | G, 4);
+	if (!downs) fprintf(o, "# oppdown: none of the knockdowns\n");
+	// player 1 down (Lion's P+G from close: a throw; else his K+G, d+K, f+K from close or far), for the moves from the
+	// ground: until player 1 lies
+	struct by2 { uint8_t dir, bt; bool far; };
+	static const by2 LION[] = { { 0, P | G, false }, { 0, K | G, false }, { D, K, false }, { 0x40, K, false }, { 0, K | G, true }, { 0x40, K, true } };
 	int lying_at = -1;
-	for (int k = 0; k < 240; k++) {
-		r.step();
-		const u32 s1 = r.w(0, 0x19c);
-		if (k > 20 && (s1 >> 24) == 0x0d) { lying_at = k; break; }
+	for (const by2 &t : LION) {
+		const std::vector<uint8_t> &from = t.far ? sit["far"] : sit["stand"];
+		m.load_state(from.data(), from.size());
+		const bool rt2 = !right();   // (player 2's forward: toward player 1)
+		const uint8_t d = uint8_t((t.dir & 0x40 ? (rt2 ? R : L) : 0) | (t.dir & D));
+		if (d) { r.held[2] = d; r.frames(2); }
+		r.held[2] = uint8_t(d | t.bt); r.frames(4); r.held[2] = 0;
+		for (int k = 0; k < 300; k++) {
+			r.step();
+			const u32 s1 = r.w(0, 0x19c);
+			if (k > 20 && (s1 >> 24) == 0x0d) { lying_at = k; break; }
+		}
+		if (lying_at >= 0) break;
 	}
 	fprintf(o, "# lying at %d: p1 19c %08x\n", lying_at, r.w(0, 0x19c));
 	if (lying_at >= 0) m.save_state(sit["lying"]);
 	const std::vector<input> in = inputs();
 	for (const auto &[sname, st] : sit) {
 		for (const input &i : in) {
-			if (sname != "stand" && sname != "far" && i.name.find(',') != std::string::npos) continue;   // (motions standing alone)
-			if (sname == "dash" || sname == "backdash" || sname == "far") continue;   // (dashes' moves are motions: f,f / b,b)
+			if (sname != "stand" && i.name.find(',') != std::string::npos) continue;   // (motions standing close alone)
+			if (sname == "dash" || sname == "backdash") continue;   // (dashes' moves are motions: f,f / b,b)
+			if (sname == "far" && i.name.find(',') != std::string::npos) continue;   // (from far: the single inputs; its motions are the dashes')
+			if (const char *only = getenv("VF2MOVES_SITS"); only && ("," + std::string(only) + ",").find("," + sname + ",") == std::string::npos) continue;   // TESTONLY
 			m.load_state(st.data(), st.size());
 			const bool rt = right();
 			const u32 was1 = r.w(0, 0x19c) & 0xffff, was2 = r.w(1, 0x19c) & 0xffff;

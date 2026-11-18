@@ -10,6 +10,7 @@
 #include "model2a.h"
 #include "parallel.h"
 #include <zlib.h>
+#include <atomic>
 #include <chrono>
 #include <random>
 
@@ -410,7 +411,7 @@ void model2a::fight_cheats(int infinite, bool one_hit, bool no_time, int ring, i
 	const bool on = m_workram[0x30] == 9;   // (the round on, or starting this frame: its clock running)
 	const u32 fighter[2] = { rd32(0x500804), rd32(0x500808) };
 	const bool ok = at(fighter[0], 0x1b0) && at(fighter[1], 0x1b0);
-	static int told = 0;   // (log.txt: what the cheats found, once each way)
+	static std::atomic<int> told{ 0 };   // (log.txt: what the cheats found, once each way; atomic: a preview's board runs on its own thread)
 	if (told < 2 && (ok ? told == 1 || told == 0 : told == 0)) {
 		fprintf(stderr, "cheats: fighters at %06x %06x%s, energy %d %d of %d, clock %d, ring %.2f\n", fighter[0], fighter[1],
 				ok ? "" : " (not set yet)", ok ? rd16(fighter[0] + 0x1ac) : 0, ok ? rd16(fighter[1] + 0x1ac) : 0, rd16(0x5000a0),
