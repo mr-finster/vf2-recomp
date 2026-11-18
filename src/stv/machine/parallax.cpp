@@ -18,12 +18,13 @@
 //
 // Both games are timing-sensitive: a change of a few cycles in a CPU's work per frame changes what the game does
 // next (VF Kids' computer opponent, VF Remix's buffers), so nothing here adds or removes a cycle. The arithmetic is
-// done by the host at each frame update, on the VDP2 registers the game has just set and before the frame is drawn:
-// the game's yaw term is swapped for a running sum that adds (previous yaw - yaw) times K at each step, K being the
-// map pixels per unit of angle for a backdrop at infinity: focal length (output dots per radian) times zoom (map
-// pixels per dot) times 2 pi / 65536. A step of 2048 units or more (11.25 degrees: a camera cut) restarts the sum
-// from the game's own value, so after each cut the panorama is where the game put it. VF Remix's halfway easing is
-// left out (at the new rate it would let the scenery trail the floor); VF Kids' travel and zoom terms are kept.
+// done by the host at each frame update, on the VDP2 registers the game has just set and before the frame is drawn.
+// K is the map pixels per unit of angle for a backdrop at infinity: focal length (output dots per radian) times zoom
+// (map pixels per dot) times 2 pi / 65536. VF Kids: the game's yaw term is swapped for a running sum that adds
+// (previous yaw - yaw) times K at each step; a step of 2048 units or more (11.25 degrees: a camera cut) restarts the
+// sum from the game's own value, so after each cut the panorama is where the game put it; its travel and zoom terms
+// are kept. VF Remix: ours eases towards the yaw's sum times K as the game eases its own scroll, and a cut-sized step
+// puts our panorama where the game puts its own only at a camera cut the floor makes too (vfremix, below).
 // The game's RAM is left as it was, except one long VF Kids never uses (below).
 #include "parallax.h"
 #include <algorithm>
@@ -238,18 +239,56 @@ std::array<uint32_t, 24> floor_table(const board &b)
 // one unit per two output dots across, tilted by the camera's pitch): 1,709 output dots per radian, the median over
 // play (1,642-1,723). NBG1's zoom is a constant 0x74 / 256 = 0.453 map pixels per dot.
 //
-// No code is changed. At each frame update, when NBG1's scroll register holds what the game's routine last wrote
-// (0x060FF510), the host writes its own value there instead, from the yaw the routine took (the middle of the delay,
-// now at 0x0609EF20: one step newer than the oldest the game uses, since with the easing gone the oldest would trail
-// the floor by one 30 Hz step). The game's own variables are untouched.
+// No code is changed. At each frame update, when NBG1's scroll register holds what the game's routine wrote
+// (0x060FF510), or ours from before, the host writes its own value there instead. Ours eases towards a target as the
+// game's own scroll eases towards its own (half way at each 30 Hz step: here 1 - 1/sqrt(2) of the way at each frame
+// update), and the target turns K map pixels per unit of the camera's yaw (0x0609EF20, two frame updates back),
+// against the game's 1024 per turn. Measured over a fight (stvrun versus 0 31 with cheats, 6,500 frame updates), the
+// scenery then turns in step with the floor (its yaw: atan2(A, D) of rotation parameter table A).
+//
+// The first version took the yaw's steps (the same 0x0609EF20, at once) times K, without the easing. But the game's
+// yaw is where it aims the camera, not where the camera is: it moves in single 30 Hz steps of up to 11 degrees, and
+// sometimes out and back, which the floor and the 3D follow 1-7 frame updates later, in part, or not at all. At the
+// game's rate and with its easing that is a drift of a few map pixels. At ours, without it, the sky alone lurched by
+// 20-360 map pixels in one step, ahead of the floor (docs/parallax.md, "The lurches"). Easing the game's own scroll
+// times K / 1024 instead was tried: its target is in whole map pixels (yaw >> 6), so a slow turn moved in steps of
+// 4.75 of ours, and its own easing waits for its register copy, which comes several steps late when the game runs late.
+//
+// Cuts: the yaw stepping 2048 units or more at once (11.25 degrees: where the game's own scroll jumps to its target
+// too) puts ours where the game puts its own, at once, but only at a camera cut, when the floor's yaw also turns 2048
+// units or more at once within 8 frame updates; then the picture changes as a whole. A step of the yaw that big
+// which the floor doesn't make moves nothing.
 struct remix_state
 {
 	bool have = false;
-	uint16_t prev = 0;
-	int32_t sum = 0;
+	std::array<uint16_t, 3> yaw{};   // 0x0609EF20 one, two and three frame updates back
+	int64_t target = 0, sum = 0;     // ours (16.16, counted on past the map's repeat) and where it eases to
+	int32_t game = 0;                // the game's scroll (0x060FF510, 16.16) at the last frame update
+	std::array<int32_t, 4> was{};    // its last values before that (its register copy can come several steps late)
 	uint32_t ours = 0;               // what we last put in the register
-	int since = 0;                   // frame updates since then
+	int since = 0;                   // frame updates since the register last held the routine's value
+	bool floor_ok = false;
+	double floor_yaw = 0;            // the floor's yaw (angle units) at the last frame update
+	int floor_cut = 1000;            // frame updates since the floor's yaw last moved 2048 units or more at once
+	int pending = -1;                // frame updates since a cut-sized step of the yaw no floor cut has gone with yet (-1: none)
 };
+
+// The floor's yaw: RBG0's rotation parameter table A, the direction a screen line runs on the plane, atan2(A, D),
+// in the games' angle units (65,536 to a turn); false with RBG0 off
+bool floor_yaw(const board &b, double &yaw)
+{
+	auto R = [&](int o) { return b.vdp2_regs[size_t(o / 2)]; };
+	if (!(R(0x020) & 0x10)) return false;
+	const uint32_t ta = ((((uint32_t(R(0x0bc) & 7) << 16) | R(0x0be)) << 1) & ~0x80u);
+	auto v = [&](int j) {
+		const uint32_t a = (ta + uint32_t(j) * 4) & 0x7fffc;
+		return uint32_t(b.vdp2_vram[a]) << 24 | uint32_t(b.vdp2_vram[a + 1]) << 16 | uint32_t(b.vdp2_vram[a + 2]) << 8 | b.vdp2_vram[a + 3];
+	};
+	const double A = floor_view::sx(v(7), 0x000fffc0, 0x00080000, 0xfff00000), D = floor_view::sx(v(10), 0x000fffc0, 0x00080000, 0xfff00000);
+	if (A == 0 && D == 0) return false;
+	yaw = std::atan2(A, D) * 65536.0 / two_pi;
+	return true;
+}
 
 void vfremix(patch_set &s)
 {
@@ -258,32 +297,65 @@ void vfremix(patch_set &s)
 	auto st = std::make_shared<remix_state>();
 	s.each_frame.push_back([st, K](board &b) {
 		// only with the game's routine loaded (its 112 bytes, as the game has them)
-		if (crc32_of(b.wram_h.data() + 0x0282ac, 0x70) != 0x69550b61u) { st->have = false; return; }
-		const uint32_t reg = reg32(b, 0x080);
-		if (reg != rd32(b.wram_h, 0x060ff510))   // not the routine's
-		{
-			// Already ours: kept until the routine writes again. Or the master CPU's copy of its register table
-			// (0x20 bytes from 0x060763D0 to 0x25F80080, code at 0x0600A2D6; NBG1's scroll is 0 there), which the
-			// routine undoes at its next step: with board timing it comes every 2-5 frames in some fights. Ours goes
-			// back in, or the scenery jumps to scroll 0 for a frame. Only that copy's value, and only within 30 frame
-			// updates of our last write (half a second; past that the routine has stopped, as at a scene change):
-			// the game's other writes (a scroll of a pixel a frame early in attract, say) are left as the game made them.
-			if (st->have && ++st->since <= 30 && reg != st->ours && reg == rd32(b.wram_h, 0x060763d0)) set_reg32(b, 0x080, st->ours);
-			return;
-		}
-		st->since = 0;
+		if (crc32_of(b.wram_h.data() + 0x0282ac, 0x70) != 0x69550b61u) { st->have = false; st->pending = -1; st->floor_ok = false; return; }
+		// the floor's turn since the last frame update: a cut when 2048 units or more (11.25 degrees) at once
+		double fy = 0;
+		const bool fok = floor_yaw(b, fy);
+		double fd = fy - st->floor_yaw;
+		fd -= 65536.0 * std::floor((fd + 32768.0) / 65536.0);
+		if (fok && st->floor_ok && std::fabs(fd) >= 2048) st->floor_cut = 0;
+		else if (st->floor_cut < 1000) st->floor_cut++;
+		st->floor_ok = fok;
+		if (fok) st->floor_yaw = fy;
+		const int32_t game = int32_t(rd32(b.wram_h, 0x060ff510));
 		const uint16_t yaw = uint16_t(rd32(b.wram_h, 0x0609ef20));
-		const int16_t step = int16_t(uint16_t(st->prev - yaw));
-		st->prev = yaw;
-		if (!st->have || is_cut(step))
+		const uint32_t reg = reg32(b, 0x080);
+		if (!st->have)
 		{
+			if (reg != uint32_t(game)) return;   // (from the routine's first write)
 			st->have = true;
-			st->sum = -int32_t(uint32_t(yaw >> 6) << 16);   // the game's target
+			st->target = st->sum = st->game = game;
+			st->was.fill(game);
+			st->yaw.fill(yaw);
+			st->pending = -1;
 		}
-		else st->sum = int32_t(uint32_t(st->sum) + uint32_t(int32_t(step) * K));
-		// kept in -1024..0 pixels, the part of the map the game shows (the panorama repeats every 1024)
-		st->ours = uint32_t(st->sum) | 0xfc000000u;
-		set_reg32(b, 0x080, st->ours);
+		else
+		{
+			const int16_t step = int16_t(uint16_t(st->yaw[2] - st->yaw[1]));   // the yaw two frame updates back, as a turn
+			st->yaw = { yaw, st->yaw[0], st->yaw[1] };
+			if (game != st->game) { std::copy_backward(st->was.begin(), st->was.end() - 1, st->was.end()); st->was[0] = st->game; }
+			st->game = game;
+			const int64_t at_game = -int64_t(uint32_t(st->yaw[2] >> 6) << 16);   // where the game puts its scroll for that yaw
+			bool synced = false;
+			if (st->pending >= 0)   // a cut-sized step waiting for the floor's cut
+			{
+				if (st->floor_cut == 0) { st->target = st->sum = at_game; st->pending = -1; synced = true; }
+				else if (++st->pending > 8) st->pending = -1;   // the camera didn't make it: that step moves nothing
+			}
+			if (is_cut(step))
+			{
+				if (st->floor_cut <= 8) { st->target = st->sum = at_game; st->pending = -1; }   // with a camera cut just made
+				else st->pending = 0;                                                           // else wait for one
+			}
+			else if (!synced) st->target += int64_t(step) * K;
+			st->sum += ((st->target - st->sum) * 19195) / 65536;   // 1 - 1/sqrt(2) of the way (19195 / 65536)
+		}
+		// Ours goes into the register in place of the routine's value (this step's or one of the four before, when its
+		// copy came late) and of our own last one. Or of the master CPU's copy of its register table (0x20 bytes from
+		// 0x060763D0 to 0x25F80080, code at 0x0600A2D6; NBG1's scroll is 0 there), which the routine undoes at its next
+		// step: with board timing it comes every 2-5 frames in some fights; ours goes back in, or the scenery jumps to
+		// scroll 0 for a frame. That copy's value only within 30 frame updates of the routine's last value seen (half a
+		// second; past that the routine has stopped, as at a scene change). The game's other writes (a scroll of a
+		// pixel a frame early in attract, say) are left as the game made them.
+		const bool routine = reg == uint32_t(game) || std::find(st->was.begin(), st->was.end(), int32_t(reg)) != st->was.end();
+		if (routine) st->since = 0;
+		else if (st->since < 1000) st->since++;
+		if (routine || reg == st->ours || (st->since <= 30 && reg == rd32(b.wram_h, 0x060763d0)))
+		{
+			// kept in -1024..0 pixels, the part of the map the game shows (the panorama repeats every 1024)
+			st->ours = uint32_t(st->sum) | 0xfc000000u;
+			set_reg32(b, 0x080, st->ours);
+		}
 	});
 }
 
@@ -399,6 +471,9 @@ void add_log(patch_set &s)
 		auto fv = std::make_unique<floor_view>(b);
 		double h = 0;
 		const bool ok = *prev && floor_turn(**prev, *fv, h);
+		double M[6];
+		std::copy(fv->M, fv->M + 6, M);
+		const bool fok = fv->ok;
 		*prev = std::move(fv);
 		const std::array<uint32_t, 24> t = floor_table(b);
 		const bool moved = t != *table;
@@ -406,6 +481,16 @@ void add_log(patch_set &s)
 		char hs[32] = "-";
 		if (ok) std::snprintf(hs, sizeof hs, "%.3f", h);
 		std::fprintf(stderr, "PL %llu %08x %08x %s %d\n", (unsigned long long)b.frame, reg32(b, 0x070), reg32(b, 0x080), hs, int(moved));
+		// VF Remix: a second line, its yaw's three-step delay (0x0609EF04, EF18, EF20: longs, the angle in the low 16
+		// bits), the game's own eased scroll (0x060FF510, 16.16) and the floor's matrix (A-F, "-" when RBG0 is off)
+		if (b.which_game == game::vfremix)
+		{
+			std::fprintf(stderr, "PR %llu %08x %08x %08x %08x", (unsigned long long)b.frame, rd32(b.wram_h, 0x0609ef04),
+			             rd32(b.wram_h, 0x0609ef18), rd32(b.wram_h, 0x0609ef20), rd32(b.wram_h, 0x060ff510));
+			if (fok) for (double m : M) std::fprintf(stderr, " %.6f", m);
+			else std::fprintf(stderr, " -");
+			std::fprintf(stderr, "\n");
+		}
 	});
 }
 
