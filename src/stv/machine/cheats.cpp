@@ -86,12 +86,14 @@ places where(const board &b) { ram m{ b }; return b.which_game == game::vfkids ?
 
 bool in_fight(const board &b)
 {
+	if (b.which_game == game::diehard) return false;   // (VF Remix's and VF Kids' only)
 	ram m{ b };
 	return b.which_game == game::vfkids ? kids_fight(m) : remix_fight(m);
 }
 
 fight_view read_fight(const board &b)
 {
+	if (b.which_game == game::diehard) return fight_view{ false, { -1, -1 }, { 0, 0 }, 0, 0 };
 	ram m{ b };
 	const places p = where(b);
 	fight_view v{};
@@ -104,6 +106,7 @@ fight_view read_fight(const board &b)
 
 void fight_cheats(board &b, const cheat_options &o)
 {
+	if (b.which_game == game::diehard) return;
 	ram m{ b };
 	places p = where(b);
 	// the clock's start: whenever it goes up, a round has been set up (read only; kept even with No time limit off,

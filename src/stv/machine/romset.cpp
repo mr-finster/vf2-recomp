@@ -86,6 +86,16 @@ std::vector<part> cart_parts(game g)
 			{ "mpr17950.6", 0x5b1f981d, 0x400000, how::word_swap, 0x1400000, {} },
 			{ "mpr17945.1", 0x03ede188, 0x200000, how::word_swap, 0x1800000, {} },
 		};
+	if (g == game::diehard)
+		return {
+			// 1 MB on the odd bytes, then plain at 0x200000 and 0x300000 (the US set's program; Dynamite Deka's
+			// fpr19114.13, in the same zip, isn't used)
+			{ "fpr19119.13", 0xde5c4f7c, 0x100000, how::odd_byte, 0x0000001, { 0x0200000, 0x0300000 } },
+			{ "mpr19115.2", 0x6fe06a30, 0x400000, how::word_swap, 0x0400000, {} },
+			{ "mpr19116.3", 0xaf9e627b, 0x400000, how::word_swap, 0x0800000, {} },
+			{ "mpr19117.4", 0x74520ff1, 0x400000, how::word_swap, 0x0c00000, {} },
+			{ "mpr19118.5", 0x2c9702f0, 0x400000, how::word_swap, 0x1000000, {} },
+		};
 	return {
 		{ "fpr18914.13", 0xcd35730a, 0x100000, how::odd_byte, 0x0000001, { 0x0200000, 0x0300000 } },
 		{ "mpr18916.4", 0x4aae3ddb, 0x400000, how::word_swap, 0x0c00000, {} },
@@ -125,7 +135,8 @@ void place(std::vector<uint8_t> &dst, const std::vector<uint8_t> &src, uint32_t 
 result load(const std::string &folder, game g, const std::string &bios)
 {
 	result r;
-	const char *gzip = g == game::vfremix ? "vfremix.zip" : "vfkids.zip";
+	const std::string gzip_name = std::string(game_set_name(g)) + ".zip";
+	const char *gzip = gzip_name.c_str();
 	// every ROM by CRC, from both zips (the game zip may carry the BIOS too)
 	std::map<uint32_t, std::pair<std::vector<uint8_t> *, entry>> by_crc;
 	std::vector<uint8_t> zips[2];

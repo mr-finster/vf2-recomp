@@ -455,6 +455,8 @@ int board::voice_group() const
 		if (a0 == 0x3c40 + 17 * 0x20) return 0;                       // channel 17: the songs' streamed jingles
 		return sound_ram[a0] & 1;                                     // bit 0 set: the main board's channel
 	}
+	case game::diehard:
+		return -1;                                                    // not told apart yet: one mix, MAME's
 	}
 	return -1;
 }
@@ -708,8 +710,9 @@ void board::capture(frame_packet &p, uint64_t frame_updates)
 	p.vdp1_double_interlace = uint8_t(v1.fb_double_interlace());
 	p.vdp1_tvmr = v1.regs[0];
 	p.vdp1_fbcr = v1.regs[1];
-	// the game's stage (read only): VF Remix's byte 0x0609EA91 (docs/lighting.md), VF Kids' 0x060E0003 (parallax.cpp)
-	p.stage = wram_h[which_game == game::vfremix ? 0x9ea91 : 0xe0003];
+	// the game's stage (read only): VF Remix's byte 0x0609EA91 (docs/lighting.md), VF Kids' 0x060E0003 (parallax.cpp);
+	// none for Die Hard
+	p.stage = which_game == game::diehard ? 0 : wram_h[which_game == game::vfremix ? 0x9ea91 : 0xe0003];
 	p.vdp1 = std::move(v1.events);
 	v1.events.clear();
 }
@@ -738,9 +741,10 @@ bool board::load_nvram(const std::vector<uint8_t> &d)
 void board::rec_frame()
 {
 	sh2rec::Rec &r = *rec;
-	const bool kids = which_game == game::vfkids;
-	const uint32_t *game_map = kids ? sh2rec::map_vfkids : sh2rec::map_vfremix;
-	const size_t game_count = kids ? sh2rec::map_vfkids_count : sh2rec::map_vfremix_count;
+	// each game's map (src/sh2/stv_map.cpp): its program, and the BIOS's boot as it ran before that game
+	const bool kids = which_game == game::vfkids, dh = which_game == game::diehard;
+	const uint32_t *game_map = dh ? sh2rec::map_diehard : kids ? sh2rec::map_vfkids : sh2rec::map_vfremix;
+	const size_t game_count = dh ? sh2rec::map_diehard_count : kids ? sh2rec::map_vfkids_count : sh2rec::map_vfremix_count;
 	if (rec_failed) return;
 	auto holds = [&](const uint32_t *map, size_t count, size_t short_of = 0) {   // every entry of a map holds an instruction (all but short_of)
 		size_t bad = 0;
@@ -757,8 +761,8 @@ void board::rec_frame()
 	// the native code against RAM (also catches the host's own writes, which don't come through the bus); made from
 	// the boot's program, it is made again from the game's as soon as the game's is in
 	if (r.built() && r.recheck() == 0 && (rec_game || !game_in)) return;
-	const uint32_t *map = game_in || no_boot ? game_map : kids ? sh2rec::map_vfkids_boot : sh2rec::map_vfremix_boot;
-	const size_t count = game_in || no_boot ? game_count : kids ? sh2rec::map_vfkids_boot_count : sh2rec::map_vfremix_boot_count;
+	const uint32_t *map = game_in || no_boot ? game_map : dh ? sh2rec::map_diehard_boot : kids ? sh2rec::map_vfkids_boot : sh2rec::map_vfremix_boot;
+	const size_t count = game_in || no_boot ? game_count : dh ? sh2rec::map_diehard_boot_count : kids ? sh2rec::map_vfkids_boot_count : sh2rec::map_vfremix_boot_count;
 	// not made yet, or the program changed: made once the program's bytes are the same as at the last VBLANK-in
 	// (the boot's copies, the test menu's, a patch: finished) and the entries of its map hold instructions
 	uint32_t lo = ~0u, hi = 0;
