@@ -321,7 +321,7 @@ public:
 	int64_t build_start[2] = { -1, -1 };
 	void build_frame(int game);
 	void build_stop();
-	void custom_frame(int pl, int game);
+	void custom_frame(int pl, int game, u32 flags);
 	// The select's object for a player (game 7, as frame() reads it): its offset in work RAM, -1 none; its flags
 	int select_object(int pl) const;
 	u32 select_flags(int pl) const;
@@ -1591,7 +1591,7 @@ void random_fighters::frame()
 		const u32 flags = there ? rd_ram(o - 0x500000) : 0;
 		const bool in = (flags >> 31) && (flags & 8), now_picking = in && (flags & 2);
 		if (game == 7) at_select[pl] = (flags & 8) != 0;   // (bit 31 goes on the select's last frame, 3 stays)
-		if (!mode[pl]) { picking[pl] = false; custom_frame(pl, game); continue; }
+		if (!mode[pl]) { picking[pl] = false; custom_frame(pl, game, flags); continue; }
 		const int carrier = 11 + pl;
 		if (now_picking && !picking[pl]) { build(carrier, make_plan(seed_for(pl)), pl); }
 		picking[pl] = now_picking;
@@ -1700,15 +1700,19 @@ void random_fighters::frame()
 	m.m_random_hud[1] = hud[1];
 }
 
-// Game > Customize, after each frame for a player on Normal: at the VS screen (8) after a select they were at, the look
-// they wear for the fighter they picked (its number and costume, the block's +1b0), if not as made, made on their
-// carrier, and the block the carrier's (as a random fighter's from there on: the fight loads it); as made, nothing.
-// Once a VS screen: a challenger's select's player already in has the carrier already
-void random_fighters::custom_frame(int pl, int game)
+// Game > Customize, after each frame for a player on Normal: as a select they were at ends, the look they wear for the
+// fighter they picked (its number and costume, the block's +1b0), if not as made, made on their carrier, and the block
+// the carrier's (as a random fighter's from there on: the fight loads it); as made, nothing. Made on the select's last
+// frame (its object's flags: bit 31 off, 3 still on), so it's the carrier's whichever comes next: the VS screen (8), a
+// frame of the game's that a frame's end can pass over (on some stages the fight's first follows the select's, 7 then
+// 9, the fight's models loaded in between). Once a VS screen: a challenger's select's player already in has the
+// carrier already. The carrier's texture set the one the game asks for at the VS screen (texture_set_now)
+void random_fighters::custom_frame(int pl, int game, u32 flags)
 {
-	if (game != 8) { custom_built[pl] = false; return; }
-	if (!custom_on[pl] || !from_select || !at_select[pl]) return;
 	auto &ram = m.m_workram;
+	const bool last = game == 7 && (flags & 8) && !(flags >> 31), vs = game == 8 || (game == 9 && from_select);
+	if (!last && !vs) { custom_built[pl] = false; return; }
+	if (!custom_on[pl] || !from_select || !at_select[pl]) return;
 	u32 b;
 	memcpy(&b, &ram[0x804 + 4 * u32(pl)], 4);
 	if (b < 0x500000 || b - 0x500000 + 0x800 >= ram.size()) return;
@@ -1722,7 +1726,7 @@ void random_fighters::custom_frame(int pl, int game)
 		build(carrier, resolve(l, base, costume), pl);
 		ram[bl + 0x1b0] = ram[bl + 0x1b1] = u8(carrier);
 	}
-	if (ram[bl + 0x1b0] == carrier && custom[carrier]) texture_set_now(carrier, pl);
+	if (vs && ram[bl + 0x1b0] == carrier && custom[carrier]) texture_set_now(carrier, pl);
 }
 
 // A look's fit, as a build on player side's carrier would find it (nothing written): Random fighter's size guard (the
