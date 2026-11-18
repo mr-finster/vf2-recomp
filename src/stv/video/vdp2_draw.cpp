@@ -2358,7 +2358,7 @@ bool snap_ring_edges(const frame_packet &p, const mame_quirks &q, frame_packet &
 		{
 			const uint32_t a = e.cmds[c].addr;
 			const vdp1_cmd3d &k = e.cmds3d[c];
-			if (!k.valid || (rd(a) & 0xf) != 2 || rd(a + 4) != 0x10c0) continue;
+			if (k.valid != 1 || (rd(a) & 0xf) != 2 || rd(a + 4) != 0x10c0) continue;
 			// (whether its words are its 3D rounded, as the renderer checks before drawing from the 3D: one moved further
 			// than that is drawn from the moved 3D all the same, the snapped mark, so only one that agreed is)
 			bool agrees = true;

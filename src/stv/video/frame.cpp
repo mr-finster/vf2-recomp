@@ -88,7 +88,7 @@ void p3d_offsets(const vdp1_event &e, double &ox, double &oy)
 	for (size_t i = 0; i < e.cmds.size(); i++)
 	{
 		const vdp1_cmd3d &k = e.cmds3d[i];
-		if (!k.valid) continue;
+		if (k.valid != 1) continue;
 		const uint32_t a = e.cmds[i].addr;
 		const int type = rd(a) & 0xf;
 		if (type < 2 || type > 4) continue;

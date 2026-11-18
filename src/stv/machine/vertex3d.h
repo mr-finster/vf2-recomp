@@ -22,6 +22,7 @@ struct vertex3d
 		uint64_t lists = 0, cmds = 0, distorted = 0, matched = 0;   // commands seen, type-2 (distorted sprite) ones, filled
 		uint64_t polys = 0, polys_bad = 0;                          // polygons kept from the game's code, and refused
 		uint64_t ambiguous = 0;                                     // commands whose corners fit two different polygons
+		uint64_t past = 0;                                          // VF Remix: commands with a corner past the camera (valid 2)
 		double worst_dx = 0, worst_dy = 0;                          // largest |unrounded - command corner|, in dots
 		double host_ms = 0;                                         // time spent in matching (list ends)
 	};
