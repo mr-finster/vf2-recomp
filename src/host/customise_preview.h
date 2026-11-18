@@ -1,0 +1,55 @@
+// Game > Customize's preview for the screen (VF1's customise_preview.h, VF4's vf4_preview: one family): look_preview's
+// hidden board (look_preview.h) run on a thread of its own, its pictures handed over as they're made. It boots when
+// opened (a few seconds), then shows each look asked for (the newest only: a sweep across a list loads its last), and
+// between changes goes on drawing the showroom (READY held, the fighter in their stance) through its camera. The
+// player's own board is never touched.
+#pragma once
+#include "looks.h"
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace customise_preview {
+
+class Preview
+{
+public:
+	Preview();
+	~Preview();
+	// Starts the board (the ROMs loaded again from zip) on its own thread and returns at once: state() booting meanwhile,
+	// failed if it can't be had (not the program known)
+	void open(const std::string &zip);
+	// What to show (the fighter 0-10, costume 0 / 1, the look): returns the request's number
+	uint64_t want(int fighter, int costume, const looks::Look &look);
+	// The stage behind them (0-9, look_preview::set_stage): a change replays from the select
+	uint64_t stage(int number);
+	// The camera round the fighter (look_preview::camera: VF4's meaning, from the fighter's own facing), and where the
+	// fighter's middle is drawn (look_preview::across: the screen's #picture box's middle)
+	void camera(float yaw, float distance, float height);
+	void across(float x, float y);
+	// The picture's shape (the window's: width / height), its 3D at scale times the arcade's
+	void shape(float aspect, int scale);
+	// The newest picture, if newer than seq (which it updates): 0x00RRGGBB, w x h pixels, drawn to fill a window of the
+	// shape given (its pixels a little wide: the arcade's)
+	bool picture(std::vector<uint32_t> &px, int &w, int &h, uint64_t &seq);
+	// Held, it stops between pictures (the screen not shown)
+	void hold(bool on);
+	enum class State { off, booting, loading, showing, failed };
+	State state() const { return state_.load(); }
+	// (tests: the last change's, from want to its picture complete, and whether it was replayed from the select)
+	double last_change_ms() const;
+	int last_change_frames() const;
+	bool last_change_replayed() const;
+	uint64_t shown() const;   // (the newest request shown)
+
+private:
+	struct Impl;
+	std::unique_ptr<Impl> d;
+	std::atomic<State> state_{ State::off };
+	void run();
+};
+
+} // namespace customise_preview

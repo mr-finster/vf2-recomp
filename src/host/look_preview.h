@@ -37,13 +37,29 @@ public:
 	};
 	timing show(int base, int costume, const fighter_look::Look &look);
 	timing show(const fighter_look::Look &look) { return show(m_base, m_costume, look); }
-	// One more frame of the showroom (the fighter in their stance, READY held), its picture drawn
-	void step();
+	// One more frame of the showroom (the fighter in their stance, READY held), its picture drawn; and the last picture
+	// drawn (none yet: drawn now)
+	const bitmap_rgb32 &step();
 	const bitmap_rgb32 &picture();
-	// The camera, VF4's meaning: yaw in degrees (0 from the fighter's left side, 90 from in front), distance in the
-	// fighter's units (2.8 shows them whole; 0.6-4.2), height (-1 to 1: moves the view up or down); kept for the next
-	// pictures
+	// The camera, VF4's meaning: yaw in degrees round the fighter from their own facing (forward is toward player 2: 0
+	// from their left side, 90 from in front, 135 the face and chest three-quarter from the front), distance as VF4's
+	// (2.8 shows them whole; VF2's view is 35.5 degrees tall to VF4's 45, so it's scaled to look the same; 0.6-4.2),
+	// height (-1 to 1: the point looked at moved up or down; VF4's host pans an enlarged picture instead, and passes 0);
+	// kept for the next pictures. The point looked at: the fighter's middle (0.58 above their lowest model), level
 	void camera(float yaw, float distance, float height);
+	// Where in the picture the fighter's middle is drawn: x -1 the left edge to 1 the right, y -1 the bottom to 1 the
+	// top (the screen's #picture box's middle, the camera moved sideways and down along its own axes)
+	void across(float x, float y);
+	// The stage behind the fighter (VF2's stages by the game's count, 0-9, 10 Dural's: work RAM 0x5b and 0x64 the frame
+	// before the versus's first select, as Arcade settings > Stage select and online's random stages, so the select's
+	// first frame loads its textures and the VS screen comes as ever): a change replays from there
+	void set_stage(int stage) { m_stage = stage < 0 || stage > 10 ? 0 : stage; }
+	int stage() const { return m_stage; }
+	// The player shown (0 player 1, on the left as a round starts; 1 player 2, on the right), the other never drawn: set
+	// before start (tests: either side the same picture). Either side in either costume: VF2's select gives the costumes
+	// itself, whatever's pressed (player 1 the first, player 2 the second, the other for a pair it holds too alike: Akira
+	// and Lion), so the fighter's made in the one asked for at READY (model2a::wear_look_now)
+	void set_side(int side) { m_side = side & 1; }
 	static constexpr float YAW = 135, DISTANCE = 2.8f, HEIGHT = 0;
 	int frames_run() const { return m_frames; }
 	int base() const { return m_base; }
@@ -52,17 +68,20 @@ public:
 
 private:
 	std::unique_ptr<model2a> m_board;
+	const bitmap_rgb32 *m_last = nullptr;
 	bool m_booted = false;
 	int m_base = -1, m_costume = 0, m_stance = -1, m_frames = 0;
 	int m_p2 = -1;                                // (the hidden opponent's fighter now: one the look shown doesn't use)
-	std::vector<uint8_t> m_select, m_ready;
+	std::vector<uint8_t> m_before, m_select, m_ready;   // (the frame before the select; the select, on m_select_stage; READY)
 	std::vector<std::vector<uint32_t>> m_plain;   // (READY's own first pictures, no change: what a change is told from)
-	float m_yaw = YAW, m_distance = DISTANCE, m_height = HEIGHT;
+	float m_yaw = YAW, m_distance = DISTANCE, m_height = HEIGHT, m_across[2] = { 0, 0 };
+	int m_stage = 0, m_ready_stage = -1, m_select_stage = -1, m_side = 0;
 	uint8_t m_held[3] = {};
 	void frame();                                 // (a frame with the buttons held)
 	void press(int port, uint8_t mask, int frames);
 	bool boot();
-	bool pick(int pl, int fighter, int costume);
+	bool pick(int pl, int fighter);
+	bool to_select();                             // (m_select on m_stage, from m_before)
 	bool replay(int base, int costume, const fighter_look::Look &look);   // (from the select to READY, the look worn)
 	void pilot();                                 // (the free camera's place each picture, round player 1)
 	timing watch(std::chrono::steady_clock::time_point t0, timing t);   // (the frames until it's in)

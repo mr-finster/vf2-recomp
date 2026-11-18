@@ -851,6 +851,7 @@ void model2_video::replay_into(const moment &mo, std::vector<drawn_poly> &drawn)
 				st.gp[e] = Ki[9 + e]; st.gf[e] = Ki[6 + e];
 			}
 			st.yaw = m_fc_yaw * DEG; st.pitch = m_fc_pitch * DEG;
+			if (!b->focals.empty()) { st.focal[0] = b->focals[0][0]; st.focal[1] = b->focals[0][1]; }
 			// (the fighters' middle: each side's fighter's place (each of x, y and z the middle one of its models' places),
 			// taken into the anchor's view by the frame's own camera, and the middle of the two; a fighter far from the
 			// other (the game parks one away from a shot of the other alone) left out, the one nearer the camera kept)
@@ -858,9 +859,25 @@ void model2_video::replay_into(const moment &mo, std::vector<drawn_poly> &drawn)
 			bool have[2] = { false, false };
 			for (int pl = 0; pl < 2; pl++) {
 				std::vector<double> at[3];
+				double low = 1e30;   // (its lowest model along the world's up: the feet's)
+				// (a stage's mirror floor draws the fighter again upside down below it (Dural's): those models' matrices
+				// turned inside out (their determinant's sign the other), the higher of the two kept)
+				const auto mine = [&](const auto &o) { return std::find(m_fc_fighters[pl].begin(), m_fc_fighters[pl].end(), o.oba) != m_fc_fighters[pl].end(); };
+				const auto det = [](const auto &o) { return o.m[0] * (o.m[4] * o.m[8] - o.m[5] * o.m[7]) - o.m[1] * (o.m[3] * o.m[8] - o.m[5] * o.m[6]) + o.m[2] * (o.m[3] * o.m[7] - o.m[4] * o.m[6]); };
+				const auto up = [&](const auto &o) {
+					double h = 0;
+					for (int r = 0; r < 3; r++) h += (Kbi[r] * o.m[9] + Kbi[3 + r] * o.m[10] + Kbi[6 + r] * o.m[11] + Kbi[9 + r]) * m_fc_up[r];
+					return h;
+				};
+				double top[2] = { -1e30, -1e30 };
 				for (const auto &o : b->objects)
-					if (std::find(m_fc_fighters[pl].begin(), m_fc_fighters[pl].end(), o.oba) != m_fc_fighters[pl].end())
+					if (mine(o)) top[det(o) < 0] = std::max(top[det(o) < 0], up(o));
+				const bool keep = top[1] > top[0];
+				for (const auto &o : b->objects)
+					if (mine(o) && (det(o) < 0) == keep) {
 						for (int r = 0; r < 3; r++) at[r].push_back(o.m[9 + r]);
+						low = std::min(low, up(o));
+					}
 				if (at[0].size() < 4) continue;
 				double v[3];
 				for (int r = 0; r < 3; r++) {
@@ -870,6 +887,9 @@ void model2_video::replay_into(const moment &mo, std::vector<drawn_poly> &drawn)
 				if (!(v[2] > 0)) continue;   // (behind the game's camera: one put out of the way)
 				for (int r = 0; r < 3; r++) side[pl][r] = Kbi[r] * v[0] + Kbi[3 + r] * v[1] + Kbi[6 + r] * v[2] + Kbi[9 + r];
 				have[pl] = true;
+				for (int r = 0; r < 3; r++) st.side[pl][r] = side[pl][r];
+				st.side_ok[pl] = true;
+				st.low[pl] = low;
 			}
 			if (have[0] && have[1]) {
 				const double d2 = (side[0][0] - side[1][0]) * (side[0][0] - side[1][0]) + (side[0][1] - side[1][1]) * (side[0][1] - side[1][1]) + (side[0][2] - side[1][2]) * (side[0][2] - side[1][2]);

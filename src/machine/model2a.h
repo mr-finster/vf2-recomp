@@ -419,6 +419,15 @@ public:
 	// look shown the next frame). False: refused (check_look), no fighter, random fighters' path not on
 	bool wear_look_now(int pl, const fighter_look::Look &l, int base, int costume);
 	bool look_settled(int pl);   // (pl's textures and colours in: nothing asked for still loading)
+	// A record's costume colours as a swatch (Customize's chips: its main colour's brightest, from the colour tables as
+	// loaded), 0x00RRGGBB; -1 none
+	int32_t outfit_colour(int record);
+	// Looks put on or taken off without a restart (the menu's, offline): random fighters' path on or off now, between
+	// frames, as apply_random_fighters (the looks set first: set_custom_looks), and turned on, each player's block's
+	// colour entry given its record's, as the loader would have. Only where looks_switch_safe: the attract, no player on
+	// a carrier (a fighter mid-match keeps the tables it loaded with). Never on a match's board
+	bool switch_looks_now();
+	bool looks_switch_safe() const;
 	// The settings into the game's tables: the ROMs as loaded when none is on. The program changed (made again) when
 	// the first goes on or the last off. False if the program isn't the one known (then all off). Before a reset.
 	bool apply_random_fighters();

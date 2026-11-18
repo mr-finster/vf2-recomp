@@ -9,7 +9,7 @@
 namespace {
 using clock_ = std::chrono::steady_clock;
 double ms_since(clock_::time_point t) { return std::chrono::duration<double, std::milli>(clock_::now() - t).count(); }
-constexpr int PICK_P = 0x01, PICK_K = 0x02, RIGHT = 0x40, LEFT = 0x80;
+constexpr int PICK_P = 0x01, RIGHT = 0x40, LEFT = 0x80;
 constexpr int SHOW_FRAMES = 12;   // (a look's frames from READY: its textures and colours are in within 3 to 5)
 }
 
@@ -45,7 +45,7 @@ bool look_preview::boot()
 	m.reset();
 	for (int i = 0; i < 120 && !m.force_free_play() && !m.free_play(); i++) m.run_frame();
 	m.shorten_warning();
-	m.set_preview(1, true);
+	m.set_preview(1 - m_side, true);
 	if (!m.apply_random_fighters() || !m.random_fighters_on()) return false;
 	m.random_fighters_decode();   // (every texture a part may take, decoded once: a look then costs a few ms)
 	m.reset();
@@ -57,10 +57,10 @@ bool look_preview::boot()
 	return m_booted;
 }
 
-// The select's cursor for a player moved to a fighter's slot and picked (P the first costume, K the second): the
-// select's object for the player ([50083c] / [500840], +6 its cursor), the slots' fighters at the table the select's
-// first ldib names (0x32140)
-bool look_preview::pick(int pl, int fighter, int costume)
+// The select's cursor for a player moved to a fighter's slot and picked (P: the costume's the select's own choice,
+// whichever button, set_side): the select's object for the player ([50083c] / [500840], +6 its cursor), the slots'
+// fighters at the table the select's first ldib names (0x32140)
+bool look_preview::pick(int pl, int fighter)
 {
 	model2a &m = *m_board;
 	const u32 table = m.peek32(0x32140);
@@ -71,7 +71,7 @@ bool look_preview::pick(int pl, int fighter, int costume)
 		int want = -1;
 		for (int s = 0; s < 10; s++) if (m.read_byte(table + u32(s)) == fighter) want = s;
 		if (want < 0) return false;
-		if (cursor == want) { press(1 + pl, costume ? PICK_K : PICK_P, 2); frame(); return true; }
+		if (cursor == want) { press(1 + pl, PICK_P, 2); frame(); return true; }
 		press(1 + pl, want > cursor ? RIGHT : LEFT, 2);
 		frame();
 		frame();
@@ -110,47 +110,75 @@ fighter_look::Look rebased(const fighter_look::Look &in, int base)
 }
 }
 
-// From the select's state to READY: player 1 picks the base fighter in the costume (Dural, whom the select hasn't:
-// Akira, the look made hers), wearing the look as a match does (set_custom_looks: made on their carrier at the VS
-// screen; a look as made, or refused, the fighter as made), player 2 a fighter the look doesn't use (never drawn)
+// From the select's state to READY: the side shown picks the base fighter (Dural, whom the select hasn't: Akira, the
+// look made hers), wearing the look as a match does (set_custom_looks: made on their carrier as the select ends, so they
+// come in with its stance; a look as made, or refused, the fighter as made), the other side a fighter the look doesn't
+// use (never drawn); at READY, the look made again in the costume asked for (the select's is its own: set_side), as
+// made if refused
 bool look_preview::replay(int base, int costume, const fighter_look::Look &look)
 {
 	using namespace fighter_look;
 	model2a &m = *m_board;
-	if (!m.load_state(m_select.data(), m_select.size())) return false;
 	m.set_freecam(false);
 	m.set_smooth(false);   // (no frame's lists kept on the way: on again at READY, for the free camera's pictures)
+	if (m_select_stage != m_stage && !to_select()) return false;
+	if (!m.load_state(m_select.data(), m_select.size())) return false;
 	const int p1 = base == 9 ? 0 : base;
 	Look looks[11];
 	looks[p1] = base == p1 ? look : rebased(look, base);
-	m.set_custom_looks(0, looks, 11);
-	m.set_custom_looks(1, nullptr, 0);
+	m.set_custom_looks(m_side, looks, 11);
+	m.set_custom_looks(1 - m_side, nullptr, 0);
+	m.set_preview(1 - m_side, true);
 	const unsigned u = used(base, costume, look);
 	m_p2 = -1;
 	for (int f : { 10, 0, 1, 2, 3, 4, 5, 6, 7, 8 }) if (f != p1 && !(u >> f & 1)) { m_p2 = f; break; }
-	if (m_p2 < 0 || !pick(0, p1, VF2.cast[VF2.index_of(base)].costumes > 1 ? costume : 0) || !pick(1, m_p2, 0)) return false;
+	if (m_p2 < 0 || !pick(m_side, p1) || !pick(1 - m_side, m_p2)) return false;
 	for (int i = 0; i < 3000 && !(m.game_mode() == 9 && m.workram()[0x30] == 7); i++) frame();
 	if (m.game_mode() != 9 || m.workram()[0x30] != 7) return false;
 	{   // (player 1's fighter: the base picked (its carrier if the look's worn), player 2's the one picked)
-		const u32 b1 = m.peek32(0x500804), b2 = m.peek32(0x500808);
+		const u32 b1 = m.peek32(0x500804 + 4 * u32(m_side)), b2 = m.peek32(0x500808 - 4 * u32(m_side));
 		const int f1 = m.read_byte(b1 + 0x1b0), f2 = m.read_byte(b2 + 0x1b0);
-		if ((f1 != 11 && f1 % 13 != p1) || f2 % 13 != m_p2) { fprintf(stderr, "look_preview: picked %d and %d, not %d and %d\n", f1, f2, p1, m_p2); return false; }
+		if ((f1 != 11 + m_side && f1 % 13 != p1) || f2 % 13 != m_p2) { fprintf(stderr, "look_preview: picked %d and %d, not %d and %d\n", f1, f2, p1, m_p2); return false; }
 	}
+	if (!m.wear_look_now(m_side, look, base, costume)) m.wear_look_now(m_side, Look{}, base, costume);
+	for (int i = 0; i < SHOW_FRAMES && !m.look_settled(m_side); i++) frame();
 	for (int i = 0; i < 8; i++) frame();   // (READY a moment in, the countdown held)
 	m_base = base;
 	m_costume = costume;
 	m_stance = stance_of(base, costume, look);
+	m_ready_stage = m_stage;
 	m.set_smooth(true);
 	m.save_state(m_ready);
 	// READY's own first pictures (no change), what a look's are told from
 	m.set_freecam(true);
-	m.freecam_fighters(0);
+	m.freecam_fighters();
 	m_plain.clear();
 	for (int k = 0; k < SHOW_FRAMES; k++) {
 		frame();
 		const bitmap_rgb32 &b = m.render_smooth(1.0f);
+		m_last = &b;
 		m_plain.emplace_back(b.data(), b.data() + size_t(b.width()) * size_t(b.height()));
 	}
+	return true;
+}
+
+// The select on the stage shown: from the frame before it (mode 6), the versus's count of fights and the stage put
+// there (Arcade settings > Stage select's way: the select's first frame loads the stage's textures from the count, and
+// a count put later, at the select, has the game skip the VS screen, where a look is made, on some stages), then a
+// moment into the select, saved
+bool look_preview::to_select()
+{
+	model2a &m = *m_board;
+	if (m_before.empty() || !m.load_state(m_before.data(), m_before.size())) return false;
+	{
+		auto &ram = const_cast<std::vector<u8> &>(m.workram());
+		ram[0x5b] = ram[0x64] = u8(m_stage);
+	}
+	for (int i = 0; i < 120 && m.game_mode() != 7; i++) frame();
+	for (int i = 0; i < 30; i++) frame();
+	if (m.game_mode() != 7) return false;
+	m.save_state(m_select);
+	m_select_stage = m_stage;
 	return true;
 }
 
@@ -159,15 +187,15 @@ bool look_preview::start(int base, int costume, const fighter_look::Look &look)
 	if (!m_board || base < 0 || base > 10) return false;
 	if (!m_booted && !boot()) return false;
 	model2a &m = *m_board;
-	if (m_select.empty()) {   // (from the boot's end, the attract: a versus, both in from Start, its select saved)
+	if (m_before.empty()) {   // (from the boot's end, the attract: a versus, both in from Start, the frame before its select saved)
 		for (int i = 0; i < 60; i++) frame();
 		press(0, 0x30, 6);
-		for (int i = 0; i < 60; i++) frame();
-		press(0, 0x30, 6);
-		for (int i = 0; i < 600 && m.game_mode() != 7; i++) frame();
-		for (int i = 0; i < 30; i++) frame();
-		if (m.game_mode() != 7) return false;
-		m.save_state(m_select);
+		for (int i = 0; i < 600 && m.game_mode() != 7; i++) {
+			if (m.game_mode() == 6) m.save_state(m_before);   // (its last: the next frame the select's first)
+			frame();
+		}
+		if (m.game_mode() != 7 || m_before.empty()) return false;
+		if (!to_select()) return false;
 		pilot();
 	}
 	return show(base, costume, look).ok;
@@ -179,12 +207,13 @@ look_preview::timing look_preview::watch(std::chrono::steady_clock::time_point t
 	for (int k = 0; k < SHOW_FRAMES; k++) {
 		frame();
 		const bitmap_rgb32 &b = m.render_smooth(1.0f);
+		m_last = &b;
 		if (t.first_frame < 0 && size_t(k) < m_plain.size() && m_plain[size_t(k)].size() == size_t(b.width()) * size_t(b.height()) &&
 		    memcmp(m_plain[size_t(k)].data(), b.data(), m_plain[size_t(k)].size() * 4)) {
 			t.first_frame = k + 1;
 			t.first_ms = ms_since(t0);
 		}
-		if (m.look_settled(0)) {
+		if (m.look_settled(m_side)) {
 			t.complete_frame = k + 1;
 			t.complete_ms = ms_since(t0);
 			break;
@@ -196,10 +225,10 @@ look_preview::timing look_preview::watch(std::chrono::steady_clock::time_point t
 look_preview::timing look_preview::show(int base, int costume, const fighter_look::Look &look)
 {
 	timing t;
-	if (!m_board || m_select.empty() || base < 0 || base > 10) return t;
+	if (!m_board || m_before.empty() || base < 0 || base > 10) return t;
 	model2a &m = *m_board;
 	const auto t0 = clock_::now();
-	if (m_ready.empty() || base != m_base || costume != m_costume || stance_of(base, costume, look) != m_stance) {
+	if (m_ready.empty() || base != m_base || costume != m_costume || stance_of(base, costume, look) != m_stance || m_stage != m_ready_stage) {
 		// (another fighter, costume or stance: from the select, worn as a match wears it)
 		const int was = m_frames;
 		t.replayed = true;
@@ -214,21 +243,21 @@ look_preview::timing look_preview::show(int base, int costume, const fighter_loo
 	// (the hidden opponent never one whose parts the look wears: the drawing tells the sides apart by their models)
 	if (used(base, costume, look) >> m_p2 & 1)
 		for (int f : { 10, 0, 1, 2, 3, 4, 5, 6, 7, 8 })
-			if (!(used(base, costume, look) >> f & 1)) { m.wear_look_now(1, fighter_look::Look{}, f, 0); break; }
-	t.ok = m.wear_look_now(0, look, base, costume);
+			if (!(used(base, costume, look) >> f & 1)) { m.wear_look_now(1 - m_side, fighter_look::Look{}, f, 0); break; }
+	t.ok = m.wear_look_now(m_side, look, base, costume);
 	t.build_ms = ms_since(t1);
-	m.freecam_fighters(0);   // (the camera's: player 1's models, as worn now)
+	m.freecam_fighters();   // (the camera's: each side's models, as worn now)
 	return watch(t0, t);
 }
 
-void look_preview::step()
+const bitmap_rgb32 &look_preview::step()
 {
-	if (!m_board) return;
 	frame();
-	m_board->render_smooth(1.0f);
+	m_last = &m_board->render_smooth(1.0f);
+	return *m_last;
 }
 
-const bitmap_rgb32 &look_preview::picture() { return m_board->render_smooth(1.0f); }
+const bitmap_rgb32 &look_preview::picture() { return m_last ? *m_last : *(m_last = &m_board->render_smooth(1.0f)); }
 
 void look_preview::camera(float yaw, float distance, float height)
 {
@@ -237,23 +266,50 @@ void look_preview::camera(float yaw, float distance, float height)
 	m_height = std::clamp(height, -1.f, 1.f);
 }
 
+void look_preview::across(float x, float y)
+{
+	m_across[0] = std::clamp(x, -0.95f, 0.95f);
+	m_across[1] = std::clamp(y, -0.95f, 0.95f);
+}
+
 // The free camera put round player 1 each picture (model2_video's pilot, in the view it stays put in: u the world's up,
-// h0 level ahead and s0 right as it came on, the game's camera at READY looking across the fighters, player 1 on the
-// left facing right): VF4's yaw from the fighter's left side (h0's way, beyond them) round to their front (s0's) and
-// right (towards the game's camera), the distance from the point looked at (player 1's middle, their models' middle
-// place), level, the height moving both
+// h0 level ahead and s0 right as it came on). The fighter's own facing: level, toward player 2 (their models' middles);
+// their left the facing crossed with up. VF4's yaw from their left side (0) round to their front (90) and right side
+// (180); the point looked at their middle in their stance, LOOK_UP above their lowest model (their ankles) and
+// LOOK_AHEAD before their models' middle (a stance leans forward: the fists, the lead foot); the distance VF4's, scaled by the two
+// views' heights (VF4's 45 degrees, VF2's from the game's focal length: 384 lines at 600, 35.5); the camera level, then
+// moved along its own right and up so the fighter's middle is drawn where across() says
 void look_preview::pilot()
 {
 	m_board->set_freecam_pilot([this](model2_video::freecam_pilot_state &st) {
-		if (!st.mid_ok) return;
-		const double a = double(m_yaw) * 3.14159265358979323846 / 180, d = double(m_distance);
-		double dir[3], at[3];
+		const int me = m_side, him = 1 - m_side;
+		if (!st.side_ok[me]) return;
+		constexpr double LOOK_UP = 0.58, LOOK_AHEAD = 0.15, VF4_HALF = 0.41421356;   // (tan 22.5 degrees: VF4's half view)
+		auto dot = [](const double *a, const double *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+		double f[3];
+		for (int r = 0; r < 3; r++) f[r] = st.side_ok[him] ? st.side[him][r] - st.side[me][r] : st.s0[r];
+		const double fu = dot(f, st.u);
+		for (int r = 0; r < 3; r++) f[r] -= fu * st.u[r];
+		double n = std::sqrt(dot(f, f));
+		if (n < 1e-6) { for (int r = 0; r < 3; r++) f[r] = st.s0[r]; n = 1; }
+		for (double &x : f) x /= n;
+		const double left[3] = { f[1] * st.u[2] - f[2] * st.u[1], f[2] * st.u[0] - f[0] * st.u[2], f[0] * st.u[1] - f[1] * st.u[0] };
+		const double half = st.focal[1] > 0 ? 192.0 / st.focal[1] : VF4_HALF;   // (the view's half height at a distance of 1)
+		const double a = double(m_yaw) * 3.14159265358979323846 / 180, d = double(m_distance) * VF4_HALF / half;
+		const double base = dot(st.side[me], st.u);
+		double dir[3], at[3], look[3];
 		for (int r = 0; r < 3; r++) {
-			dir[r] = std::cos(a) * st.h0[r] + std::sin(a) * st.s0[r];
-			at[r] = st.mid[r] + double(m_height) * st.u[r];
-			st.p[r] = at[r] + d * dir[r];
+			dir[r] = std::cos(a) * left[r] + std::sin(a) * f[r];
+			at[r] = st.side[me][r] + (st.low[me] + LOOK_UP + double(m_height) - base) * st.u[r] + LOOK_AHEAD * f[r];
+			look[r] = -dir[r];
 		}
-		st.yaw = std::atan2(-std::sin(a), -std::cos(a));
+		// (the camera's right, level: up crossed with the way it looks; the fighter drawn across x and up y of the half
+		// width and height: the camera moved the other way)
+		const double right[3] = { st.u[1] * look[2] - st.u[2] * look[1], st.u[2] * look[0] - st.u[0] * look[2], st.u[0] * look[1] - st.u[1] * look[0] };
+		const double hh = d * half, hw = hh * double(m_board->aspect()) / (4.0 / 3.0) * (4.0 / 3.0);
+		for (int r = 0; r < 3; r++) st.p[r] = at[r] + d * dir[r] - double(m_across[0]) * hw * right[r] - double(m_across[1]) * hh * st.u[r];
+		st.yaw = std::atan2(dot(look, st.s0), dot(look, st.h0));
 		st.pitch = 0;
+		if (getenv("VF2_PILOT_LOG")) fprintf(stderr, "pilot: focal %.0f, facing (%.2f %.2f %.2f), yaw %.1f, distance %.2f\n", st.focal[1], f[0], f[1], f[2], st.yaw * 180 / 3.14159265, d);   // TESTONLY
 	});
 }

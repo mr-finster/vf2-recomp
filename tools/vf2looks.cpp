@@ -449,6 +449,15 @@ int main(int argc, char **argv)
 				t.replayed ? " (replayed from the select)" : "", t.load_ms, t.build_ms, t.first_frame, t.first_ms, t.complete_frame, t.complete_ms);
 		}
 		else if (cmd == "preview_cam") { float y, d, h; ss >> y >> d >> h; if (pv) pv->camera(y, d, h); }
+		else if (cmd == "preview_new") {   // preview_new ASPECT SIDE SCALE: a preview board of this shape, side and scale (before preview)
+			float a; int sd, sc; ss >> a >> sd >> sc;
+			pv = std::make_unique<look_preview>(zip);
+			pv->board().set_aspect(a);
+			pv->board().set_render_scale(sc);
+			pv->set_side(sd);
+		}
+		else if (cmd == "preview_across") { float x, y; ss >> x >> y; if (pv) pv->across(x, y); }
+		else if (cmd == "preview_stage") { int n; ss >> n; if (pv) pv->set_stage(n); }
 		else if (cmd == "preview_hide") { int h; ss >> h; if (pv) pv->board().set_preview(h, true); }   // (test: -1 player 2 drawn)
 		else if (cmd == "preview_step") { int n; ss >> n; if (pv) for (int i = 0; i < n; i++) pv->step(); }
 		else if (cmd == "preview_shot") {

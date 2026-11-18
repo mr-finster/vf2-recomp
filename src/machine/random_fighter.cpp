@@ -2104,6 +2104,7 @@ bool model2a::wear_look_now(int pl, const fighter_look::Look &l, int base, int c
 	fighter_look::Look as = l;
 	as.random = false;
 	r.build(int(carrier), r.resolve(as, base, costume), pl);
+	r.build_fighter[pl] = -2;   // (its models by group taken again by the next frame's drawing: the hair's hue on its head's)
 	const u32 rec = r.rdl(RECORDS + 4 * carrier), side = m_workram[bl + 4] & 1;
 	auto w32 = [&](u32 o, u32 v) { memcpy(&m_workram[bl + o], &v, 4); };
 	m_workram[bl + 0x1b0] = m_workram[bl + 0x1b1] = u8(carrier);
@@ -2136,6 +2137,57 @@ bool model2a::look_settled(int pl)
 	u32 asked;
 	memcpy(&asked, &m_workram[side ? 0x502d0 : 0x502c0], 4);
 	return !asked && t.applied && !t.busy;
+}
+
+// A record's costume colours as a swatch: its main colour ramp's brightest level (the colour tables as loaded: never
+// changed, so any thread may read them), 0x00RRGGBB; -1 none
+int32_t model2a::outfit_colour(int record)
+{
+	random_fighters &r = randoms();
+	if (!r.known || record < 0 || record >= N_RECORDS) return -1;
+	const u32 ramp = RAMPS + RAMP_SIZE * u32(record < 13 ? record : record - 1) + 0x180;
+	float best = -1, c[3] = {};
+	for (u32 i = 0; i < 64; i++) {
+		float v[3];
+		for (u32 k = 0; k < 3; k++) v[k] = level(r.rd16(ramp + 2 * i + 0x80 * k));
+		const float m = std::max({ v[0], v[1], v[2] });
+		if (m > best) { best = m; memcpy(c, v, sizeof c); }
+	}
+	return int32_t(u32(std::lround(c[0] * 255)) << 16 | u32(std::lround(c[1] * 255)) << 8 | u32(std::lround(c[2] * 255)));
+}
+
+// Looks put on or taken off between frames, offline (the host's: no restart), where it's safe (looks_switch_safe: the
+// attract, no player on a carrier): random fighters' path turned on or off as apply_random_fighters does; turned on,
+// each block's colour entry (+1b4) given its record's, as the loader would have (the colours' read moves there: a
+// fighter loaded before reads its own number then, as one loaded after)
+bool model2a::switch_looks_now()
+{
+	random_fighters &r = randoms();
+	const bool was = r.on, ok = apply_random_fighters();
+	if (r.on && !was)
+		for (int pl = 0; pl < 2; pl++) {
+			u32 b;
+			memcpy(&b, &m_workram[0x804 + 4 * u32(pl)], 4);
+			if (b < 0x500000 || b - 0x500000 + 0x200 >= m_workram.size()) continue;
+			const u32 bl = b - 0x500000, f = m_workram[bl + 0x1b0];
+			if (f >= u32(N_RECORDS)) continue;
+			const u32 col = r.rdl(r.rdl(RECORDS + 4 * f) + 8);
+			for (u32 k = 0; k < 0x40; k++) m_workram[bl + 0x1b4 + k] = *r.at(col + k);
+		}
+	return ok;
+}
+
+bool model2a::looks_switch_safe() const
+{
+	if (m_workram[0x2b] != 3) return false;   // (the attract: no select, no VS screen, no fight of the players')
+	for (int pl = 0; pl < 2; pl++) {
+		u32 b;
+		memcpy(&b, &m_workram[0x804 + 4 * u32(pl)], 4);
+		if (b < 0x500000 || b - 0x500000 + 0x200 >= m_workram.size()) continue;
+		const int f = m_workram[b - 0x500000 + 0x1b0];
+		if (f % 13 == 11 || f % 13 == 12) return false;   // (a carrier still in a block: its record must stay)
+	}
+	return true;
 }
 
 model2a::look_fit model2a::check_look(const fighter_look::Look &l, int base, int costume)

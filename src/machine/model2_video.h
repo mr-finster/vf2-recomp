@@ -276,6 +276,9 @@ public:
 		double u[3] = {}, h0[3] = {}, s0[3] = {};      // the world's up, and level ahead and to the right as it came on
 		double gp[3] = {}, gf[3] = {};                 // the game's camera now: its place and the way it looks
 		double mid[3] = {}; bool mid_ok = false;       // the fighters' middle in this picture's frame (m_fc_fighters')
+		double side[2][3] = {}; bool side_ok[2] = {};  // each side's fighter's place (its models' middle), and its lowest
+		double low[2] = {};                            // model's height along u (the feet's: the floor's, nearly)
+		double focal[2] = {};                          // the game's focal lengths this frame (x, y: the view's angle)
 	};
 	std::function<void(freecam_pilot_state &)> m_fc_pilot;
 	std::vector<u32> m_fc_fighters[2];   // (each side's fighter's models, their polygon ROM addresses: the board's freecam_fighters)
