@@ -213,6 +213,8 @@
 #include "online.h"
 #include "present_rate.h"
 #include "looks.h"
+#include "customise.h"
+#include "customise_preview.h"
 #include "links.h"
 #include "text.h"
 #include "chime.h"
@@ -914,6 +916,7 @@ struct settings
 	int ring_cheat = 0;             // 0 the game's (Arcade settings' Ring size), 1 tiny (650), 2 huge (5000: no ring outs)
 	int jacky_bird = 0;             // Jacky's stage's bird: 0 the arcade's code (both players), 1 one player's, 2 always
 	bool debug_mode = false;        // Arcade settings: Debug mode, the arcade's own (model2a::set_debug_mode), offline only
+	int customize_stage = 0;        // Game > Customize: the stage behind the fighter (the game's count, 0-9, 10 Dural's)
 	// settings.ini's version: 2 from v0.1.2 (none before), 3 from the GPU's failures forgotten once
 	// (v0.1.15) or the phone's fullscreen, 4 from Rounds to win (vs player) 3 (v0.1.17), 5 the same
 	// once more, for everyone (v0.1.18). Its upgrades, once, as it's read:
@@ -1084,6 +1087,7 @@ struct settings
 		num("ring_cheat", ring_cheat, 0, 2);
 		num("jacky_bird", jacky_bird, 0, 2);
 		flag("debug_mode", debug_mode);
+		num("customize_stage", customize_stage, 0, vf2net::STAGES);
 		num("stage_select", stage, -1, vf2net::STAGES);
 		if (stage == 0) stage = -1;   // (the versus order's first: the game's own)
 		if (ring && (ring < 1300 || ring % 100)) ring = 0;   // 0: by difficulty
@@ -1196,6 +1200,7 @@ struct settings
 		if (ring_cheat) fprintf(f, "ring_cheat = %d\n", ring_cheat);
 		if (jacky_bird) fprintf(f, "jacky_bird = %d\n", jacky_bird);
 		if (debug_mode) fprintf(f, "debug_mode = 1\n");
+		if (customize_stage) fprintf(f, "customize_stage = %d\n", customize_stage);
 		if (stage >= 0) fprintf(f, "stage_select = %d\n", stage);
 		fprintf(f, "crt_colours = %d\nbrightness = %d\ngamma = %d\n", crt_colours, brightness, gamma);
 		fprintf(f, "on_screen_controls = %d\n", on_screen);
@@ -1626,6 +1631,12 @@ int main(int argc, char **argv)
 	const std::string looks_path = data + "/looks.ini";
 	looks::Book look_book;
 	look_book.load(looks_path);
+	auto apply_looks = [&] {   // (each player's profile's worn looks; none for one Cheats gives a fighter)
+		for (int p = 0; p < 2; p++) {
+			const std::array<looks::Look, looks::FIGHTERS> worn = cfg.random_player[p].empty() ? look_book.worn_by(p) : std::array<looks::Look, looks::FIGHTERS>{};
+			m.set_custom_looks(p, worn.data(), int(worn.size()));
+		}
+	};
 	// The backup as loaded: the autosave writes it once it differs (free play set at boot, the
 	// game's first settings, an arcade setting changed in the first seconds).
 	auto nvram_hash = [&] { return fnv(m.eeprom_cells(), 128, fnv(m.backup_ram().data(), m.backup_ram().size())); };
@@ -1708,10 +1719,7 @@ int main(int argc, char **argv)
 			}
 		m.set_random_opponents(cfg.random_cpu);
 		// (each player's looks, by fighter: worn when they pick one, a player on Normal only; a look as made, nothing)
-		for (int p = 0; p < 2; p++) {
-			const std::array<looks::Look, looks::FIGHTERS> worn = look_book.worn_by(p);
-			m.set_custom_looks(p, worn.data(), int(worn.size()));
-		}
+		apply_looks();
 		const bool random_players = !cfg.random_player[0].empty() || !cfg.random_player[1].empty() || look_book.any();
 		const int secret = random_players && (cfg.secret == 11 || cfg.secret == 12) ? 0 : cfg.secret;
 		if (!m.set_secret_character(secret)) fprintf(stderr, "secret character: not the program known\n");
@@ -3772,7 +3780,170 @@ int main(int argc, char **argv)
 		p.items.push_back(back_item());
 		return p;
 	};
+	// ---- Game > Customize: its screen (customise.cpp), the fighter drawn live by a hidden board of its own
+	// (customise_preview.h), the looks in looks.ini ----
+	customise::Host cu{ menu, look_book };
+	// Looks put on or taken off without a restart: random fighters' path is on while a look's worn (or Cheats wants it),
+	// switched between frames where it's safe (the attract, no player on a carrier: model2a::looks_switch_safe), the
+	// main loop's (looks_due below); meanwhile a change of look is the machine's at once (set_custom_looks: worn from
+	// the next pick)
+	bool looks_due = false;
+	auto looks_want_on = [&] { return look_book.any() || !cfg.random_player[0].empty() || !cfg.random_player[1].empty() || cfg.random_cpu; };
+	cu.changed = [&] {
+		look_book.save(looks_path);   // (every change kept at once, as VF4's)
+		if (g_match_board) return;    // (an online match's board: this player's looks are the machine's again after it)
+		if (looks_want_on() == m.random_fighters_on()) { apply_looks(); looks_due = false; return; }
+		// (off to on, or on to off: at the attract, now if it's there (the menu closing), else said)
+		finish_async(false);   // (the game's own thread idle, as cu.fit)
+		if (!looks_due && !m.looks_switch_safe()) menu.toast(tr::CU_AT_TITLE, 3);
+		looks_due = true;
+	};
+	cu.fit = [&](const looks::Look &l, int f, int c) -> model2a::look_fit {
+		if (g_match_board) return {};   // (an online match's board is the match's: nothing read from it here)
+		finish_async(false);            // (the game's own thread idle: the menu holds the game meanwhile)
+		return m.check_look(l, f, c);
+	};
+	cu.swatch = [&](int rec) { return m.outfit_colour(rec); };
+	for (int k = 0; k <= vf2net::STAGES; k++) cu.stages.push_back(k);
+	cu.stage_name = [](int k) -> std::string {
+		return k == vf2net::STAGES ? std::string(tr::A_STAGE_DURAL) : tr::fill(tr::A_STAGE_N, { { "n", std::to_string(std::max(k, 0) + 1) } });
+	};
+	// (the picture: started when the Game page first opens, so it's ready, or nearly, by the time Customize is; held
+	// while the screen isn't shown)
+	std::unique_ptr<customise_preview::Preview> preview;
+	SDL_Texture *preview_tex = nullptr;
+	int preview_w = 0, preview_h = 0, preview_said = -1;
+	uint64_t preview_seq = 0, preview_drawn = 0;
+	std::vector<uint32_t> preview_px;
+	float preview_zoom = 1, preview_pan = 0;
+	auto start_preview = [&] {
+		if (preview || getenv("VF2_TEST_NO_PREVIEW") || zip.empty()) return;   // (tests: the screen without its picture)
+		preview = std::make_unique<customise_preview::Preview>();
+		int ww = 0, wh = 0;
+		SDL_GetWindowSizeInPixels(win, &ww, &wh);
+		const int scale = getenv("VF2_PREVIEW_SCALE") ? std::clamp(atoi(getenv("VF2_PREVIEW_SCALE")), 1, 6) : 2;
+		preview->shape(ww > 0 && wh > 0 ? std::clamp(float(ww) / float(wh), 4.0f / 3, 21.0f / 9) : 16.0f / 9, scale);
+		preview->stage(cfg.customize_stage);
+		preview->open(zip);
+		preview->hold(true);
+	};
+	cu.show = [&](int f, int c, const looks::Look &l) { if (preview) preview->want(f, c, l); };
+	cu.camera = [&](float yaw, float d, float h) {   // (nearer than 1.6: the picture enlarged instead, moved up or down by the height: VF4's)
+		preview_zoom = d < 1.6f ? 1.6f / d : 1;
+		preview_pan = h;
+		if (preview) preview->camera(yaw, std::max(d, 1.6f), 0);
+	};
+	cu.status = [&] {
+		if (!preview) return 3;
+		switch (preview->state()) {
+		case customise_preview::Preview::State::showing: return 2;
+		case customise_preview::Preview::State::failed: return 3;
+		default: return preview_seq ? 1 : 0;
+		}
+	};
+	cu.stage_changed = [&](int k) { cfg.customize_stage = k; cfg_dirty = true; if (preview) preview->stage(k); };
+	// A spinner over the picture while a change loads (VF4's: three quarters of a ring going round, the menu's yellow)
+	auto draw_spinner = [](SDL_Renderer *r, float cx, float cy, float radius, float width) {
+		const float start = float(SDL_GetTicks() % 1000) / 1000.0f * 6.2831853f, sweep = 6.2831853f * 0.75f, f = 0.75f;
+		const float radii[4] = { radius - width - f, radius - width + f, radius - f, radius + f }, alpha[4] = { 0, 1, 1, 0 };
+		constexpr int N = 96;
+		std::vector<SDL_Vertex> v;
+		std::vector<int> idx;
+		v.reserve((N + 1) * 4);
+		for (int i = 0; i <= N; i++) {
+			const float u = float(i) / N, a = start + sweep * u, end = std::min(1.0f, std::min(u, 1 - u) * 20);
+			for (int k = 0; k < 4; k++) v.push_back({ { cx + radii[k] * std::cos(a), cy + radii[k] * std::sin(a) }, { 0xf2 / 255.0f, 0xd1 / 255.0f, 0x4b / 255.0f, alpha[k] * end }, {} });
+		}
+		for (int i = 0; i < N; i++)
+			for (int k = 0; k < 3; k++) { const int a = i * 4 + k, b = a + 4; idx.insert(idx.end(), { a, b, b + 1, a, b + 1, a + 1 }); }
+		SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+		SDL_RenderGeometry(r, nullptr, v.data(), int(v.size()), idx.data(), int(idx.size()));
+	};
+	// The picture fills the window (it's made in the window's shape), the fighter's middle drawn at the #picture box's
+	// (the preview's across: its camera moved so); nearer than 1.6 it's enlarged round that place, moved up or down by
+	// the height, never leaving a gap at an edge
+	cu.picture = [&, draw_spinner](SDL_Renderer *r, const SDL_FRect &box) {
+		preview_drawn = SDL_GetTicks();
+		if (const int st = cu.status(); st != preview_said) { preview_said = st; menu.refresh(); }   // (its words: made again)
+		if (!preview) return;
+		preview->hold(false);
+		int ow = 0, oh = 0;
+		SDL_GetCurrentRenderOutputSize(r, &ow, &oh);
+		const SDL_FRect whole{ 0, 0, float(ow), float(oh) };
+		const float fx = box.x + box.w / 2, fy = box.y + box.h / 2;   // (where the fighter's shown)
+		if (ow > 0 && oh > 0) {
+			const int scale = getenv("VF2_PREVIEW_SCALE") ? std::clamp(atoi(getenv("VF2_PREVIEW_SCALE")), 1, 6) : 2;
+			preview->shape(std::clamp(float(ow) / float(oh), 4.0f / 3, 21.0f / 9), scale);
+			preview->across(std::clamp((fx - whole.w / 2) / (whole.w / 2), -0.9f, 0.9f), std::clamp((whole.h / 2 - fy) / (whole.h / 2), -0.9f, 0.9f));
+		}
+		int w = 0, h = 0;
+		if (preview->picture(preview_px, w, h, preview_seq)) {
+			if (!preview_tex || w != preview_w || h != preview_h) {
+				if (preview_tex) SDL_DestroyTexture(preview_tex);
+				preview_tex = SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+				SDL_SetTextureScaleMode(preview_tex, SDL_SCALEMODE_LINEAR);
+				preview_w = w;
+				preview_h = h;
+			}
+			if (preview_tex) SDL_UpdateTexture(preview_tex, nullptr, preview_px.data(), w * 4);
+		}
+		const int st = cu.status();
+		const float spin_r = box.h * 0.045f, spin_w = std::max(3.0f, box.h * 0.008f);
+		if (!preview_tex) {   // (the first boot: a spinner over "Getting the fighter ready", on the screen's dark)
+			SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+			SDL_SetRenderDrawColor(r, 11, 16, 38, 255);
+			SDL_RenderFillRect(r, &whole);
+			if (st < 2) draw_spinner(r, fx, box.y + box.h * 0.43f, spin_r, spin_w);
+			return;
+		}
+		const float z = preview_zoom, dw = whole.w * z, dh = whole.h * z;
+		float dx = fx - fx * z, dy = fy - fy * z + preview_pan * (dh - whole.h) / 2;
+		dx = std::clamp(dx, whole.w - dw, 0.0f);
+		dy = std::clamp(dy, whole.h - dh, 0.0f);
+		const SDL_FRect dst{ dx, dy, dw, dh };
+		SDL_RenderTexture(r, preview_tex, nullptr, &dst);
+		// the panel's dark over the picture's left (VF1's fade: #070b1c at 0.8 to 400dp, then out over 700dp on a smoothstep,
+		// no line where it starts or stops) and the footer's shade (150dp, clear to 0.94), drawn here as vertex colours:
+		// every renderer draws those alike (SDL's software one drew neither as an RML image or gradient)
+		{
+			const float dp = box.x / 640.0f;   // (the box's left is 640dp)
+			std::vector<SDL_Vertex> v;
+			std::vector<int> idx;
+			auto quad = [&](float x0, float y0, float x1, float y1, float a0, float a1, bool across) {
+				const int b = int(v.size());
+				const SDL_FColor c0{ 7 / 255.0f, 11 / 255.0f, 28 / 255.0f, a0 }, c1{ 7 / 255.0f, 11 / 255.0f, 28 / 255.0f, a1 };
+				v.push_back({ { x0, y0 }, c0, {} });
+				v.push_back({ { x1, y0 }, across ? c1 : c0, {} });
+				v.push_back({ { x1, y1 }, c1, {} });
+				v.push_back({ { x0, y1 }, across ? c0 : c1, {} });
+				idx.insert(idx.end(), { b, b + 1, b + 2, b, b + 2, b + 3 });
+			};
+			quad(0, 0, 400 * dp, whole.h, 0.8f, 0.8f, true);
+			constexpr int N = 28;
+			for (int i = 0; i < N; i++) {
+				auto a = [](float t) { return 0.8f * (1 - t * t * (3 - 2 * t)); };
+				const float t0 = float(i) / N, t1 = float(i + 1) / N;
+				quad((400 + 700 * t0) * dp, 0, (400 + 700 * t1) * dp, whole.h, a(t0), a(t1), true);
+			}
+			quad(0, whole.h - 150 * dp, whole.w, whole.h, 0, 0.94f, false);
+			SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+			SDL_RenderGeometry(r, nullptr, v.data(), int(v.size()), idx.data(), int(idx.size()));
+		}
+		if (st < 2) {   // (a change on its way: the last picture dimmed lightly, a spinner over it, so it never looks stuck)
+			SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+			SDL_SetRenderDrawColor(r, 6, 10, 24, 70);
+			SDL_RenderFillRect(r, &whole);
+			draw_spinner(r, fx, fy, spin_r, spin_w);
+		}
+	};
+	auto open_customise = [&] {
+		start_preview();
+		cu.stage = cfg.customize_stage;
+		preview_said = -1;
+		menu.push(customise::page(cu));
+	};
 	auto game_page = [&] {
+		if (!g_match_board) start_preview();   // (its boot under way, so it's ready, or nearly, by the time Customize opens)
 		menu_page p{ tr::P_GAME, "", {} };
 		p.items.push_back({ tr::G_LANGUAGE, tr::G_LANGUAGE_HELP,
 			[&] {
@@ -3787,6 +3958,14 @@ int main(int argc, char **argv)
 				apply_play_style();
 				reset_game();   // (boot gives the coin setting to the style now in use)
 			} });
+		p.items.push_back({ tr::G_CUSTOMISE, tr::G_CUSTOMISE_HELP, {}, {}, [&] { open_customise(); } });
+		for (int pl = 0; pl < 2; pl++)   // (whose saved looks each player wears)
+			p.items.push_back({ pl ? tr::G_LOOKS_P2 : tr::G_LOOKS_P1, tr::G_LOOKS_HELP,
+				[&, pl] { return look_book.profiles[size_t(look_book.player[size_t(pl)])].name; },
+				[&, pl](int d) {
+					look_book.player[size_t(pl)] = (look_book.player[size_t(pl)] + d + looks::PROFILES) % looks::PROFILES;
+					cu.changed();
+				} });
 		p.items.push_back({ tr::G_RESET, tr::G_RESET_HELP,
 			{}, {}, [&] { reset_game(); } });
 		p.items.push_back({ tr::G_LOG, tr::G_LOG_HELP,
@@ -5451,6 +5630,54 @@ int main(int argc, char **argv)
 			}
 		}
 		if (pass > 0) pad_hooks(pass);
+		// Game > Customize: looks put on or taken off where it's safe (cu.changed): the menu closed, offline, at the attract,
+		// no player on a carrier; done already by a restart since (boot sets them)
+		if (looks_due && looks_want_on() == m.random_fighters_on()) looks_due = false;
+		if (looks_due && !menu.is_open() && !g_match_board && !online.playing() && m.looks_switch_safe()) {
+			finish_async(false);
+			apply_looks();
+			if (!m.switch_looks_now()) fprintf(stderr, "looks: not the program known\n");
+			looks_due = false;
+			fprintf(stderr, "looks: %s without a restart, at the attract (game frame %llu)\n", m.random_fighters_on() ? "put on" : "taken off", (unsigned long long)game_frame);
+		}
+		if (preview && SDL_GetTicks() - preview_drawn > 500) preview->hold(true);   // (Customize's screen not shown: its board stops)
+		// testing (Game > Customize's pictures): VF2_TEST_CUSTOMIZE="pass[:fighter:category:tab[:costume]]" opens the menu at
+		// Game > Customize at that pass (the fighter, the category and its tab shown: customise::test_show); VF2_TEST_KEYS=
+		// "key@pass,key@pass-pass2" presses a key there (held to pass2: J, L... the camera's), names as VF2_MENU_KEYS',
+		// "ctrl+c" with Ctrl. The window then: VF2_SHOT_AT
+		if (static const char *tc = getenv("VF2_TEST_CUSTOMIZE"); tc && pass == atoll(tc)) {
+			int f = 0, c = 0, t = 0, k = 0;
+			if (const char *q = strchr(tc, ':')) sscanf(q + 1, "%d:%d:%d:%d", &f, &c, &t, &k);
+			customise::test_show(f, c, t, k);
+			if (!menu.is_open()) open_menu();
+			menu.push(game_page());
+			open_customise();
+		}
+		if (static const char *tk = getenv("VF2_TEST_KEYS"); tk)
+			for (std::string all = std::string(tk) + ","; !all.empty(); all.erase(0, all.find(',') + 1)) {
+				const std::string t = all.substr(0, all.find(','));
+				const size_t at = t.find('@');
+				if (at == std::string::npos) continue;
+				long long from = 0, to = -1;
+				if (sscanf(t.c_str() + at + 1, "%lld-%lld", &from, &to) < 1) continue;
+				if (to < from) to = from;
+				std::string name = t.substr(0, at);
+				const bool ctrl = name.rfind("ctrl+", 0) == 0;
+				if (ctrl) name.erase(0, 5);
+				static const std::map<std::string, SDL_Scancode> names = {
+					{ "esc", SDL_SCANCODE_ESCAPE }, { "up", SDL_SCANCODE_UP }, { "down", SDL_SCANCODE_DOWN }, { "left", SDL_SCANCODE_LEFT },
+					{ "right", SDL_SCANCODE_RIGHT }, { "enter", SDL_SCANCODE_RETURN }, { "delete", SDL_SCANCODE_DELETE }, { "home", SDL_SCANCODE_HOME } };
+				const auto it = names.find(name);
+				const SDL_Scancode sc = it != names.end() ? it->second : SDL_GetScancodeFromName(name.c_str());
+				if (sc == SDL_SCANCODE_UNKNOWN || (pass != from && pass != to + 1)) continue;
+				SDL_Event k{};
+				k.type = pass == from ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+				k.key.scancode = sc;
+				k.key.key = SDL_GetKeyFromScancode(sc, SDL_KMOD_NONE, true);
+				k.key.mod = ctrl ? SDL_KMOD_LCTRL : SDL_KMOD_NONE;
+				k.key.down = pass == from;
+				SDL_PushEvent(&k);
+			}
 		for (const auto &t : vjoy_presses) {   // VF2_TEST_VJOY: each press held 8 passes
 			const bool on = pass >= t.at && pass < t.at + 8;
 			if (pass != t.at && pass != t.at + 8) continue;
