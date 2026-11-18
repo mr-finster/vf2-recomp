@@ -30,7 +30,10 @@ struct vdp1_cmd3d
 	float x[4] = {}, y[4] = {};                          // corners A-D in VDP1's coordinates (as the command's own XA..YD,
 	                                                     // before local coordinates are added), not rounded
 	float w[4] = {};                                     // 1 / depth at each corner (any scale the same within a frame; > 0)
-	uint8_t valid = 0;                                   // 0: nothing known, draw as VDP1 does
+	uint8_t valid = 0;                                   // 0: nothing known, draw as VDP1 does; 2 (VF Remix): a corner
+	                                                     // past the camera, which the game projects mirrored (a spike):
+	                                                     // x, y its words, w 1, no id; left out with the GPU's
+	                                                     // set_hide_thrown, drawn as VDP1 does otherwise
 	uint8_t pad[1] = {};                                 // (pad[0]: set only in smooth motion's in-between copies: not drawn)
 	uint8_t scenery = 0;                                 // 1: one of the stage's own models (VF Remix's ring edge), not a
 	                                                     // fighter's (Lighting lights the fighters only)

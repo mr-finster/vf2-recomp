@@ -716,7 +716,7 @@ struct gpu_renderer::impl
 		uint32_t total = 0, found = 0, far = 0;
 		for (auto &e : sevents)
 			for (auto &k : e.cmds3d)
-				if (k.valid)
+				if (k.valid == 1)
 				{
 					total++;
 					auto it = k.id ? before.find(k.id) : before.end();
@@ -823,7 +823,7 @@ struct gpu_renderer::impl
 			for (auto &e : sevents)
 				for (auto &k : e.cmds3d)
 				{
-					if (done[di++] || !k.valid) continue;
+					if (done[di++] || k.valid != 1) continue;
 					const moved *mv[4] = {};
 					int n = 0;
 					float sx = 0, sy = 0, sw = 0;

@@ -846,7 +846,7 @@ struct gpu_vdp1::builder
 		for (size_t i = 0; i < nc; i++)
 		{
 			const vdp1_cmd3d &k = e.cmds3d[i];
-			if (!k.valid || k.scenery || k.pad[0]) continue;
+			if (k.valid != 1 || k.scenery || k.pad[0]) continue;
 			const uint16_t ctrl = be16(vram, e.cmds[i].addr), pmod = be16(vram, e.cmds[i].addr + 4);
 			const int type = ctrl & 0xf;
 			if (type < 2 || type > 4 || (pmod & 0x8104)) continue;   // (not drawn from its 3D lit: Gouraud, MSB on, mesh)
@@ -1149,7 +1149,7 @@ struct gpu_vdp1::builder
 		for (size_t i = 0; i < e.cmds.size(); i++)
 		{
 			const vdp1_cmd3d &k = e.cmds3d[i];
-			if (!k.valid) continue;
+			if (k.valid != 1) continue;
 			command_at(e.cmds[i].addr);
 			const int type = c.ctrl & 0xf;
 			if (type < 2 || type > 4) continue;
@@ -1192,7 +1192,9 @@ struct gpu_vdp1::builder
 			local_y = k.local_y;
 			const int type = c.ctrl & 0xf;
 			if (o.m_hide_thrown && type >= 2 && type <= 4 && thrown()) continue;   // (gpu_vdp1.h: set_hide_thrown)
-			k3 = with_3d && e.cmds3d[ci].valid && type <= 4 ? &own.cmds3d[ci] : nullptr;
+			// (and one with a corner past the camera, which the game's projection mirrors: frame.h, valid 2)
+			if (o.m_hide_thrown && with_3d && e.cmds3d[ci].valid == 2) continue;
+			k3 = with_3d && e.cmds3d[ci].valid == 1 && type <= 4 ? &own.cmds3d[ci] : nullptr;
 			if (k3 && !p3d_agrees(type)) k3 = nullptr;
 			if (k3) k3 = &e.cmds3d[ci];
 			k3_moved = k3 && (std::memcmp(k3->x, own.cmds3d[ci].x, sizeof k3->x) || std::memcmp(k3->y, own.cmds3d[ci].y, sizeof k3->y));

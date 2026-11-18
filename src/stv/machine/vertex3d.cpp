@@ -40,7 +40,8 @@ struct poly
 	float x[4], y[4], w[4];
 	uint32_t id;
 	bool ok;                          // false: the game's code made this polygon but we couldn't follow it (refuse it)
-	bool scenery;                     // one of the stage's own models (VF Remix's third projection: the ring's edge)
+	bool scenery;                     // one of the stage's own models (VF Remix's third and fourth projections: the ring's edge)
+	bool past;                        // a corner past the camera (VF Remix: projected with the depth's size, so mirrored)
 	uint64_t seq;                     // the publish it went out with
 };
 uint32_t mix(uint32_t a, uint32_t b, uint32_t c)
@@ -53,7 +54,7 @@ uint32_t mix(uint32_t a, uint32_t b, uint32_t c)
 
 // one corner before rounding: x, y in VDP1 coordinates (as the command's own), w = 1/depth; ok when the game's own
 // rounding of it gives the packed point the game stored
-struct vert { float x = 0, y = 0, w = 0; uint32_t packed = 0; bool ok = false; };
+struct vert { float x = 0, y = 0, w = 0; uint32_t packed = 0; bool ok = false, past = false; };
 
 struct impl : vertex3d
 {
@@ -96,7 +97,7 @@ struct impl : vertex3d
 	// the PCs looked at (each is also checked against the instruction the game has there)
 	std::vector<uint32_t> pcs() const
 	{
-		if (g == game::vfremix) return { 0x060249c0, 0x06024e70, 0x06025232, 0x06027582, 0x0602760c };
+		if (g == game::vfremix) return { 0x060249c0, 0x06024e70, 0x06025232, 0x060255a6, 0x06027582, 0x0602760c };
 		return { 0x0602a96c, 0x0602a84e, 0x0602aae0, 0x0602e5c6, 0x0602e798, 0x06051428 };
 	}
 
@@ -124,6 +125,9 @@ struct impl : vertex3d
 			// the slave's third copy (projection 0x060250A6-0x06025128, polygons up to 0x06025232), quads only: the
 			// stage's own models, e.g. the ring's edge
 			else if (which == 1 && pc == 0x06025232 && op == 0xd00c) remix_face(which, c, 0x060ee000, true);
+			// its fourth copy (projection 0x06025412-0x06025494, polygons up to 0x060255A6), the same: the stage's models
+			// in the round intros and replays (their cameras), the ring's edge among them
+			else if (pc == 0x060255a6 && op == 0xd00a) remix_face(which, c, 0x060ee000, true);
 			// the command builder's two entries (master): the pass is complete, its polygons go to VDP1
 			else if (which == 0 && ((pc == 0x06027582 && op == 0xd513) || (pc == 0x0602760c && op == 0xd512))) publish();
 			return;
@@ -176,6 +180,7 @@ struct impl : vertex3d
 		const auto &m = b.wram_h;
 		const int32_t x = int32_t(rd32(m, rec)), y = int32_t(rd32(m, rec + 4)), z = int32_t(rd32(m, rec + 8));
 		const uint32_t packed = rd32(m, rec + 0x0c);
+		v.past = z <= 0;   // (past the camera: the game keeps a polygon with any corner in front, z > 0, 0x060255AA)
 		const uint32_t d = (z < 0 ? 0u - uint32_t(z) : uint32_t(z)) + 0x100u;
 		if (d == 0) return false;
 		const int64_t q = int64_t(0x3517dbe0000ll / int64_t(d));
@@ -214,7 +219,9 @@ struct impl : vertex3d
 			const int src = (tri && i == 3) ? 2 : i;
 			const uint8_t idx = b.wram_h[(face + 8 + uint32_t(src)) & 0xfffff];
 			vert v;
-			if (!remix_vertex(base + uint32_t(idx) * 16, v) || v.packed != k.c[i])
+			const bool got = remix_vertex(base + uint32_t(idx) * 16, v);
+			p.past = p.past || v.past;
+			if (!got || v.packed != k.c[i])
 			{
 				if (std::getenv("VERTEX3D_DEBUG") && st.polys_bad < 20)
 					std::fprintf(stderr, "refused: cpu%d base %08x quads %d tri %d corner %d idx %u entry %08x want %08x rec %08x frame %llu\n", which, base, quads, tri, i, idx,
@@ -305,6 +312,18 @@ struct impl : vertex3d
 				std::fprintf(stderr, "ambiguous %08x %08x %08x %08x:", k.c[0], k.c[1], k.c[2], k.c[3]);
 				for (uint32_t slot : it->second) { const poly &p = published[slot]; std::fprintf(stderr, " [slot %08x id %08x x0 %.3f y0 %.3f w0 %.4f ok %d]", slot, p.id, p.x[0], p.y[0], p.w[0], p.ok); }
 				std::fprintf(stderr, "\n");
+			}
+			if (best && !clash && best->past)
+			{
+				// a corner past the camera (VF Remix: the game projects it with its depth's size, so it lands mirrored, a
+				// spike off the ring's edge): marked (valid 2), its corners its words, no id (not blended); Crisp leaves
+				// it out (gpu_vdp1.cpp, as a thrown corner), Arcade draws the command as the board did
+				vdp1_cmd3d &d = e.cmds3d[i];
+				for (int j = 0; j < 4; j++) { d.x[j] = float(int16_t(k.c[j] >> 16)); d.y[j] = float(int16_t(k.c[j] & 0xffff)); d.w[j] = 1; }
+				d.valid = 2;
+				d.scenery = best->scenery ? 1 : 0;
+				st.past++;
+				continue;
 			}
 			if (!best || clash || !best->ok) { if (clash) st.ambiguous++; continue; }
 			vdp1_cmd3d &d = e.cmds3d[i];

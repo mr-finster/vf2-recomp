@@ -1,9 +1,14 @@
 // See widescreen.h and docs/widescreen.md. Ours: the replacement code below is written here, instruction by
 // instruction; the only things taken from the games are addresses, lengths and the CRC-32 of the bytes replaced.
 //
-// VF Remix: nothing to patch. Its 3D path (master 0x060247D8, slave 0x06024C88) projects every model of both
-// fighters every frame and keeps every front-facing polygon whatever its screen x; the only tests are depth range and
-// facing. Polygons already reach x = -691 and 953 in the 4:3 game (docs/widescreen.md).
+// VF Remix: the fighters' 3D path (master 0x060247D8, slave 0x06024C88) projects every model of both fighters every
+// frame and keeps every front-facing polygon whatever its screen x; the only tests are depth range and facing.
+// Polygons already reach x = -691 and 953 in the 4:3 game (docs/widescreen.md). The stage's own models (the slave's
+// third copy, 0x0602508C, the fights; its fourth, 0x060253F8, the round intros and replays: the ring's edge strips)
+// do have a screen box: a polygon whose four corners all have x 9 or less, or all 687 or more, is dropped
+// (0x0602527C-0x060252CC, its two bounds the words at 0x060252A6/A8; the fourth copy's 17 and 671 at 0x060255FE/600).
+// In the 16:9 sides that left the ring's edge cut off where it leaves the 4:3 picture, the floor's own edge showing in
+// steps below it. We move the bounds out past the wider picture's edges (by its extra half-width and 10 dots).
 //
 // VF Kids: polygons are dropped after projection when any corner is past a box around the screen centre. The box
 // comes from a table of 7 (x, y) half-sizes, picked by a setter (0x0602A98C) that copies the chosen pair into the
@@ -94,6 +99,20 @@ void vfkids(patch_set &s, int add)
 	}
 }
 
+void vfremix(patch_set &s, int extra)
+{
+	// the stage models' screen boxes, x bounds (words): the third copy's (the literals of 0x06025282/84: 9 and 687, the
+	// fights) and the fourth's (0x060255DA/DC: 17 and 671, the round intros and replays)
+	const struct { uint32_t at, crc; } boxes[] = { { 0x060252a6, 0x5aca3868u }, { 0x060255fe, 0x6e26fa0cu } };
+	for (const auto &b : boxes)
+	{
+		sh2_asm a{ b.at, {} };
+		a.w16(uint16_t(int16_t(-extra - 10)));
+		a.w16(uint16_t(int16_t(703 + extra + 10)));
+		s.patches.push_back(make("VF Remix: a stage models' screen box widened in x", b.at, 4, b.crc, std::move(a.out)));
+	}
+}
+
 } // namespace
 
 patch_set widescreen_patches(game g, double aspect)
@@ -107,6 +126,8 @@ patch_set widescreen_patches(game g, double aspect)
 	const int add = int(std::ceil(2.0 * half - 352.0));
 	if (add > 0x7fff - 500) return s;
 	if (g == game::vfkids) vfkids(s, add);
+	// VF Remix's stage box: out to the wider picture's edges (118 dots each side at 16:9) and 10 more
+	if (g == game::vfremix) vfremix(s, int(std::ceil(half - 352.0)));
 	return s;
 }
 
