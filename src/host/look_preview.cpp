@@ -24,6 +24,10 @@ look_preview::look_preview(const std::string &zip)
 void look_preview::frame()
 {
 	model2a &m = *m_board;
+	// (asked to stop (the screen gone, the game quitting): no more frames, so a boot's or a replay's thousands of them
+	// end at once, and what started them says it didn't finish)
+	if (!m_stopped && m_stop && (m_frames & 31) == 0 && m_stop()) m_stopped = true;
+	if (m_stopped) return;
 	m.m_in0 = uint8_t(~m_held[0]); m.m_in1 = uint8_t(~m_held[1]); m.m_in2 = uint8_t(~m_held[2]); m.m_sw = 0xff;
 	m.run_frame();
 	m_frames++;
@@ -43,17 +47,19 @@ bool look_preview::boot()
 	model2a &m = *m_board;
 	m.hide_free_play_text();
 	m.reset();
-	for (int i = 0; i < 120 && !m.force_free_play() && !m.free_play(); i++) m.run_frame();
+	auto stop_now = [this] { if (!m_stopped && m_stop && m_stop()) m_stopped = true; return m_stopped; };
+	for (int i = 0; i < 120 && !m.force_free_play() && !m.free_play(); i++) { if (i % 32 == 0 && stop_now()) return false; m.run_frame(); }
 	m.shorten_warning();
 	m.set_preview(1 - m_side, true);
-	if (!m.apply_random_fighters() || !m.random_fighters_on()) return false;
+	if (stop_now() || !m.apply_random_fighters() || !m.random_fighters_on()) return false;
+	if (stop_now()) return false;
 	m.random_fighters_decode();   // (every texture a part may take, decoded once: a look then costs a few ms)
 	m.reset();
 	m.forget_boot();
-	for (int i = 0; i < 3000 && !m.past_boot(); i++) frame();
+	for (int i = 0; i < 3000 && !m.past_boot() && !m_stopped; i++) frame();
 	m.set_hud_hidden(true);
 	m.set_smooth(true);
-	m_booted = m.past_boot();
+	m_booted = m.past_boot() && !m_stopped;
 	return m_booted;
 }
 

@@ -163,9 +163,11 @@ which it meets as ever, and each side is told the other's version (`them`: a Qui
 a code room host's guest, a Rooms 2 seat). A code's room's host made its session before anyone's in it: its welcome says
 its look, which a release's game only shows (its blob has the release form); when the guest comes, the host's session is
 made again for them, as for their terms. By address: never (no lobby to say). A match has looks only when both sides'
-extras are this form (`Adapter::begin`, the same on both sides, a watcher's too); otherwise every player plays as a
-release's (player 1 from the blob, player 2 from their extra's release form) and this player is told "Your look shows
-only to players with Customize". `begin` forgets every offline look first (`random_fighters_forget`), then puts each
+extras are this form and either has a look worn (`C` alone and `C=` + a release's setting are none: `Adapter::begin`,
+the same on both sides, a watcher's too); otherwise every player plays as a release's (player 1 from the blob, player 2
+from their extra's release form), its watch start a release's (the release's terms, `watch_blob` with player 2's
+release form: a release's watcher watches two Customize games wearing no look), and this player, if wearing one, is told
+once a session "Your look shows only to players with Customize". `begin` forgets every offline look first (`random_fighters_forget`), then puts each
 look on through Random fighter's own way (`model2a::set_custom_looks`: made on the carrier as the select ends; the save
 state then holds them). Watchers: the watch blob with the host's look in its fighter's place (`watch_blob_looks`); the
 match's terms `+looks2`, so a release's watcher is told "another version (Customize)". The VS reveal: "LOOK: AKIRA".

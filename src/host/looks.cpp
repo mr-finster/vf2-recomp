@@ -1,5 +1,6 @@
 // Game > Customize's saved looks and share codes (looks.h)
 #include "looks.h"
+#include "safe_file.h"
 
 #include <algorithm>
 #include <cctype>
@@ -23,6 +24,61 @@ std::string trim(const std::string &s)
 	return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
 }
 } // namespace
+
+// A look as looks.ini's numbers (VF4's slot line's shape: each place a number, colours as hex), and back: the look
+// normalised first (the moves as rows), so what's written is what's worn
+std::string slot_fields(const Look &in)
+{
+	const Look l = normalise(in);
+	std::string out;
+	auto num = [&](int v) { out += (out.empty() ? "" : " ") + std::to_string(v); };
+	auto hex = [&](uint32_t c) { char b[8]; snprintf(b, sizeof b, "%06X", c & 0xffffff); out += std::string(" ") + (c ? b : "-"); };
+	for (int8_t p : l.part) num(p);
+	num(l.fit ? 1 : 0);
+	num(l.stance); num(l.size);
+	for (int8_t r : l.row) num(r);
+	num(l.pose); num(l.voice); num(l.outfit);
+	hex(l.skin); hex(l.main);
+	num(l.detail); num(l.hair);
+	return out;
+}
+
+bool read_fields(const char *q, Look &l, std::string &name)
+{
+	l = Look{};
+	auto word = [&](std::string &w) { while (*q == ' ' || *q == '\t') q++; const char *a = q; while (*q && *q != ' ' && *q != '\t' && *q != '\n' && *q != '\r') q++; w.assign(a, q); return !w.empty(); };
+	auto num = [&](auto &v, int lo, int hi) {
+		std::string w;
+		if (!word(w)) return false;
+		char *e = nullptr;
+		const long n = strtol(w.c_str(), &e, 10);
+		if (*e || n < lo || n > hi) return false;
+		v = static_cast<std::remove_reference_t<decltype(v)>>(n);
+		return true;
+	};
+	auto hex = [&](uint32_t &c) {
+		std::string w;
+		if (!word(w)) return false;
+		if (w == "-") { c = 0; return true; }
+		char *e = nullptr;
+		const unsigned long n = strtoul(w.c_str(), &e, 16);
+		if (*e || w.size() != 6) return false;
+		c = 0x01000000u | uint32_t(n);
+		return true;
+	};
+	int fit = 0;
+	for (int8_t &p : l.part) if (!num(p, -1, 127)) return false;
+	if (!num(fit, 0, 1) || !num(l.stance, -1, 127) || !num(l.size, -1, 127)) return false;
+	for (int8_t &r : l.row) if (!num(r, -1, 127)) return false;
+	if (!num(l.pose, -1, 127) || !num(l.voice, -1, 127) || !num(l.outfit, -1, 127) || !hex(l.skin) || !hex(l.main) ||
+	    !num(l.detail, -1, HUES - 1) || !num(l.hair, -1, HUES - 1))
+		return false;
+	l.fit = fit != 0;
+	l.moves = MOVES_ROWS;
+	l = normalise(l);
+	name = trim(q);
+	return true;
+}
 
 bool Book::load(const std::string &path)
 {
@@ -53,46 +109,74 @@ bool Book::load(const std::string &path)
 				q = e;
 			}
 		}
-		else if (k == "slot")   // fighter, slot, the look's share code, then its name
+		else if (k == "slot")   // fighter, slot, the look (its numbers, VF4's shape; or its share code, before 0018), its name
 		{
 			int fi = -1, si = -1, n = 0;
-			char code[64] = {};
-			if (sscanf(v.c_str(), "%d %d %63s %n", &fi, &si, code, &n) < 3 || fi < 0 || fi >= FIGHTERS || si < 0 || si >= SLOTS) continue;
-			int cf = -1;
+			char first[64] = {};
+			if (sscanf(v.c_str(), "%d %d %63s %n", &fi, &si, first, &n) < 3 || fi < 0 || fi >= FIGHTERS || si < 0 || si >= SLOTS) continue;
 			Look lk;
-			if (!read_code(code, cf, lk) || cf != fi) continue;
+			std::string name;
+			char *e = nullptr;
+			strtol(first, &e, 10);
+			if (e && *e == 0) {   // (the numbers: slot_fields)
+				const char *q = v.c_str();
+				for (int skip = 0; skip < 2; skip++) { while (*q == ' ') q++; while (*q && *q != ' ') q++; }
+				if (!read_fields(q, lk, name)) continue;
+			}
+			else {
+				int cf = -1;
+				if (!read_code(first, cf, lk) || cf != fi) continue;
+				name = n > 0 ? trim(v.substr(size_t(n))) : std::string();
+			}
 			Slot &s = profiles[size_t(at)].slots[size_t(fi)][size_t(si)];
 			s.look = lk;
-			s.name = n > 0 ? trim(v.substr(size_t(n))).substr(0, MAX_NAME) : std::string();
+			s.name = name.substr(0, MAX_NAME);
 		}
 	}
 	fclose(f);
 	return true;
 }
 
-void Book::save(const std::string &path) const
+bool Book::save(const std::string &path) const
 {
-	const std::string tmp = path + ".new";
-	FILE *f = fopen(tmp.c_str(), "w");
-	if (!f) return;
-	fprintf(f, "# Game > Customize's looks: each profile, the look worn by each fighter (active: Akira, Jacky, Sarah, Kage, Lau,\n");
-	fprintf(f, "# Jeffry, Pai, Wolf, Shun, Dural, Lion), and its looks (slot = fighter, slot, the look's share code, its name;\n");
-	fprintf(f, "# online = the fighter whose look goes online; random = what Random changes: 1 the looks only, 2 the moves only)\n");
-	fprintf(f, "player1 = %d\nplayer2 = %d\n", player[0], player[1]);
+	// (the whole file made first, then written once beside the old one, through to the disk, and swapped in: every
+	// step checked; on any failure the old file's left as it was and false said, the caller tells the player)
+	std::string text;
+	auto put = [&text](const char *fmt, auto... a) {
+		if constexpr (sizeof...(a) == 0) text += fmt;
+		else {
+			char buf[1024];
+			const int n = snprintf(buf, sizeof buf, fmt, a...);
+			if (n > 0) text.append(buf, size_t(std::min(n, int(sizeof buf) - 1)));
+		}
+	};
+	put("# Game > Customize's looks: each profile, the look worn by each fighter (active: Akira, Jacky, Sarah, Kage, Lau,\n");
+	put("# Jeffry, Pai, Wolf, Shun, Dural, Lion), and its looks: slot = fighter slot, then the head, torso, upper arms,\n");
+	put("# forearms, hands, hips, thighs, shins, feet (records, -1 the fighter's own), fit (1 the bones fitted), stance,\n");
+	put("# size (records), the moves' rows: punches, kicks, low, throws, specials, jumping, getting up, down (fighters),\n");
+	put("# win pose, voice (fighters), costume (a record), skin, clothes (RRGGBB, - as made), details, hair (hues 0-127,\n");
+	put("# -1 as made), the look's name. online = the fighter whose look goes online; random = what Random changes:\n");
+	put("# 1 the looks only, 2 the moves only. A slot line with a share code in the numbers' place is read too\n");
+	put("player1 = %d\nplayer2 = %d\n", player[0], player[1]);
 	for (const Profile &p : profiles)
 	{
-		fprintf(f, "\nprofile = %s\nactive =", p.name.c_str());
-		for (uint8_t a : p.active) fprintf(f, " %d", a);
-		fprintf(f, "\n");
-		if (p.online >= 0) fprintf(f, "online = %d\n", p.online);
-		if (p.random_lock) fprintf(f, "random = %d\n", p.random_lock);
+		put("\nprofile = %s\nactive =", p.name.c_str());
+		for (uint8_t a : p.active) put(" %d", a);
+		put("\n");
+		if (p.online >= 0) put("online = %d\n", p.online);
+		if (p.random_lock) put("random = %d\n", p.random_lock);
 		for (int fi = 0; fi < FIGHTERS; fi++)
 			for (int si = 0; si < SLOTS; si++)
 				if (const Slot &s = p.slots[size_t(fi)][size_t(si)]; !(s == Slot{}))
-					fprintf(f, "slot = %d %d %s%s%s\n", fi, si, share_code(fi, s.look).c_str(), s.name.empty() ? "" : " ", s.name.c_str());
+					put("slot = %d %d %s%s%s\n", fi, si, slot_fields(s.look).c_str(), s.name.empty() ? "" : " ", s.name.c_str());
 	}
-	fclose(f);
-	std::rename(tmp.c_str(), path.c_str());
+	const std::string tmp = path + ".new";
+	FILE *out = fopen(tmp.c_str(), "w");
+	if (!out) return false;
+	const bool written = fwrite(text.data(), 1, text.size(), out) == text.size();
+	const bool flushed = written && flush_to_disk(out);
+	if (fclose(out) != 0 || !flushed) { std::error_code ec; std::filesystem::remove(tmp, ec); return false; }
+	return replace_file(path, tmp);
 }
 
 std::array<Look, FIGHTERS> Book::worn_by(int pl) const

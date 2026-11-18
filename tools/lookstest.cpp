@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <sstream>
 #include <random>
 #include <string>
 #include <vector>
@@ -288,7 +289,21 @@ int main()
 			b.profiles[size_t(p)].slots[size_t(fi)][size_t(si)] = { i % 2 ? "LOOK " + std::to_string(i) : "", random_look(r, i % 3) };
 			b.profiles[size_t(p)].active[size_t(fi)] = uint8_t(si);
 		}
-		b.save(path);
+		expect(b.save(path), "looks.ini saved");
+		{   // (saved twice in a row, the second over the first (Windows' rename failed over an existing file): both read back)
+			looks::Book twice = b;
+			twice.profiles[1].name = "SECOND";
+			twice.profiles[1].slots[4][5] = { "AGAIN", random_look(r, 2) };
+			looks::Book back1, back2;
+			expect(b.save(path) && back1.load(path) && back1.profiles[1].name == b.profiles[1].name, "looks.ini saved again, over the first, and read back");
+			expect(twice.save(path) && back2.load(path) && back2.profiles[1].name == "SECOND" && back2.profiles[1].slots[4][5] == twice.profiles[1].slots[4][5],
+			       "looks.ini's next save over it read back (not left in .new)");
+			expect(!std::filesystem::exists(path + ".new"), "no looks.ini.new left");
+			// (a save that can't be made: false said, the file there before left whole)
+			const std::string bad = (std::filesystem::temp_directory_path() / "lookstest-no-such-folder" / "looks.ini").string();
+			expect(!b.save(bad), "a save that can't be written says so");
+			expect(b.save(path), "looks.ini saved");
+		}
 		looks::Book c;
 		expect(c.load(path), "looks.ini read");
 		bool same = c.player == b.player;
@@ -298,6 +313,27 @@ int main()
 				for (int si = 0; si < looks::SLOTS; si++) same = same && c.profiles[size_t(p)].slots[size_t(fi)][size_t(si)] == b.profiles[size_t(p)].slots[size_t(fi)][size_t(si)];
 		}
 		expect(same, "looks.ini round trip");
+		{   // (VF4's slot lines: numbers; a line as 0001-0017 wrote it, a share code in their place, read too)
+			std::string text;
+			if (FILE *t = fopen(path.c_str(), "r")) { char buf[512]; while (fgets(buf, sizeof buf, t)) text += buf; fclose(t); }
+			const size_t at = text.find("\nslot = ");
+			int fields = 0;
+			if (at != std::string::npos) { std::stringstream ls(text.substr(at + 8, text.find('\n', at + 1) - at - 8)); std::string w; while (ls >> w) fields++; }
+			expect(at != std::string::npos && fields >= 29, ("looks.ini's slot lines are numbers (" + std::to_string(fields) + " words)").c_str());
+			looks::Look old;
+			old.part[fighter_look::TORSO] = 7;
+			old.row[fighter_look::ROW_THROWS] = 3;
+			old.moves = fighter_look::MOVES_ROWS;
+			old.hair = 40;
+			old = looks::normalise(old);
+			if (FILE *t = fopen(path.c_str(), "w")) {
+				fprintf(t, "player1 = 0\nplayer2 = 1\nprofile = OLD\nactive = 2 0 0 0 0 0 0 0 0 0 0\nslot = 0 2 %s RED ONE\n", looks::share_code(0, old).c_str());
+				fclose(t);
+			}
+			looks::Book o;
+			expect(o.load(path) && o.profiles[0].slots[0][2].look == old && o.profiles[0].slots[0][2].name == "RED ONE" && o.profiles[0].worn(0) == old,
+			       "looks.ini: a slot line with a share code (0001-0017's) read");
+		}
 		expect(c.worn_by(0)[3] == b.profiles[2].worn(3), "player 1's looks from their profile");
 		looks::Book none;
 		expect(!none.any() && !none.load(path + ".none"), "no looks.ini: nothing worn");

@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <memory>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -69,6 +70,10 @@ public:
 	bool demoing() const { return !m_demo.empty(); }
 	static constexpr float YAW = 135, DISTANCE = 2.8f, HEIGHT = 0;
 	int frames_run() const { return m_frames; }
+	// Asked between frames whether to stop (the screen closed, the game quitting): once it says so, no more frames are
+	// run and a boot, a start or a replay then under way gives up (stopped() true)
+	void stop_if(std::function<bool()> f) { m_stop = std::move(f); }
+	bool stopped() const { return m_stopped; }
 	int base() const { return m_base; }
 	int costume() const { return m_costume; }
 	model2a &board() { return *m_board; }
@@ -78,6 +83,8 @@ private:
 	const bitmap_rgb32 *m_last = nullptr;
 	bool m_booted = false;
 	int m_base = -1, m_costume = 0, m_stance = -1, m_frames = 0;
+	std::function<bool()> m_stop;
+	bool m_stopped = false;
 	int m_p2 = -1;                                // (the hidden opponent's fighter now: one the look shown doesn't use)
 	std::vector<uint8_t> m_before, m_select, m_ready;   // (the frame before the select; the select, on m_select_stage; READY)
 	std::vector<std::vector<uint32_t>> m_plain;   // (READY's own first pictures, no change: what a change is told from)

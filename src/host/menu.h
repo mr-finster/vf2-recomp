@@ -109,6 +109,7 @@ public:
 	bool m_vs_under = false;   // (the versus screen's names hidden under an open page)
 	std::string m_vs_rml;      // (its words as last laid out)
 	void keep_versus(double seconds) { if (versus_showing()) m_vs_until = std::max(m_vs_until, SDL_GetTicks() + uint64_t(seconds * 1000)); }   // (hotfix 5: held through a match's boot)
+	const std::string &toast_text() const { return m_toast_text; }           // (tests: the note's words)
 	void hide_versus() { if (m_vs_until) m_vs_until = SDL_GetTicks(); }   // (gone at the next draw: a match over before its time)
 	// At the bottom in the middle over the game, while it's set: what the players are waited for (Press Start)
 	void set_banner(const std::string &title, const std::string &sub = "", const std::string &key = "");   // (key: a button, shown as one after the title)
@@ -123,6 +124,7 @@ public:
 	                                      // selected before if it has an id the new page has too, else the page's start)
 	size_t depth() const { return m_stack.size(); }
 	const std::string &top_name() const { static const std::string none; return m_stack.empty() ? none : m_stack.back().name; }
+	const menu_page *top_page() const { return m_stack.empty() ? nullptr : &m_stack.back(); }   // (tests: the page shown, its items)
 	SDL_Window *window() const;
 	int selected() const { return m_sel; }
 	bool pad_mode() const { return m_pad; }  // the last input a pad's (else the keyboard's or the mouse's)

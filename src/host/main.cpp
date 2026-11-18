@@ -213,6 +213,7 @@
 #include "online.h"
 #include "present_rate.h"
 #include "looks.h"
+#include "safe_file.h"
 #include "customise.h"
 #include "customise_preview.h"
 #include "links.h"
@@ -807,25 +808,7 @@ bool load_blob(const std::string &path, void *dst, size_t n)
 	return true;
 }
 
-// Writes a file's data through to the disk before it replaces the old one: a rename alone can reach
-// the disk first, and a power cut would then leave an empty file.
-bool flush_to_disk(FILE *f)
-{
-	if (fflush(f) != 0) return false;
-#ifdef _WIN32
-	return _commit(_fileno(f)) == 0;
-#else
-	return fsync(fileno(f)) == 0;
-#endif
-}
-
-bool replace_file(const std::string &path, const std::string &tmp)
-{
-	std::error_code ec;
-	std::filesystem::rename(tmp, path, ec);
-	if (ec) { std::filesystem::remove(tmp, ec); return false; }
-	return true;
-}
+// (a file written beside the old one, flushed to the disk, then swapped in: safe_file.h's flush_to_disk, replace_file)
 
 // Written beside the old file, flushed to the disk, then swapped in: a crash mid-save leaves the
 // previous one whole.
@@ -3797,7 +3780,10 @@ int main(int argc, char **argv)
 	bool looks_due = false;
 	auto looks_want_on = [&] { return look_book.any() || !cfg.random_player[0].empty() || !cfg.random_player[1].empty() || cfg.random_cpu; };
 	cu.changed = [&] {
-		look_book.save(looks_path);   // (every change kept at once, as VF4's)
+		if (!look_book.save(looks_path)) {   // (every change kept at once, as VF4's; not saved: said, the old file left as it was, tried again at the next change)
+			menu.toast(std::string(tr::CU_NOT_SAVED), 4);
+			fprintf(stderr, "Customize: couldn't save the looks to %s\n", looks_path.c_str());
+		}
 		cfg.online.look = online_look();
 		if (g_match_board) return;    // (an online match's board: this player's looks are the machine's again after it)
 		if (looks_want_on() == m.random_fighters_on()) { apply_looks(); looks_due = false; return; }
@@ -4995,7 +4981,8 @@ int main(int argc, char **argv)
 					                   online.slow_local() ? std::string(tr::VS_MAC_LOCAL) : online.in_room2() ? std::string() : std::string(tr::VS_BOTH_PRESS_START),   // (a room's seat presses Start itself: no "Both press Start" there; the text only, the set-up round it as ever)
 					                   online.via_relay(),
 					                   online.player_country(0), online.player_country(1), ft[0], ft[1] });
-				if (!watching && online.look_left_out()) menu.toast(std::string(tr::CU_LOOK_LOCAL_ONLY), 6);   // (Customize's: the other's game doesn't know looks)
+				static bool said_local = false;   // (said once a session, not every match: VF4's toasts don't nag)
+				if (!watching && online.look_left_out() && !said_local) { menu.toast(std::string(tr::CU_LOOK_LOCAL_ONLY), 6); said_local = true; }   // (Customize's: the other's game doesn't know looks)
 			}
 			fprintf(stderr, "online: %s\n", Online::log_masked(n.text.en()).c_str());
 		}
@@ -5656,7 +5643,7 @@ int main(int argc, char **argv)
 		// testing (Game > Customize's pictures): VF2_TEST_CUSTOMIZE="pass[:fighter:category:tab[:costume]]" opens the menu at
 		// Game > Customize at that pass (the fighter, the category and its tab shown: customise::test_show); VF2_TEST_KEYS=
 		// "key@pass,key@pass-pass2" presses a key there (held to pass2: J, L... the camera's), names as VF2_MENU_KEYS',
-		// "ctrl+c" with Ctrl. The window then: VF2_SHOT_AT
+		// "ctrl+c" with Ctrl, "text:1A2B3C" typed. The window then: VF2_SHOT_AT
 		if (static const char *tc = getenv("VF2_TEST_CUSTOMIZE"); tc && pass == atoll(tc)) {
 			int f = 0, c = 0, t = 0, k = 0;
 			if (const char *q = strchr(tc, ':')) sscanf(q + 1, "%d:%d:%d:%d", &f, &c, &t, &k);
@@ -5674,6 +5661,16 @@ int main(int argc, char **argv)
 				if (sscanf(t.c_str() + at + 1, "%lld-%lld", &from, &to) < 1) continue;
 				if (to < from) to = from;
 				std::string name = t.substr(0, at);
+				if (name.rfind("text:", 0) == 0) {   // ("text:1A2B3C@pass": typed, as the keyboard's text comes: a hex colour, a name)
+					if (pass != from) continue;
+					static std::string typed;   // (kept: the event points at it till it's handled, this pass)
+					typed = name.substr(5);
+					SDL_Event k{};
+					k.type = SDL_EVENT_TEXT_INPUT;
+					k.text.text = typed.c_str();
+					SDL_PushEvent(&k);
+					continue;
+				}
 				const bool ctrl = name.rfind("ctrl+", 0) == 0;
 				if (ctrl) name.erase(0, 5);
 				static const std::map<std::string, SDL_Scancode> names = {

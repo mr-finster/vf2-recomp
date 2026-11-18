@@ -851,7 +851,7 @@ void Online::feed_begin()
 	// (the session's blob, and after it the guest's fighter, which its hello carried: a watcher plays the match from
 	// both, as the host does; vf2net::watch_blob)
 	s.blob = adapter.looks_match ? vf2net::watch_blob_looks(session->blob(), adapter.extras[0], adapter.extras[1])
-	                             : vf2net::watch_blob(session->blob(), session->opponent_extra());
+	                             : vf2net::watch_blob(session->blob(), vf2net::release_form(session->opponent_extra()));   // (no look worn: a release's blob, its watchers' too)
 	s.meta.snap = adapter.snap_format() != 0;   // (a watcher come late asks for its snapshot)
 	adapter.sound_log = true;   // (the sound bytes of the frames before a snapshot go with it)
 	snapper.stop();

@@ -376,7 +376,10 @@ bool Adapter::begin(const std::vector<uint8_t> &blob)
 		memcpy(&seed, blob.data() + BASE, 4);
 		const std::string host_x(reinterpret_cast<const char *>(blob.data()) + FIXED, blob[FIXED - 1]);
 		std::string x[2] = { hosting ? own_extra : watching ? host_x : their_extra, hosting ? their_extra : own_extra };
-		looks_match = look_form(x[0]) && look_form(x[1]);
+		// (and a look actually worn by either: "C" alone, or "C=" and a release's setting, is no look, so two Customize
+		// games with none play, and are watched, as two releases: the release's terms and blob, a release's watcher welcome)
+		auto worn = [](const std::string &e) { return look_form(e) && e.size() > 1 && e[1] != '='; };
+		looks_match = look_form(x[0]) && look_form(x[1]) && (worn(x[0]) || worn(x[1]));
 		if (!looks_match) x[0] = release_form(host_x), x[1] = release_form(x[1]);
 		for (int p = 0; p < 2; p++) {
 			if (looks_match && !(x[p].size() > 1 && x[p][1] == '=')) {

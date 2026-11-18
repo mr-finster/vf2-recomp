@@ -46,7 +46,7 @@
 .cu-prof { position: absolute; left: 36dp; top: 160dp; height: 32dp; display: flex; align-items: center; gap: 4dp; }
 .cu-costume { position: absolute; left: 320dp; top: 160dp; height: 32dp; display: flex; align-items: center; gap: 4dp; }
 .cu-slots { position: absolute; left: 36dp; top: 200dp; width: 564dp; height: 32dp; display: flex; align-items: center; gap: 4dp; }
-.cu-label { display: block; width: 64dp; font-size: 15dp; line-height: 32dp; font-weight: 600; color: #7f89b8; white-space: nowrap; }
+.cu-label { display: block; min-width: 64dp; margin-right: 6dp; font-size: 15dp; line-height: 32dp; font-weight: 600; color: #7f89b8; white-space: nowrap; }
 .cu-costume .cu-label { width: auto; margin-right: 10dp; }
 .cu-tab { box-sizing: border-box; display: block; height: 32dp; line-height: 30dp; padding: 0 10dp; font-size: 18dp; font-weight: 700; font-style: italic; color: #9aa4cf;
 	border-bottom: 2dp #00000000; border-radius: 4dp; white-space: nowrap; }

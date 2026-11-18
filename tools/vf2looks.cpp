@@ -207,6 +207,7 @@ int main(int argc, char **argv)
 	const std::string out = argv[3];
 	std::filesystem::create_directories(out);
 	if (const char *sc = getenv("VF_SCALE")) m.set_render_scale(atoi(sc));
+	if (const char *as = getenv("VF_ASPECT")) m.set_aspect(float(atof(as)));   // (the picture's shape: 1.7778 widescreen, as the game's)
 	m.hide_free_play_text();
 	fighter_look::Look looks[2][11];
 	uint8_t held[3] = {};
@@ -516,6 +517,41 @@ int main(int argc, char **argv)
 				if (vb != va && vc - vb == vb - va) { printf("count %06zx: %d %d %d\n", 0x500000 + k, va, vb, vc); shown++; }
 			}
 		}
+		else if (cmd == "relook") {   // relook P BASE SPEC: player P's look for BASE changed mid-run, as the game does (no reset: worn from the next pick)   TESTONLY
+			int p = 0, base = 0; std::string spec;
+			ss >> p >> base >> spec;
+			if (p < 1 || p > 2 || base < 0 || base > 10 || !lookspec(spec, looks[p - 1][base])) { fprintf(stderr, "vf2looks: %s?\n", line.c_str()); return 2; }
+			m.set_custom_looks(p - 1, looks[p - 1], 11);
+			printf("relook: player %d's %d now %s\n", p, base, spec.c_str());
+		}
+		else if (cmd == "made") { for (int s2 = 0; s2 < 2; s2++) printf("made p%d: %s\n", s2 + 1, m.random_made_look(s2).c_str()); }   // TESTONLY
+		else if (cmd == "statefuzz") {   // statefuzz N SEED: a save state's looks spoilt (TESTONLY: the review's untrusted fields)
+			// (the custom section, found by its tag "V2CU" in the state; random_host_state just before it; each iteration
+			// one word of either set to an edge or a random value, loaded as a watcher's snapshot is; refused or run 30
+			// frames; the first state loads again after each)
+			int n = 0; unsigned sd = 1; ss >> n >> sd;
+			std::vector<uint8_t> base;
+			m.save_state(base);
+			size_t tag = std::string::npos;
+			for (size_t i = 0; i + 4 <= base.size(); i++) if (base[i] == 'V' && base[i + 1] == '2' && base[i + 2] == 'C' && base[i + 3] == 'U') { tag = i; break; }
+			if (tag == std::string::npos) { printf("statefuzz: no custom section (no look worn?)\n"); continue; }
+			const size_t rnd_words = 2 * 6 + 2 + 26 + 3 + 4 + 2 * 4 + 1 + 2 + 26, cus_words = 1 + 26 + 2 + 2 * 32 + 2 * 13 * 32 + 2;
+			const size_t from = tag - 4 * rnd_words, to = tag + 4 * cus_words;
+			uint64_t x = sd * 0x9E3779B97F4A7C15ull + 1;
+			auto rnd = [&] { x ^= x << 13; x ^= x >> 7; x ^= x << 17; if (!x) x = 1; return x; };
+			static const uint32_t EDGE[] = { 0, 1, 2, 9, 11, 12, 13, 15, 25, 26, 127, 128, 255, 0x7fffffff, 0x80000000u, 0xffffffffu, 0x4c4f4f4bu };
+			int refused = 0, loaded = 0;
+			for (int it = 0; it < n; it++) {
+				std::vector<uint8_t> st = base;
+				const size_t w = from + 4 * size_t(rnd() % ((to - from) / 4));
+				const uint32_t v = rnd() % 3 ? EDGE[rnd() % std::size(EDGE)] : uint32_t(rnd());
+				memcpy(&st[w], &v, 4);
+				if (m.load_state(st.data(), st.size())) { loaded++; for (int k = 0; k < 30; k++) step(); }
+				else refused++;
+				if (!m.load_state(base.data(), base.size())) { printf("statefuzz: the first state didn't load again at %d\n", it); break; }
+			}
+			printf("statefuzz: %d spoilt states: %d refused, %d loaded and run 30 frames, no crash\n", n, refused, loaded);
+		}
 		else if (cmd == "seed") { unsigned x = 0; ss >> x; m.set_random_seed(x); }   // (Random's draws and colours from a seed, as a match's: the same every run)
 		else if (cmd == "cpu") { std::string w; ss >> w; m.set_random_opponents(w == "on"); }   // (Random opponents: the computer's fighters made; VF2_CPU_ROWS: by rows)
 		else if (cmd == "trace") { std::string w; ss >> w; trace_mask = w == "off" ? 0 : w == "both" ? 3 : 1 << (atoi(w.c_str()) - 1); }   // TESTONLY
@@ -601,6 +637,15 @@ int main(int argc, char **argv)
 			const look_preview::timing t = pv->show(l);
 			printf("preview_look %s: %s%s, load %.2f ms, build %.2f ms, first change +%d frames (%.1f ms), complete +%d (%.1f ms)\n", spec.c_str(), t.ok ? "ok" : "refused",
 				t.replayed ? " (replayed from the select)" : "", t.load_ms, t.build_ms, t.first_frame, t.first_ms, t.complete_frame, t.complete_ms);
+		}
+		else if (cmd == "preview_stop") {   // preview_stop N: a new preview board asked to stop after N frames of its boot: it gives up at once  TESTONLY
+			int n = 0; ss >> n;
+			auto q = std::make_unique<look_preview>(zip);
+			q->stop_if([&q, n] { return q->frames_run() >= n; });
+			const auto a = std::chrono::steady_clock::now();
+			const bool ok = q->start(0, 0, fighter_look::Look{});
+			printf("preview_stop %d: start %s, stopped %d, %d frames run, %.0f ms\n", n, ok ? "finished" : "gave up", q->stopped(), q->frames_run(),
+			       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count());
 		}
 		else if (cmd == "preview_cam") { float y, d, h; ss >> y >> d >> h; if (pv) pv->camera(y, d, h); }
 		else if (cmd == "preview_new") {   // preview_new ASPECT SIDE SCALE: a preview board of this shape, side and scale (before preview)

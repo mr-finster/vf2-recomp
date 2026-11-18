@@ -3,7 +3,7 @@
 # English's. A language fails on a box its text overflows where the English's doesn't (the English's own, listed,
 # are the layout's as it was), or on a check menutest makes that the English passes (what the screens do can't
 # depend on the language). Pictures: <out>/<code>/*.png.
-#   SDL_VIDEO_DRIVER=offscreen python3 tools/langcheck.py <menutest> <out folder> [codes...]
+#   SDL_VIDEO_DRIVER=offscreen [LANGCHECK_SIZE=1024x768] python3 tools/langcheck.py <menutest> <out folder> [codes...]
 # (with VF_LOBBY=<a lobby, e.g. tools/lobby's test/serve.mjs> the room screens too, one language at a time)
 import concurrent.futures
 import os
@@ -18,7 +18,8 @@ def run(menutest, out, code):
     d = os.path.join(out, code)
     os.makedirs(d, exist_ok=True)
     env = dict(os.environ, VF_LANG=code)
-    p = subprocess.run([menutest, d], env=env, capture_output=True, timeout=1200)
+    size = os.environ.get('LANGCHECK_SIZE', '').split('x')   # (LANGCHECK_SIZE=1024x768: menutest's window that size)
+    p = subprocess.run([menutest, d] + (size if len(size) == 2 else []), env=env, capture_output=True, timeout=1200)
     text = (p.stdout + p.stderr).decode('utf-8', 'replace')
     over = {}
     for line in text.splitlines():

@@ -46,7 +46,7 @@ struct Book
 	Book();
 	// looks.ini; false if there was none (the book as it was: the defaults)
 	bool load(const std::string &path);
-	void save(const std::string &path) const;   // (to path.new, then renamed over it)
+	bool save(const std::string &path) const;   // (to path.new, through to the disk, then over it; false: not saved, the old file kept)
 	// What player 0 or 1 wears, by fighter (model2a::set_custom_looks'); and whether anything's set at all (none: the
 	// game's code left as it was)
 	std::array<Look, FIGHTERS> worn_by(int player) const;
@@ -63,6 +63,9 @@ const std::array<uint32_t, 16> &main_chips();
 // fighter's (Dural's) first costume, the moves as rows (fighter_look::ROWS: an older code's one fighter's or three
 // mixed made rows; a row's fighter one whose moves are offered), a carrier's number or a book fighter's flag gone
 Look normalise(const Look &l);
+// A look as looks.ini's slot line's numbers (VF4's shape), and back (false: not that line's numbers); name: the rest
+std::string slot_fields(const Look &l);
+bool read_fields(const char *text, Look &l, std::string &name);
 
 // A look as a share code, e.g. "WO-CR92-8324": the base fighter's two letters (fighter_look::VF2's tags), then
 // Crockford's base 32 in groups of 4: version 1 (2 bits), the look's fields (as long as they need: a head, the upper and

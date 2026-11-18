@@ -51,5 +51,8 @@ const char *fighter_name(int fighter);
 
 // (tests: the category and tab shown, the fighter and costume, so a screen can be pictured at each)
 void test_show(int fighter, int category, int tab, int costume = 0);
+// Tests: the clipboard Copy and Paste use (the user's left alone), and what's on it
+void test_clipboard(const std::string &text);
+std::string test_clipboard();
 
 } // namespace customise

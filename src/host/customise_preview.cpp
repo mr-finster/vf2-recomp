@@ -140,6 +140,7 @@ void Preview::run()
 	using clock_ = std::chrono::steady_clock;
 	auto pv = std::make_unique<look_preview>(d->zip);
 	if (!pv->ok()) { state_ = State::failed; return; }
+	pv->stop_if([this] { std::lock_guard<std::mutex> lk(d->mx); return d->quit; });   // (its boot and replays end at once when asked to quit)
 	auto publish = [&](const bitmap_rgb32 &b) {
 		std::lock_guard<std::mutex> lk(d->mx);
 		d->w = b.width(), d->h = b.height();
@@ -183,6 +184,7 @@ void Preview::run()
 			look_preview::timing t;
 			if (!started) started = pv->start(f, c, l), t.replayed = true;
 			else t = pv->show(f, c, l);
+			if (pv->stopped()) return;   // (quitting: no picture made, nothing said)
 			if (!started) { state_ = State::failed; return; }
 			{
 				std::lock_guard<std::mutex> lk(d->mx);

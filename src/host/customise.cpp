@@ -90,10 +90,11 @@ const std::vector<int> PLACES[2][TABS] = {
 int at = 0, costume = 0, cat = 0;   // (the fighter, the costume shown, the category shown)
 int tab[2] = { 0, 0 };              // (the upper body's tab, the lower body's)
 std::string test_clip;              // (the clipboard of a hidden test run: the user's left alone)
-void clip_set(const std::string &t) { if (getenv("VF2_HIDDEN")) test_clip = t; else SDL_SetClipboardText(t.c_str()); }
+bool test_clip_on = false;          // (tests: test_clipboard, the clipboard test_clip)
+void clip_set(const std::string &t) { if (getenv("VF2_HIDDEN") || test_clip_on) test_clip = t; else SDL_SetClipboardText(t.c_str()); }
 std::string clip_get()
 {
-	if (getenv("VF2_HIDDEN")) return test_clip;
+	if (getenv("VF2_HIDDEN") || test_clip_on) return test_clip;
 	char *c = SDL_GetClipboardText();
 	std::string t = c ? c : "";
 	SDL_free(c);
@@ -221,6 +222,9 @@ std::vector<int> mv_choices(int r, int f)
 	std::vector<int> v{ f };
 	if (r == MV_VOICE) { for (int i = 0; i < G.n; i++) if (G.cast[i].number != f) v.push_back(G.cast[i].number); }
 	else for (int x : playable()) if (x != f) v.push_back(x);
+	// (a fighter with nothing in a row of moves isn't offered for it: every playable one has some in each, since 0018's
+	// probe found Kage's and Jeffry's down attacks, their pounces)
+	if (r >= MV_MOVE && r < MV_POSE) v.erase(std::remove_if(v.begin() + 1, v.end(), [r](int x) { return x >= 0 && x < FIGHTERS && !*ROW_KEYS[x][r - MV_MOVE]; }), v.end());
 	return v;
 }
 // a row's fighter (the fighter's own: f), and a row set to one (f's own: OWN)
@@ -316,6 +320,9 @@ std::string mv_hint(int r, int who)
 }
 
 } // namespace
+
+void test_clipboard(const std::string &text) { test_clip_on = true; test_clip = text; }
+std::string test_clipboard() { return test_clip; }
 
 void test_show(int f, int c, int t, int k)
 {
@@ -532,6 +539,13 @@ menu_page page(Host &h)
 	auto options = [&h, rename_look, copy_next, clear_look, share, paste, online, profile] {
 		menu_page o{ tr::CU_OPTIONS, "", {} };
 		auto then = [&h](std::function<void()> f) { return [&h, f] { h.menu.pop(); f(); }; };
+		// (VF4's five in its order: Rename, Copy to next look, Copy share code, Paste share code, Clear this look; then
+		// VF2's own two, Random changes and Online look, as VF1's)
+		o.items.push_back({ tr::CU_RENAME, tr::CU_RENAME_HELP, {}, {}, then(rename_look) });
+		o.items.push_back({ tr::CU_COPY_NEXT, tr::CU_COPY_HELP, {}, {}, then(copy_next) });
+		o.items.push_back({ tr::CU_SHARE, tr::CU_SHARE_HELP, {}, {}, then(share) });
+		o.items.push_back({ tr::CU_PASTE, tr::CU_PASTE_HELP, {}, {}, then(paste) });
+		o.items.push_back({ tr::CU_CLEAR, tr::CU_CLEAR_HELP, {}, {}, then(clear_look) });
 		static const tr::text LOCK[3] = { tr::CU_LOCK_ALL, tr::CU_LOCK_LOOKS, tr::CU_LOCK_MOVES };
 		o.items.push_back({ tr::CU_RANDOM_LOCK, tr::CU_RANDOM_LOCK_HELP, [profile] { return std::string(LOCK[std::min<int>(profile().random_lock, 2)]); },
 		                    [&h, profile](int d) { profile().random_lock = uint8_t(wrap(profile().random_lock + d, 3)); h.changed(); },
@@ -539,11 +553,6 @@ menu_page page(Host &h)
 		o.items.push_back({ tr::CU_ONLINE, tr::CU_ONLINE_HELP,
 		                    [profile] { const int f = profile().online_fighter(); return f < 0 ? std::string(tr::CU_ONLINE_NONE) : std::string(NAMES[f]); },
 		                    [online](int d) { online(d); }, [online] { online(0); } });
-		o.items.push_back({ tr::CU_RENAME, tr::CU_RENAME_HELP, {}, {}, then(rename_look) });
-		o.items.push_back({ tr::CU_COPY_NEXT, tr::CU_COPY_HELP, {}, {}, then(copy_next) });
-		o.items.push_back({ tr::CU_SHARE, tr::CU_SHARE_HELP, {}, {}, then(share) });
-		o.items.push_back({ tr::CU_PASTE, tr::CU_PASTE_HELP, {}, {}, then(paste) });
-		o.items.push_back({ tr::CU_CLEAR, tr::CU_CLEAR_HELP, {}, {}, then(clear_look) });
 		o.items.push_back({ tr::BACK, tr::BACK_HELP, {}, {}, [&h] { h.menu.pop(); } });
 		h.menu.push(o);
 	};

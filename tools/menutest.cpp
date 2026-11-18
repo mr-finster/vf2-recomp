@@ -2182,6 +2182,47 @@ int main(int argc, char **argv)
 			for (const auto &b : sel) back = back || (!cats.empty() && b.y0 == cats.back().y0 && b.x0 == cats.back().x0);
 			check(back, "Up from the moves' preset: back to the category, Moves");
 		}
+		// (VF4's spec: a pasted code that isn't one: its message, nothing changed; Copy then Paste: the look worn again)
+		{
+			auto ctrl = [](SDL_Scancode sc) {
+				SDL_Event e{};
+				e.type = SDL_EVENT_KEY_DOWN;
+				e.key.scancode = sc;
+				e.key.key = SDL_GetKeyFromScancode(sc, SDL_KMOD_NONE, false);
+				e.key.mod = SDL_KMOD_LCTRL;
+				e.key.down = true;
+				menu->handle_event(e);
+			};
+			looks::Look made;
+			made.part[fighter_look::TORSO] = 6;
+			made.row[fighter_look::ROW_KICKS] = 7;
+			made.moves = fighter_look::MOVES_ROWS;
+			made = looks::normalise(made);
+			book.profiles[0].worn(0) = made;
+			customise::test_clipboard("AK-NOTA-CODE-0000-0000-0000-0000");
+			ctrl(SDL_SCANCODE_V);
+			check(ak == made && gm.toast_text() == std::string(tr::CU_CODE_BAD), ("Ctrl+V of a code that isn't one: \"" + gm.toast_text() + "\", the look as it was").c_str());
+			ctrl(SDL_SCANCODE_C);
+			const std::string code = customise::test_clipboard();
+			book.profiles[0].worn(0) = looks::Look{};
+			ctrl(SDL_SCANCODE_V);
+			check(ak == made && code == looks::share_code(0, made), ("Ctrl+C then Ctrl+V: the look's code (" + code + ") copied and worn again: \"" + gm.toast_text() + "\"").c_str());
+			book.profiles[0].worn(0) = looks::Look{};
+		}
+		// (Options in VF4's order: Rename, Copy to next look, Copy share code, Paste share code, Clear this look, then
+		// VF2's own: Random changes, Online look; Back)
+		{
+			const size_t was = gm.depth();
+			gm.select_row(16);   // (customise.cpp's OPTIONS: after the profile and the six looks' chips)
+			key(SDL_SCANCODE_RETURN);
+			const menu_page *o = gm.top_page();
+			const std::vector<std::string> want = { tr::CU_RENAME, tr::CU_COPY_NEXT, tr::CU_SHARE, tr::CU_PASTE, tr::CU_CLEAR, tr::CU_RANDOM_LOCK, tr::CU_ONLINE, tr::BACK };
+			bool order = o && o->name == std::string(tr::CU_OPTIONS) && o->items.size() == want.size();
+			for (size_t i = 0; order && i < want.size(); i++) order = o->items[i].label == want[i];
+			check(order, "Options in VF4's order (Rename, Copy to next look, Copy share code, Paste share code, Clear this look), then Random changes, Online look");
+			shot("customize_options.png", w, h);
+			if (gm.depth() > was) gm.pop();
+		}
 		gm.close();
 	}
 	pages(gm, w, h);
