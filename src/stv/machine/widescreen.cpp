@@ -123,6 +123,23 @@ void vfremix(patch_set &s, int extra)
 	f.w16(0x2338);   // TST R3,R3 (the game's)
 	f.nop();         // was BF 0x0600794C: past the tables when the DSP runs
 	s.patches.push_back(make("VF Remix: the floor's tables go in at every update, the SCU DSP running or not", 0x0600793a, 4, 0x88af8f51u, std::move(f.out)));
+	// The writer then also runs where it used to skip, and its divisions (0x0607D56C: the master's divide unit, its
+	// result read after the call's RTS) can take another routine's quotient when an interrupt that divides comes in
+	// between: a table with the wrong scale (the matrix at half size, M far off) for one list. Ours: the division with
+	// interrupts masked, a copy at 0x060E8100 (in the stretch no code or DMA touches, fixes.h; past fixes.cpp's
+	// 0x060E8000-0x060E809F), and 0x0607D56C a jump there.
+	//   060E8100 STC.L SR,@-R15; STC SR,R2; MOV #-16,R0; EXTU.B R0,R0; OR R0,R2; LDC R2,SR (I = 15)
+	//            MOV.L @(0x060E8124),R0; SWAP.W R4,R2; MOV.L R5,@R0; EXTS.W R2,R2; MOV.L R2,@(0x10,R0); SHLL16 R4;
+	//            MOV.L R4,@(0x14,R0); MOV.L @(0x14,R0),R0; LDC.L @R15+,SR; RTS; NOP; NOP; .long 0xFFFFFF00
+	//   0607D56C MOV.L @(0x0607D574),R0; JMP @R0; NOP; NOP; .long 0x060E8100
+	std::vector<uint8_t> div = { 0x4f, 0x03, 0x02, 0x02, 0xe0, 0xf0, 0x60, 0x0c, 0x22, 0x0b, 0x42, 0x0e, 0xd0, 0x05, 0x62, 0x49,
+		0x20, 0x52, 0x62, 0x2f, 0x10, 0x24, 0x44, 0x28, 0x10, 0x45, 0x50, 0x05, 0x4f, 0x07, 0x00, 0x0b, 0x00, 0x09, 0x00, 0x09,
+		0xff, 0xff, 0xff, 0x00 };
+	const std::vector<uint8_t> zeros(div.size(), 0);
+	s.patches.push_back(make("VF Remix: the master's divide with interrupts masked (copy)", 0x060e8100, uint32_t(div.size()),
+		crc32_of(zeros.data(), zeros.size()), std::move(div)));
+	s.patches.push_back(make("VF Remix: the master's divide with interrupts masked (jump)", 0x0607d56c, 12, 0x82eb54ceu,
+		{ 0xd0, 0x01, 0x40, 0x2b, 0x00, 0x09, 0x00, 0x09, 0x06, 0x0e, 0x81, 0x00 }));
 }
 
 } // namespace
