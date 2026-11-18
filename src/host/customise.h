@@ -3,7 +3,8 @@
 // looks, a category, its list or colour chips) and the fighter on the right, live (customise_preview.h, drawn by the
 // host into the box with id "picture"). assets/ui/customise.rcss lays it out. VF2's looks are fighter_look::Look
 // (looks.h): head, upper body (torso, arms, hands), lower body (hips, legs, feet, the fitted skeleton), colours (skin,
-// main colour, costume colours, details, hair), moves (the moves, the stance, the win pose) and voice.
+// main colour, costume colours, details, hair) and moves (a preset, then a row each: the stance, eight kinds of moves,
+// the win pose, the voice).
 #pragma once
 #include "menu.h"
 #include "looks.h"
@@ -25,6 +26,9 @@ struct Host
 	std::function<int()> status;                                  // the picture: 0 none yet, 1 loading, 2 showing, 3 none to be had
 	std::function<void(SDL_Renderer *, const SDL_FRect &)> picture;
 	std::function<void(float yaw, float distance, float height)> camera;   // the picture's camera (customise_preview.h)
+	// The picture demonstrating a moves row (look_preview::demo's script, the look shown doing it over and over; opponent:
+	// the other fighter drawn, for throws and the floor's), "" the showroom again
+	std::function<void(const std::string &script, bool opponent)> demo;
 	// What would refuse a look on a fighter in a costume (model2a::check_look: arms of another size than the torso's
 	// frame, textures with no room): the rows that would make it dimmed, with the reason. None: nothing refused
 	std::function<model2a::look_fit(const looks::Look &look, int fighter, int costume)> fit;

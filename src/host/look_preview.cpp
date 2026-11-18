@@ -84,7 +84,7 @@ int look_preview::stance_of(int base, int costume, const fighter_look::Look &l)
 {
 	using namespace fighter_look;
 	if (l.stance != OWN) return l.stance;
-	if (l.moves == MOVES_OWN) return VF2.record_of(VF2.index_of(base), costume);
+	if (l.moves == MOVES_OWN || l.moves == MOVES_ROWS) return VF2.record_of(VF2.index_of(base), costume);
 	return l.three[0] == OWN ? base : l.three[0];
 }
 
@@ -104,6 +104,10 @@ fighter_look::Look rebased(const fighter_look::Look &in, int base)
 	Look l = in;
 	for (int8_t &p : l.part) if (p == OWN) p = int8_t(base);
 	if (l.moves == MOVES_OWN) { l.moves = MOVES_ONE; l.three[0] = int8_t(base); }
+	if (l.moves == MOVES_ROWS) {   // (her rows: each of her own hers, and her stance)
+		for (int8_t &r : l.row) if (r == OWN) r = int8_t(base);
+		if (l.stance == OWN) l.stance = int8_t(base);
+	}
 	if (l.voice == OWN) l.voice = int8_t(base);
 	if (l.outfit == OWN && !l.main) l.outfit = int8_t(base);
 	return l;
@@ -246,6 +250,7 @@ look_preview::timing look_preview::show(int base, int costume, const fighter_loo
 	if (!m_board || m_before.empty() || base < 0 || base > 10) return t;
 	model2a &m = *m_board;
 	const auto t0 = clock_::now();
+	if (!m_demo.empty()) { m.set_preview(1 - m_side, true); m_demo_saved = false; m_held[0] = m_held[1] = m_held[2] = 0; }   // (a demonstration on: again from this look's READY)
 	if (m_ready.empty() || base != m_base || costume != m_costume || stance_of(base, costume, look) != m_stance || m_stage != m_ready_stage) {
 		// (another fighter, costume or stance: from the select, worn as a match wears it)
 		const int was = m_frames;
@@ -270,9 +275,95 @@ look_preview::timing look_preview::show(int base, int costume, const fighter_loo
 
 const bitmap_rgb32 &look_preview::step()
 {
-	frame();
+	if (!m_demo.empty()) demo_frame();
+	else frame();
 	m_last = &m_board->render_smooth(1.0f);
 	return *m_last;
+}
+
+// The demonstration (demo): a script's steps parsed; started from READY with the look as it's worn now
+void look_preview::demo(const std::string &script, bool opponent)
+{
+	if (script == m_demo_script && opponent == m_demo_opponent) return;
+	model2a &m = *m_board;
+	if (!m_demo.empty() && m_demo_saved) {   // (the last one's: READY again, held, the other hidden)
+		m.load_state(m_demo_state.data(), m_demo_state.size());
+		m.set_preview(1 - m_side, true);
+		m_held[0] = m_held[1] = m_held[2] = 0;
+	}
+	m_demo.clear();
+	m_demo_script = script;
+	m_demo_opponent = opponent;
+	m_demo_saved = false;
+	size_t a = 0;
+	while (a < script.size()) {
+		size_t e = script.find(' ', a);
+		if (e == std::string::npos) e = script.size();
+		const std::string t = script.substr(a, e - a);
+		a = e + 1;
+		if (t.empty()) continue;
+		demo_step st;
+		std::string body = t;
+		if (body.rfind("o:", 0) == 0) { st.who = 1; body = body.substr(2); }
+		if (body.rfind("walk:", 0) == 0) { st.walk = true; st.mask = "f"; st.frames = atoi(body.c_str() + 5); }
+		else if (body.rfind("w:", 0) == 0) { st.mask = "-"; st.frames = atoi(body.c_str() + 2); }
+		else {
+			const size_t c = body.rfind(':');
+			if (c == std::string::npos) continue;
+			st.mask = body.substr(0, c);
+			st.frames = atoi(body.c_str() + c + 1);
+		}
+		if (st.frames > 0) m_demo.push_back(st);
+	}
+}
+
+void look_preview::demo_begin()
+{
+	model2a &m = *m_board;
+	if (!m_demo_saved) { m.save_state(m_demo_state); m_demo_saved = true; m_demo_reach = 0; }
+	else m.load_state(m_demo_state.data(), m_demo_state.size());
+	m.set_preview(m_demo_opponent ? -1 : 1 - m_side, false);
+	m_demo_at = 0;
+	m_demo_left = m_demo.empty() ? 0 : m_demo.front().frames;
+	m_demo_tail = 50;
+	m_demo_frozen = false;
+	m_held[0] = m_held[1] = m_held[2] = 0;
+}
+
+void look_preview::demo_frame()
+{
+	model2a &m = *m_board;
+	if (!m_demo_saved || (m_demo_at >= m_demo.size() && m_demo_tail <= 0)) demo_begin();
+	auto x_of = [&](int pl) { const u32 b = m.peek32(0x500804 + 4 * u32(pl)); const u32 v = b ? m.peek32(b + 0x18) : 0; float f; memcpy(&f, &v, 4); return f; };
+	auto mask = [&](const std::string &s, int pl) {
+		const bool right = x_of(pl) < x_of(1 - pl);   // (forward: toward the other)
+		uint8_t b = 0;
+		for (char c : s) {
+			if (c == 'f') b |= right ? 0x40 : 0x80;
+			if (c == 'b') b |= right ? 0x80 : 0x40;
+			if (c == 'd') b |= 0x10;
+			if (c == 'u') b |= 0x20;
+			if (c == 'P') b |= 0x01;
+			if (c == 'K') b |= 0x02;
+			if (c == 'G') b |= 0x04;
+		}
+		return b;
+	};
+	m_held[1] = m_held[2] = 0;
+	if (m_demo_at < m_demo.size()) {
+		const demo_step &st = m_demo[m_demo_at];
+		const int pl = st.who ? 1 - m_side : m_side;
+		const u32 b = m.peek32(0x500804 + 4 * u32(m_side));
+		float dist = 9;
+		if (b) { const u32 v = m.peek32(b + 0x5f4); memcpy(&dist, &v, 4); }
+		if (!(st.walk && dist < 1.05f)) m_held[1 + pl] = mask(st.mask, pl);
+		if (--m_demo_left <= 0 || (st.walk && dist < 1.05f)) {
+			m_demo_at++;
+			m_demo_left = m_demo_at < m_demo.size() ? m_demo[m_demo_at].frames : 0;
+		}
+	}
+	else m_demo_tail--;
+	frame();
 }
 
 const bitmap_rgb32 &look_preview::picture() { return m_last ? *m_last : *(m_last = &m_board->render_smooth(1.0f)); }
@@ -314,23 +405,45 @@ void look_preview::pilot()
 		double n = std::sqrt(dot(f, f));
 		if (n < 1e-6) { for (int r = 0; r < 3; r++) f[r] = st.s0[r]; n = 1; }
 		for (double &x : f) x /= n;
-		const double left[3] = { st.u[1] * f[2] - st.u[2] * f[1], st.u[2] * f[0] - st.u[0] * f[2], st.u[0] * f[1] - st.u[1] * f[0] };   // (up x forward: the board's world is left-handed)
+		double left[3] = { st.u[1] * f[2] - st.u[2] * f[1], st.u[2] * f[0] - st.u[0] * f[2], st.u[0] * f[1] - st.u[1] * f[0] };   // (up x forward: the board's world is left-handed)
+		// (a demonstration: the camera's way as it began, so a throw's turn or a dash doesn't swing it; looking at the
+		// fighter, or at both when the other's drawn; pulled back to keep what they've reached so far, a throw's from the
+		// fighter's left and a little above)
+		const bool demo_on = !m_demo.empty() && m_demo_saved, both = demo_on && m_demo_opponent && st.side_ok[him];
+		if (demo_on) {
+			if (!m_demo_frozen) { memcpy(m_demo_f, f, sizeof f); memcpy(m_demo_left_dir, left, sizeof left); m_demo_frozen = true; }
+			memcpy(f, m_demo_f, sizeof f); memcpy(left, m_demo_left_dir, sizeof left);
+		}
 		const double half = st.focal[1] > 0 ? 192.0 / st.focal[1] : VF4_HALF;   // (the view's half height at a distance of 1)
-		const double a = double(m_yaw) * 3.14159265358979323846 / 180, d = double(m_distance) * VF4_HALF / half;
-		const double base = dot(st.side[me], st.u);
+		double centre[3];
+		for (int r = 0; r < 3; r++) centre[r] = both ? (st.side[me][r] + st.side[him][r]) / 2 : st.side[me][r];
+		if (demo_on) {   // (how far from the middle they've been: a kick's foot, a dash's travel, both of a throw)
+			for (int pl : { me, him }) {
+				if (!st.side_ok[pl] || (pl == him && !both)) continue;
+				double v[3];
+				for (int r = 0; r < 3; r++) v[r] = st.side[pl][r] - centre[r];
+				m_demo_reach = std::max(m_demo_reach, std::sqrt(dot(v, v)));
+			}
+		}
+		const double yaw_deg = both ? 0.0 : double(m_yaw);
+		const double a = yaw_deg * 3.14159265358979323846 / 180;
+		const double want = demo_on ? std::max(double(m_distance), (both ? 3.5 : 2.9) + 1.3 * m_demo_reach) : double(m_distance);
+		const double d = want * VF4_HALF / half;
+		const double base = dot(centre, st.u);
 		double dir[3], at[3], look[3];
 		for (int r = 0; r < 3; r++) {
-			dir[r] = std::cos(a) * left[r] + std::sin(a) * f[r];
-			at[r] = st.side[me][r] + (st.low[me] + LOOK_UP + double(m_height) - base) * st.u[r] + LOOK_AHEAD * f[r];
-			look[r] = -dir[r];
+			dir[r] = std::cos(a) * left[r] + std::sin(a) * f[r] + (both ? 0.21 * st.u[r] : 0);
+			at[r] = centre[r] + (st.low[me] + LOOK_UP + double(m_height) - base) * st.u[r] + (both ? 0 : LOOK_AHEAD) * f[r];
 		}
+		{ const double dn = std::sqrt(dot(dir, dir)); for (double &x : dir) x /= dn; }
+		for (int r = 0; r < 3; r++) look[r] = -dir[r];
 		// (the camera's right, level: up crossed with the way it looks; the fighter drawn across x and up y of the half
 		// width and height: the camera moved the other way)
 		const double right[3] = { st.u[1] * look[2] - st.u[2] * look[1], st.u[2] * look[0] - st.u[0] * look[2], st.u[0] * look[1] - st.u[1] * look[0] };
 		const double hh = d * half, hw = hh * double(m_board->aspect()) / (4.0 / 3.0) * (4.0 / 3.0);
 		for (int r = 0; r < 3; r++) st.p[r] = at[r] + d * dir[r] - double(m_across[0]) * hw * right[r] - double(m_across[1]) * hh * st.u[r];
 		st.yaw = std::atan2(dot(look, st.s0), dot(look, st.h0));
-		st.pitch = 0;
+		st.pitch = std::asin(std::clamp(dot(look, st.u), -1.0, 1.0));
 		if (getenv("VF2_PILOT_LOG")) {   // TESTONLY
 			double chest = 0;
 			if (st.arms_ok[me]) {

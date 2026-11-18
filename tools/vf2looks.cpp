@@ -629,6 +629,17 @@ int main(int argc, char **argv)
 			}
 		}
 		else if (cmd == "preview_step") { int n; ss >> n; if (pv) for (int i = 0; i < n; i++) pv->step(); }
+		else if (cmd == "preview_demo") {   // preview_demo OPPONENT SCRIPT...: a moves row demonstrated (look_preview::demo; "-" none)
+			int opp = 0; ss >> opp;
+			std::string script, w;
+			while (ss >> w) script += (script.empty() ? "" : " ") + w;
+			if (script == "-") script.clear();
+			if (pv) pv->demo(script, opp != 0);
+		}
+		else if (cmd == "preview_every") {   // preview_every NAME N K: K showroom frames, a shot every N
+			std::string n; int e, k; ss >> n >> e >> k;
+			if (pv) for (int i = 1; i <= k; i++) { const bitmap_rgb32 &b = pv->step(); if (i % e == 0) { char t[32]; snprintf(t, sizeof t, "_%04d", i); write_png((out + "/" + n + t + ".png").c_str(), b.data(), b.width(), b.height()); } }
+		}
 		else if (cmd == "preview_shot") {
 			std::string n; ss >> n;
 			if (!pv) continue;

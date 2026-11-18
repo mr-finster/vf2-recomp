@@ -24,6 +24,8 @@ struct Preview::Impl
 	float yaw = look_preview::YAW, distance = look_preview::DISTANCE, height = 0, ax = 0, ay = 0, aspect = 16.0f / 9;
 	int scale = 2;
 	bool shape_new = true;
+	std::string demo;
+	bool demo_opponent = false;
 	// (made: the newest picture)
 	std::vector<uint32_t> px;
 	int w = 0, h = 0;
@@ -99,6 +101,12 @@ bool Preview::picture(std::vector<uint32_t> &px, int &w, int &h, uint64_t &seq)
 	return true;
 }
 
+void Preview::demo(const std::string &script, bool opponent)
+{
+	std::lock_guard<std::mutex> lk(d->mx);
+	d->demo = script, d->demo_opponent = opponent;
+}
+
 void Preview::hold(bool on)
 {
 	{
@@ -136,7 +144,8 @@ void Preview::run()
 		float yaw, dist, height, ax, ay, aspect;
 		int scale;
 		uint64_t shown;
-		bool reshape;
+		bool reshape, demo_opponent;
+		std::string demo;
 		{
 			std::unique_lock<std::mutex> lk(d->mx);
 			d->cv.wait(lk, [&] { return d->quit || (!d->held && d->gen > 0); });
@@ -146,6 +155,7 @@ void Preview::run()
 			aspect = d->aspect, scale = d->scale, shown = d->shown;
 			reshape = d->shape_new;
 			d->shape_new = false;
+			demo = d->demo, demo_opponent = d->demo_opponent;
 		}
 		if (reshape) {   // (the window's shape: the board's widescreen; its scale)
 			pv->board().set_aspect(aspect);
@@ -154,6 +164,7 @@ void Preview::run()
 		pv->camera(yaw, dist, height);
 		pv->across(ax, ay);
 		pv->set_stage(st);
+		if (started) pv->demo(demo, demo_opponent);
 		if (!started || g != shown) {
 			state_ = started ? State::loading : State::booting;
 			const auto t0 = clock_::now();

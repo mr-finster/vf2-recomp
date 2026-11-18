@@ -857,8 +857,6 @@ T(CU_TAB_FEET, "Feet")
 T(CU_SKIN, "Skin")   // the colors' rows (16 bold, about 10 letters fit)
 T(CU_HAIR, "Hair")
 T(CU_OWN, "Own")   // a list's first row: the fighter's own part, moves or voice
-T(CU_MIXED, "Mixed")   // Moves: three fighters' moves dealt together
-T(CU_MIXED_OF, "Mixed: {a}, {b}, {c}")   // (the three fighters' names)
 T(CU_COSTUME, "Costume")
 T(CU_TYPE_A, "Type A")
 T(CU_TYPE_B, "Type B")
@@ -879,8 +877,7 @@ T(CU_HELP_HEAD, "Move onto a head to try it on. A keeps it. Dural: her head and 
 T(CU_HELP_PART, "Move onto a fighter to try their parts on; the tabs choose which. A keeps them.")
 T(CU_HELP_COLOUR, "Skin, clothes, costume colors, details and hair. The dash is the color as made.")
 T(CU_HELP_CUSTOM, "A color of your own, typed as 6 hex digits. Kept with your looks and in share codes.")
-T(CU_HELP_MOVES, "Another fighter's moves, or three mixed as Random fighter deals them. A on Mixed deals again.")
-T(CU_HELP_VOICE, "Whose voice the fighter shouts with.")
+T(CU_HELP_MOVES, "R: your own moves one time in three, else each row from one of one to three fighters drawn at random.")
 T(HINT_RANDOM, "random")   // Customize's key hints
 T(HINT_REMOVE, "remove")
 T(HINT_PUT_ON, "put on")
@@ -914,9 +911,6 @@ T(CU_CLEAR_HELP, "This look back to how the game dresses the fighter, its name c
 T(CU_SHARE_HELP, "Copies this look as a short code anyone can paste in.")
 T(CU_PASTE_HELP, "Puts the look code on the clipboard onto its fighter's chosen look.")
 T(CU_SECOND, "{fighter} B")   // a fighter's second costume in the lists ({fighter}: Akira)
-T(CU_TAB_MOVES, "Moves")   // Moves' tabs (16, about 8 letters)
-T(CU_TAB_STANCE, "Stance")
-T(CU_TAB_POSE, "Win pose")
 T(CU_MAIN, "Clothes")   // the colors' rows (16 bold, about 10 letters fit)
 T(CU_OUTFIT, "Costume")
 T(CU_DETAILS, "Details")
@@ -932,5 +926,40 @@ T(CU_LOOK_LOCAL_ONLY, "Your look shows only to players with Customize")   // a t
 T(CU_CUSTOM_HUE_SUB, "6 hex digits, as in 1A2B3C: its hue is taken. Kept in share codes.")
 T(CU_HELP_FIT, "Each limb's bones its part's owner's, not the torso's: long legs stay long. A turns it on or off.")
 T(CU_HELP_OUTFIT, "The clothes' main color from another costume's colors. Your own Clothes color goes over it.")
-T(CU_HELP_STANCE, "Whose stance, walk and guard the fighter has. It's the one they come in with: the picture starts the round again.")
-T(CU_HELP_POSE, "Whose win pose the fighter strikes.")
+T(CU_R_STANCE, "Stance")   // the moves' rows (Customize > Moves, 15 bold, about 14 letters): how the fighter stands, walks and guards
+T(CU_R_PUNCHES, "Punches")
+T(CU_R_KICKS, "Kicks")
+T(CU_R_LOW, "Low attacks")
+T(CU_R_THROWS, "Throws")
+T(CU_R_SPECIALS, "Specials")   // a fighter's commands: motions, button combinations, dash attacks
+T(CU_R_JUMP, "Jumping attacks")
+T(CU_R_GETUP, "Getting up")   // attacks while getting up from the floor
+T(CU_R_DOWN, "Down attacks")   // attacks on an opponent lying on the floor
+T(CU_R_POSE, "Win pose")
+T(CU_R_VOICE, "Voice")
+T(CU_D_STANCE, "How {fighter} stands, walks and guards")   // the info bar's words for a row: {fighter} the fighter it comes from, {keys} its inputs
+T(CU_D_PUNCHES, "{fighter}'s punches {keys} and the strings that follow")
+T(CU_D_KICKS, "{fighter}'s kicks {keys}")
+T(CU_D_LOW, "{fighter}'s low and crouching attacks {keys}")
+T(CU_D_THROWS, "{fighter}'s throws, close in: {keys}")
+T(CU_D_SPECIALS, "{fighter}'s specials: {keys}")
+T(CU_D_JUMP, "{fighter}'s attacks in the air {keys}")
+T(CU_D_GETUP, "{fighter}'s attacks getting up from the floor {keys}")
+T(CU_D_DOWN, "{fighter}'s attacks on an opponent on the floor {keys}")
+T(CU_D_POSE, "{fighter}'s win poses")
+T(CU_D_VOICE, "{fighter}'s voice")
+T(CU_MV_SAME_AS, "the same as {fighter}'s own")   // a row whose moves are the fighter's own already
+T(CU_MV_YOURS, "Your moveset")   // the heading over the moves' rows
+T(CU_MV_OWN_OF, "{fighter}'s own")   // the moves' top row: the fighter's own moveset
+T(CU_MV_ALL_OF, "All {fighter}'s")   // ... another fighter's whole moveset
+T(CU_MV_RANDOM, "Random mix")   // ... each row from one of 1-3 fighters drawn at random
+T(CU_MV_MIX, "Your mix")   // ... rows changed one by one
+T(CU_MV_MIX_OF, "Rows from {list}")   // the info bar for a mix: the fighters it's made of
+T(CU_MV_NOT_EXACT, "not exactly {fighter}'s own on a look")   // a row whose moves the game's code ties to its fighter: on a look they play a little differently
+T(CU_HELP_MV_ROW, "Left and Right: this row from any fighter. The picture shows it.")
+T(CU_HELP_MV_PRESET, "Left and Right: your own moves, one fighter's whole moveset, or a random mix. A: another mix.")
+T(CU_RANDOM_LOCK, "Random changes")   // Customize > Options
+T(CU_RANDOM_LOCK_HELP, "What R (Y on a pad) changes: everything, the looks only, or the moves only.")
+T(CU_LOCK_ALL, "Everything")
+T(CU_LOCK_LOOKS, "Looks only")
+T(CU_LOCK_MOVES, "Moves only")

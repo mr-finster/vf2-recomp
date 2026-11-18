@@ -3836,6 +3836,7 @@ int main(int argc, char **argv)
 		preview->hold(true);
 	};
 	cu.show = [&](int f, int c, const looks::Look &l) { if (preview) preview->want(f, c, l); };
+	cu.demo = [&](const std::string &script, bool opponent) { if (preview) preview->demo(script, opponent); };
 	cu.camera = [&](float yaw, float d, float h) {   // (nearer than 1.6: the picture enlarged instead, moved up or down by the height: VF4's)
 		preview_zoom = d < 1.6f ? 1.6f / d : 1;
 		preview_pan = h;

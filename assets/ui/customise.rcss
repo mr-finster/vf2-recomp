@@ -178,3 +178,25 @@
    software renderer drew neither as an image or a gradient here); the camera's hints on a backing of
    their own; the colours' rows: as made, 16 chips and Custom (18), the costume colours' as made and 21 sets (22) */
 .cu-item.fitrow .cu-inum { color: #7f89b8; }
+
+/* VF2's moves (VF1 Recomp's one list): the preset in the panel's head (turned with Left / Right), then the moveset, a
+   row each (its name, its inputs in grey, its fighter between arrows: yellow when not the fighter's own) */
+.cu-tab.mvval { font-style: normal; font-size: 17dp; padding: 0 6dp; color: #d8ddf5; }
+.cu-tab.mvval.preset { color: #f2d14b; }
+.cu-mv { margin: 0 4dp 0 10dp; }
+.cu-mvhead { display: block; height: 20dp; line-height: 18dp; padding-left: 8dp; font-size: 13dp; font-weight: 700; color: #7f89b8; }
+.cu-mrow { box-sizing: border-box; display: block; position: relative; height: 26dp; border-left: 3dp #00000000; border-radius: 0 4dp 4dp 0; }
+.cu-mrname { position: absolute; left: 6dp; top: 0; width: 130dp; height: 26dp; line-height: 26dp; font-size: 15dp; font-weight: 600; color: #d8ddf5; white-space: nowrap; overflow: hidden; }
+.cu-mrkeys { position: absolute; left: 138dp; top: 0; width: 120dp; height: 26dp; line-height: 26dp; font-family: "JetBrains Mono"; font-size: 12dp; color: #8a93c4; white-space: nowrap; overflow: hidden; }
+.cu-mrsrc { position: absolute; right: 4dp; top: 0; height: 26dp; line-height: 26dp; font-size: 14dp; font-weight: 600; color: #9aa4cf; white-space: nowrap; }
+.cu-mrow.set .cu-mrsrc { color: #f2d14b; }
+.cu-mrow.inexact .cu-mrname { color: #b9a46a; }
+.cu-mrsrc .tri { display: inline-block; width: 0.62em; height: 0.62em; margin: 0 0.3em; decorator: image(tri-right.png); image-color: #6f79a8; }
+.cu-mrsrc .tri.back { decorator: image(tri-left.png); }
+.cu .cu-mrow.selected .cu-mrname { color: #ffffff; }
+.cu .cu-mrow.selected .cu-mrkeys { color: #b8c0e6; }
+.cu .cu-mrow.selected .cu-mrsrc .tri { image-color: #ffffff; }
+.cu-keys { font-family: "JetBrains Mono"; font-size: 13dp; color: #c8cff0; }
+/* a moves row's words in the info bar: two lines inside it (VF1 Recomp's 0011) */
+.cu-what.two { top: 3dp; height: 36dp; line-height: 17dp; font-size: 15dp; white-space: normal; overflow: hidden; }
+.cu-what.two .cu-keys { font-size: 12dp; }

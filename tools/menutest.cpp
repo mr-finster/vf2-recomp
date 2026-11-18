@@ -2106,14 +2106,14 @@ int main(int argc, char **argv)
 			SDL_SetRenderDrawColor(r, 11, 16, 38, 255);
 			SDL_RenderFillRect(r, &all);
 		};
-		static const char *const CAT[] = { "head", "upper", "lower", "colors", "moves", "voice" };
-		for (int c = 0; c < 6; c++)
-			for (int t = 0; t < (c == 1 || c == 2 ? 4 : c == 4 ? 3 : 1); t++) {
+		static const char *const CAT[] = { "head", "upper", "lower", "colors", "moves" };
+		for (int c = 0; c < 5; c++)
+			for (int t = 0; t < (c == 1 || c == 2 ? 4 : 1); t++) {
 				gm.close();
 				gm.open(root());
 				customise::test_show(6, c, t);
 				gm.push(customise::page(cu));
-				const std::string name = std::string("customize_") + CAT[c] + (c == 1 || c == 2 || c == 4 ? "_" + std::to_string(t) : "") + ".png";
+				const std::string name = std::string("customize_") + CAT[c] + (c == 1 || c == 2 ? "_" + std::to_string(t) : "") + ".png";
 				for (int i = 0; i < 4; i++) shot("", w, h);
 				shot(name.c_str(), w, h);
 				// (none over another's words; but a chip's number on its own colour in its corner, as VF4's, is meant)
@@ -2143,6 +2143,37 @@ int main(int argc, char **argv)
 		check(book.profiles[0].worn(0).part[fighter_look::TORSO] == 6, "Pai's torso on Akira: worn");
 		key(SDL_SCANCODE_DELETE);
 		check(book.profiles[0].worn(0).made(), "Delete: Akira's own torso again, the look as made");
+		// the moves: the preset turned (Akira's own, then All Jacky's: every row and the stance Jacky's), a row turned
+		// (the punches Sarah's) and put back (Delete), the throws' row's words in the info bar (two lines)
+		gm.close();
+		gm.open(root());
+		customise::test_show(0, 4, 0);   // (Akira, Moves)
+		gm.push(customise::page(cu));
+		const looks::Look &ak = book.profiles[0].worn(0);
+		key(SDL_SCANCODE_RIGHT);   // (into the panel: the preset)
+		key(SDL_SCANCODE_RIGHT);   // (All Jacky's)
+		bool all = ak.stance == 1;
+		for (int8_t r : ak.row) all = all && r == 1;
+		check(all, ("the preset turned: All Jacky's, every row and the stance (" + looks::share_code(0, ak) + ")").c_str());
+		key(SDL_SCANCODE_LEFT);    // (Akira's own again)
+		check(ak.made(), "the preset turned back: Akira's own moves, the look as made");
+		key(SDL_SCANCODE_DOWN);    // (the stance)
+		key(SDL_SCANCODE_DOWN);    // (the punches)
+		key(SDL_SCANCODE_RIGHT);   // (Jacky's)
+		key(SDL_SCANCODE_RIGHT);   // (Sarah's)
+		check(ak.row[fighter_look::ROW_PUNCHES] == 2 && ak.moves == fighter_look::MOVES_ROWS, "a row turned: the punches Sarah's");
+		key(SDL_SCANCODE_DELETE);
+		check(ak.made(), "Delete on the row: Akira's own punches again");
+		for (int i = 0; i < 3; i++) key(SDL_SCANCODE_DOWN);   // (kicks, low, throws)
+		for (int i = 0; i < 7; i++) key(SDL_SCANCODE_RIGHT);  // (Wolf's throws)
+		check(ak.row[fighter_look::ROW_THROWS] == 7, "the throws Wolf's");
+		for (int i = 0; i < 4; i++) shot("", w, h);
+		shot("customize_moves_throws.png", w, h);
+		key(SDL_SCANCODE_RIGHT);
+		key(SDL_SCANCODE_RIGHT);   // (Lion's throws: not exactly his on a look, said in the info bar's two lines)
+		check(ak.row[fighter_look::ROW_THROWS] == 10, "the throws Lion's");
+		for (int i = 0; i < 4; i++) shot("", w, h);
+		shot("customize_moves_inexact.png", w, h);
 		gm.close();
 	}
 	pages(gm, w, h);

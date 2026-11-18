@@ -60,6 +60,13 @@ public:
 	// itself, whatever's pressed (player 1 the first, player 2 the second, the other for a pair it holds too alike: Akira
 	// and Lion), so the fighter's made in the one asked for at READY (model2a::wear_look_now)
 	void set_side(int side) { m_side = side & 1; }
+	// A moves row demonstrated (Customize's Moves): from READY, the round let go, the shown look given the script's inputs,
+	// then a rest, then again (READY's state with the look worn, saved as it's demonstrated first). The script: steps
+	// separated by spaces, each MASK:FRAMES (held by the fighter shown: f b d u forward, back, down, up as they face the
+	// other; P K G; '-' nothing), o:MASK:FRAMES (by the other), w:FRAMES (nothing), walk:FRAMES (forward until close in).
+	// opponent: the other fighter drawn (throws, the floor's moves); the camera then keeps both. "" the showroom again
+	void demo(const std::string &script, bool opponent);
+	bool demoing() const { return !m_demo.empty(); }
 	static constexpr float YAW = 135, DISTANCE = 2.8f, HEIGHT = 0;
 	int frames_run() const { return m_frames; }
 	int base() const { return m_base; }
@@ -77,6 +84,18 @@ private:
 	float m_yaw = YAW, m_distance = DISTANCE, m_height = HEIGHT, m_across[2] = { 0, 0 };
 	int m_stage = 0, m_ready_stage = -1, m_select_stage = -1, m_side = 0;
 	uint8_t m_held[3] = {};
+	// (the demonstration: its script's steps, where it is, READY's state with the look worn, the camera's way kept from
+	// its start, and the box its fighters filled so far: the camera pulled back to keep it)
+	struct demo_step { int who = 0; std::string mask; int frames = 0; bool walk = false; };
+	std::vector<demo_step> m_demo;
+	std::string m_demo_script;
+	bool m_demo_opponent = false, m_demo_saved = false, m_demo_frozen = false;
+	std::vector<uint8_t> m_demo_state;
+	size_t m_demo_at = 0;
+	int m_demo_left = 0, m_demo_tail = 0;
+	double m_demo_f[3] = {}, m_demo_left_dir[3] = {}, m_demo_reach = 0;
+	void demo_begin();                            // (the look worn at READY: saved, the round let go)
+	void demo_frame();                            // (a frame of it: the step's buttons held)
 	void frame();                                 // (a frame with the buttons held)
 	void press(int port, uint8_t mask, int frames);
 	bool boot();
