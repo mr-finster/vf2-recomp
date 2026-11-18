@@ -833,6 +833,14 @@ T(MADE_WAY_GUEST, "W pokoju {name} czekają inni: ustąpiłeś miejsca następne
 // ---- links into the game ----
 T(LINK_FINISH_FIRST, "Najpierw skończ ten mecz, potem otwórz link ponownie.")
 
+// ---- where the settings and saves are kept (data_folder.h): said once at the start; the same in VF1-VF4 ----
+T(DATA_COPIED, "Ustawienia i zapisy są teraz w folderze gry: twoje zostały tam skopiowane z folderu danych użytkownika, gdzie nadal są.")
+T(DATA_USER_LOCKED, "Ustawienia i zapisy są w folderze danych użytkownika: w folderze gry nie można zapisywać.")
+T(DATA_USER_SYSTEM, "Ustawienia i zapisy są w folderze danych użytkownika: gra jest w folderze systemowym.")
+T(DATA_USER_HIDDEN_COPY, "Ustawienia i zapisy są w folderze danych użytkownika, dopóki nie przeniesiesz aplikacji Finderem: macOS uruchamia jej ukrytą kopię.")
+T(DATA_USER_NO_ROOM, "Ustawienia i zapisy zostają w folderze danych użytkownika: w folderze gry nie ma miejsca, by je skopiować.")
+T(DATA_USER_COPY_FAILED, "Tym razem ustawienia i zapisy zostają w folderze danych użytkownika: nie udało się ich skopiować do folderu gry.")
+
 // ---- the game's own dialogs ----
 T(ROMS_CHOOSE, "Wybierz swoją kopię Virtua Fighter 2: zestaw MAME „vf2” (vf2.zip, Version 2.1).\n\n{where}")
 T(ROMS_COPIED_INTO, "Zostanie skopiowany do {folder}, więc robisz to tylko raz.")

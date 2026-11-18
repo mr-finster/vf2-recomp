@@ -16,22 +16,30 @@ WHAT YOU NEED
 
 
 FIRST LAUNCH
-1. Unzip and move "Virtua Fighter 2 Recomp" to Applications (or anywhere).
+1. Unzip and move the "Virtua Fighter 2 Recomp" folder to Applications (or anywhere): the whole
+   folder, as the game keeps its files in it, beside the app.
 2. The app isn't signed, so the first time macOS won't open it. Double-click it once, close the
    message, then go to System Settings > Privacy & Security, scroll down and click Open Anyway.
    (On macOS 14 and earlier you can instead right-click the app, choose Open, then Open again.)
-3. It asks for your vf2.zip. Choose it. It's copied into
-   ~/Library/Application Support/Virtua Fighter 2 Recomp/roms, so you only do this once.
+3. It asks for your vf2.zip. Choose it. It's copied into a "roms" folder beside the app, so you
+   only do this once.
 
-Prefer to keep everything in the game's folder (portable)? Put a file named portable.txt next to
-the app, in the same folder (an empty one will do). The game then keeps everything in that folder
-and nothing in ~/Library/Application Support: settings, saves, screenshots, log.txt, and your
-vf2.zip, which it asks for once and copies into a "roms" folder there. (An app that hasn't been
-moved since it was downloaded runs from a hidden copy that can't see the file: move it with the
-Finder first.)
+WHERE YOUR FILES GO (portable by default)
+The game keeps everything in the folder the app is in: settings, saves, screenshots, log.txt and
+your vf2.zip. To keep them when you update, put the new app in the same folder.
+- From an earlier version? The first time, the game copies your settings and saves there from
+  ~/Library/Application Support/Virtua Fighter 2 Recomp (which keeps them), and reads your vf2.zip
+  from there.
+- When it can't use that folder, it uses ~/Library/Application Support/Virtua Fighter 2 Recomp, as
+  before, and says why once: the app hasn't been moved since it was downloaded (macOS runs a hidden
+  copy of it: move it with the Finder), it's in /Applications on its own (give it a folder of its
+  own there), or the folder can't be written to.
+- A file named userdata.txt beside the app (or in the folder above) keeps everything in
+  ~/Library/Application Support/Virtua Fighter 2 Recomp; a portable.txt keeps everything beside the
+  app whatever happens. An empty file will do.
 
-Keep your ROMs in a folder of your own? Add a line to settings.ini (in the data folder above, or
-beside the app in portable mode):  roms_folder = ~/ROMs/vf2
+Keep your ROMs in a folder of your own? Add a line to settings.ini (in the game's data folder,
+above):  roms_folder = ~/ROMs/vf2
 or start it from Terminal:  open "Virtua Fighter 2 Recomp.app" --args --roms ~/ROMs/vf2
 (or set VF2_ROMS). The game looks there first for vf2.zip and only reads it; log.txt says which
 folder it used, or where it looked when the zip isn't there (it then looks in the usual place).
@@ -63,8 +71,8 @@ If your Mac can't keep up at the render scale, the game lowers it for you (for t
 
 YOUR FILES
 Settings, saves (rankings, the arcade settings), screenshots and your ROMs are in
-~/Library/Application Support/Virtua Fighter 2 Recomp (or beside the app, with a portable.txt
-there). Put your own select.png in its
+the folder the app is in (or ~/Library/Application Support/Virtua Fighter 2 Recomp when it can't
+use that folder, or with a userdata.txt). Put your own select.png in its
 "backgrounds" folder to have it used for the player select's widescreen sides.
 
 

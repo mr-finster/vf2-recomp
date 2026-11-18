@@ -833,6 +833,14 @@ T(MADE_WAY_GUEST, "D'autres attendent dans le salon de {name}\xC2\xA0: tu as lai
 // ---- links into the game ----
 T(LINK_FINISH_FIRST, "Termine d'abord ce match\xC2\xA0: puis rouvre le lien.")
 
+// ---- where the settings and saves are kept (data_folder.h): said once at the start; the same in VF1-VF4 ----
+T(DATA_COPIED, "Les réglages et sauvegardes sont maintenant gardés dans le dossier du jeu\xC2\xA0: les tiens y ont été copiés depuis ton dossier de données utilisateur, qui les a toujours.")
+T(DATA_USER_LOCKED, "Les réglages et sauvegardes sont gardés dans ton dossier de données utilisateur\xC2\xA0: impossible d'écrire dans le dossier du jeu.")
+T(DATA_USER_SYSTEM, "Les réglages et sauvegardes sont gardés dans ton dossier de données utilisateur\xC2\xA0: le jeu est dans un dossier système.")
+T(DATA_USER_HIDDEN_COPY, "Les réglages et sauvegardes sont gardés dans ton dossier de données utilisateur tant que tu n'as pas déplacé l'app avec le Finder\xC2\xA0: macOS en lance une copie cachée.")
+T(DATA_USER_NO_ROOM, "Les réglages et sauvegardes restent dans ton dossier de données utilisateur\xC2\xA0: il n'y a pas assez de place dans le dossier du jeu pour les copier.")
+T(DATA_USER_COPY_FAILED, "Les réglages et sauvegardes restent cette fois dans ton dossier de données utilisateur\xC2\xA0: ils n'ont pas pu être copiés dans le dossier du jeu.")
+
 // ---- the game's own dialogs ----
 T(ROMS_CHOOSE, "Choisis ta copie de Virtua Fighter 2\xC2\xA0: le set «\xC2\xA0vf2\xC2\xA0» de MAME (vf2.zip, Version 2.1).\n\n{where}")
 T(ROMS_COPIED_INTO, "Il est copié dans {folder}, tu ne le fais donc qu'une fois.")

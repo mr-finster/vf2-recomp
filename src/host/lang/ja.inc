@@ -833,6 +833,14 @@ T(MADE_WAY_GUEST, "{name} さんのルームに順番待ちの人がいるため
 // ---- links into the game ----
 T(LINK_FINISH_FIRST, "先にこの対戦を終えてから、もう一度リンクを開いてください。")
 
+// ---- where the settings and saves are kept (data_folder.h): said once at the start; the same in VF1-VF4 ----
+T(DATA_COPIED, "設定とセーブはゲームのフォルダに保存されるようになりました。ユーザーデータフォルダからコピーしました（元のデータもそのまま残っています）。")
+T(DATA_USER_LOCKED, "ゲームのフォルダに書き込めないため、設定とセーブはユーザーデータフォルダに保存します。")
+T(DATA_USER_SYSTEM, "ゲームがシステムフォルダにあるため、設定とセーブはユーザーデータフォルダに保存します。")
+T(DATA_USER_HIDDEN_COPY, "macOSがアプリの隠しコピーを動かしているため、Finderでアプリを移動するまで、設定とセーブはユーザーデータフォルダに保存します。")
+T(DATA_USER_NO_ROOM, "ゲームのフォルダにコピーする空きがないため、設定とセーブはユーザーデータフォルダのままです。")
+T(DATA_USER_COPY_FAILED, "ゲームのフォルダにコピーできなかったため、今回は設定とセーブはユーザーデータフォルダのままです。")
+
 // ---- the game's own dialogs ----
 T(ROMS_CHOOSE, "Virtua Fighter 2のROMを選んでください：MAMEの「vf2」セット（vf2.zip、Version 2.1）。\n\n{where}")
 T(ROMS_COPIED_INTO, "{folder}にコピーされるので、これは一度だけです。")

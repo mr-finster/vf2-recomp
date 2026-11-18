@@ -834,6 +834,14 @@ T(MADE_WAY_GUEST, "{name} odasında bekleyenler var: sıradakine yer açtın.")
 // ---- links into the game ----
 T(LINK_FINISH_FIRST, "Önce bu maçı bitir: sonra bağlantıyı yeniden aç.")
 
+// ---- where the settings and saves are kept (data_folder.h): said once at the start; the same in VF1-VF4 ----
+T(DATA_COPIED, "Ayarlar ve kayıtlar artık oyunun klasöründe tutuluyor: seninkiler kullanıcı veri klasöründen oraya kopyalandı, orada da duruyorlar.")
+T(DATA_USER_LOCKED, "Ayarlar ve kayıtlar kullanıcı veri klasöründe tutuluyor: oyunun klasörüne yazılamıyor.")
+T(DATA_USER_SYSTEM, "Ayarlar ve kayıtlar kullanıcı veri klasöründe tutuluyor: oyun bir sistem klasöründe.")
+T(DATA_USER_HIDDEN_COPY, "Uygulamayı Finder ile taşıyana kadar ayarlar ve kayıtlar kullanıcı veri klasöründe tutulur: macOS onun gizli bir kopyasını çalıştırıyor.")
+T(DATA_USER_NO_ROOM, "Ayarlar ve kayıtlar kullanıcı veri klasöründe kalıyor: oyunun klasöründe onları kopyalayacak yer yok.")
+T(DATA_USER_COPY_FAILED, "Ayarlar ve kayıtlar bu sefer kullanıcı veri klasöründe kalıyor: oyunun klasörüne kopyalanamadılar.")
+
 // ---- the game's own dialogs ----
 T(ROMS_CHOOSE, "Virtua Fighter 2 kopyanı seç: MAME'in \"vf2\" seti (vf2.zip, Version 2.1).\n\n{where}")
 T(ROMS_COPIED_INTO, "Şu klasöre kopyalanır: {folder}. Bunu yalnızca bir kez yaparsın.")

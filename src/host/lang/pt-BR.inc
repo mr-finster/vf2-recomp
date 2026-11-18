@@ -833,6 +833,14 @@ T(MADE_WAY_GUEST, "Há gente esperando na sala de {name}: você deu a vez ao pr�
 // ---- links into the game ----
 T(LINK_FINISH_FIRST, "Termine esta partida primeiro: depois abra o link de novo.")
 
+// ---- where the settings and saves are kept (data_folder.h): said once at the start; the same in VF1-VF4 ----
+T(DATA_COPIED, "Ajustes e jogos salvos agora ficam na pasta do jogo: os seus foram copiados para lá da sua pasta de dados do usuário, que ainda os tem.")
+T(DATA_USER_LOCKED, "Ajustes e jogos salvos ficam na sua pasta de dados do usuário: não é possível gravar na pasta do jogo.")
+T(DATA_USER_SYSTEM, "Ajustes e jogos salvos ficam na sua pasta de dados do usuário: o jogo está numa pasta do sistema.")
+T(DATA_USER_HIDDEN_COPY, "Ajustes e jogos salvos ficam na sua pasta de dados do usuário até você mover o app com o Finder: o macOS está rodando uma cópia oculta dele.")
+T(DATA_USER_NO_ROOM, "Ajustes e jogos salvos continuam na sua pasta de dados do usuário: não há espaço na pasta do jogo para copiá-los.")
+T(DATA_USER_COPY_FAILED, "Desta vez, ajustes e jogos salvos continuam na sua pasta de dados do usuário: não foi possível copiá-los para a pasta do jogo.")
+
 // ---- the game's own dialogs ----
 T(ROMS_CHOOSE, "Escolha sua cópia de Virtua Fighter 2: o set \"vf2\" do MAME (vf2.zip, Version 2.1).\n\n{where}")
 T(ROMS_COPIED_INTO, "Ele é copiado para {folder}, então você só faz isso uma vez.")

@@ -218,10 +218,26 @@ but the native Linux build above is the one to use.
 
 On another x86-64 Linux PC: unpack it anywhere, put `vf2.zip` in its `roms` folder and run `VirtuaFighter2.sh`.
 
-**Portable mode:** put a file named `portable.txt` next to the program (Windows: beside `VirtuaFighter2.exe`; Mac:
-beside the app, in the same folder) and the game keeps everything in that folder: settings, saves, screenshots,
-`log.txt` and the copy of your `vf2.zip` (in its `roms` folder), with nothing in your user data folder (`%APPDATA%`,
-`~/Library/Application Support`). The Linux / Steam Deck build keeps everything in its folder already.
+**Portable mode (the default):** on Windows and Mac the game keeps everything in its own folder: settings, saves,
+screenshots, `log.txt` and the copy of your `vf2.zip` (in a `roms` folder there). On Windows that's the folder with
+`VirtuaFighter2.exe`; on a Mac it's the folder the app is in (the download's "Virtua Fighter 2 Recomp"
+folder: move the whole folder, to Applications or anywhere). To keep your settings when you update, unzip the new
+version over the old one, or copy them across.
+
+- **Coming from an earlier version:** the first time the game starts in its own folder, it copies your settings and
+  saves there from your user data folder (`%APPDATA%\Virtua Fighter 2 Recomp`, `~/Library/Application Support/Virtua
+  Fighter 2 Recomp`), and says so once. The originals stay where they were. Your `vf2.zip` isn't copied: the game
+  reads it from there. Screenshots and old logs stay there too.
+- **When the game's folder can't be used,** it uses your user data folder instead, as earlier versions did, and says
+  why once (and in `log.txt`). That happens when it can't write there (a read-only drive, or Program Files), when it's
+  in a system folder (Windows, a temporary folder, or `/Applications` itself: give the app a folder of its own there),
+  and when a Mac app hasn't been moved since it was downloaded (macOS runs a hidden copy of it until you move it with
+  the Finder).
+- **Your choice:** a file named `userdata.txt` next to the program (or in the folder above it) keeps everything in your
+  user data folder, as earlier versions did. A `portable.txt` there keeps everything in the game's folder whatever
+  happens, and nothing anywhere else. An empty file will do for either.
+- **Linux and the Steam Deck** work as before: the Deck package keeps everything in its own folder, and other builds
+  use `~/.local/share/Virtua Fighter 2 Recomp`.
 
 **Your own ROM folder** (e.g. Batocera's `/userdata/roms/ports/vf2`, or any folder an update won't touch): start the
 game with `--roms <folder>` (or `--roms=<folder>`), set the environment variable `VF2_ROMS`, or add
@@ -465,8 +481,8 @@ Online > Settings > **Connection display** sets it to On, Detailed or Off. **Det
 
 [Open an issue on GitHub](https://github.com/mr-finster/vf2-recomp/issues) with:
 1. **Both players' `log.txt`** if you can (one helps too). The last 3 runs are kept as `log.1.txt` to `log.3.txt`. They're in the game's data folder:
-   - **Windows:** `%APPDATA%\Virtua Fighter 2 Recomp`
-   - **Mac:** `~/Library/Application Support/Virtua Fighter 2 Recomp`
+   - **Windows and Mac:** the game's own folder (or, when it can't use it or a `userdata.txt` says so, the user data
+     folder: Windows `%APPDATA%\Virtua Fighter 2 Recomp`, Mac `~/Library/Application Support/Virtua Fighter 2 Recomp`)
    - **Steam Deck / Linux:** the game's own folder, or `~/.local/share/Virtua Fighter 2 Recomp`
 2. What each player is on (PC/Mac/Deck), Wi-Fi or cable, and roughly where (country is enough).
 3. The ping and connection shown, and what happened.

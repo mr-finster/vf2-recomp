@@ -128,6 +128,7 @@ set(VF2_APP
     src/host/main.cpp src/host/menu.cpp src/host/online.cpp src/host/online_room.cpp src/host/i18n.cpp src/host/text.cpp src/host/links.cpp src/host/looks.cpp src/host/customise.cpp src/host/customise_preview.cpp src/host/look_preview.cpp src/host/vf2_netplay.cpp
     src/host/sysinfo.cpp
     src/host/d3d11_map.cpp src/host/stb_image_impl.cpp
+    src/host/data_folder.cpp
     src/rec/gen_none.cpp
     src/gpu/gpu3d_sdlgpu.cpp)                 # SDL_GPU (Vulkan on Android)
 set(VF2_MACHINE
