@@ -19,6 +19,7 @@ class look_preview
 {
 public:
 	explicit look_preview(const std::string &zip);   // (the ROMs loaded: the board boots at the first start)
+	explicit look_preview(romset::result roms);      // (the game's own ROMs, however the player gave them: the same)
 	bool ok() const { return m_board != nullptr; }
 	// The showroom: booted once (about 1.5 s headless: the boot, every texture a part may take decoded), a versus's
 	// select saved, then the look shown for a base fighter (0-10) in a costume (0, 1). False: not the program known

@@ -13,9 +13,10 @@ constexpr int PICK_P = 0x01, RIGHT = 0x40, LEFT = 0x80;
 constexpr int SHOW_FRAMES = 12;   // (a look's frames from READY: its textures and colours are in within 3 to 5)
 }
 
-look_preview::look_preview(const std::string &zip)
+look_preview::look_preview(const std::string &zip) : look_preview(romset::load(zip)) {}
+
+look_preview::look_preview(romset::result roms)
 {
-	romset::result roms = romset::load(zip);
 	if (!roms.ok) return;
 	m_board = std::make_unique<model2a>(std::move(roms));
 	m_board->set_sound(false);

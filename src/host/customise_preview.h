@@ -5,6 +5,7 @@
 // player's own board is never touched.
 #pragma once
 #include "looks.h"
+#include "romset.h"
 
 #include <atomic>
 #include <cstdint>
@@ -19,9 +20,13 @@ class Preview
 public:
 	Preview();
 	~Preview();
-	// Starts the board (the ROMs loaded again from zip) on its own thread and returns at once: state() booting meanwhile,
-	// failed if it can't be had (not the program known)
-	void open(const std::string &zip);
+	// Starts the board on its own thread and returns at once: state() booting meanwhile, failed if it can't be had (not
+	// the program known). Its ROMs: a copy of the set the game itself was made from (made on that thread), however the
+	// player gave it (the first start's data folder, a roms folder beside the program, VF2_ROMS, --roms, settings.ini's
+	// roms_folder, portable.txt, the command line's zip, a phone's folder): the set kept by the caller while the preview
+	// lives (main's sound_roms). (Not a zip path: the player's own game has none on the command line, and its preview
+	// was "No preview" (19 Nov).)
+	void open(const romset::result &roms);
 	// What to show (the fighter 0-10, costume 0 / 1, the look): returns the request's number
 	uint64_t want(int fighter, int costume, const looks::Look &look);
 	// The stage behind them (0-9, look_preview::set_stage): a change replays from the select

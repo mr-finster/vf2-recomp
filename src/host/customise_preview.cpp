@@ -16,7 +16,7 @@ struct Preview::Impl
 	std::mutex mx;
 	std::condition_variable cv;
 	bool quit = false, held = false;
-	std::string zip;
+	const romset::result *roms = nullptr;   // (the game's: copied by the thread for its board)
 	// (asked for: the newest look, the stage, the camera, the shape)
 	uint64_t gen = 0, shown = 0;
 	int fighter = 0, costume = 0, stage = 0;
@@ -49,10 +49,10 @@ Preview::~Preview()
 	if (d->th.joinable()) d->th.join();
 }
 
-void Preview::open(const std::string &zip)
+void Preview::open(const romset::result &roms)
 {
 	if (d->th.joinable()) return;
-	d->zip = zip;
+	d->roms = &roms;
 	state_ = State::booting;
 	d->th = std::thread([this] { run(); });
 }
@@ -138,7 +138,7 @@ uint64_t Preview::shown() const { std::lock_guard<std::mutex> lk(d->mx); return 
 void Preview::run()
 {
 	using clock_ = std::chrono::steady_clock;
-	auto pv = std::make_unique<look_preview>(d->zip);
+	auto pv = std::make_unique<look_preview>(romset::result(*d->roms));
 	if (!pv->ok()) { state_ = State::failed; return; }
 	pv->stop_if([this] { std::lock_guard<std::mutex> lk(d->mx); return d->quit; });   // (its boot and replays end at once when asked to quit)
 	auto publish = [&](const bitmap_rgb32 &b) {

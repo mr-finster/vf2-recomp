@@ -196,6 +196,8 @@
 //   VF2_TEST_RAM_DUMP=d  the game's work RAM to d/ram_<frame>.bin every 10 game frames (tests: finding a place)
 //   VF2_TEST_POKE=a=v@f  the work RAM's byte a (hex, from 0x500000) set to v (hex) at game frame f (tests)
 //   VF2_TEST_CHIME_WAV=f the match found chime's sound (the game's coin, made at the start) to f, a .wav
+//   VF2_TEST_PREVIEW=1   with VF2_TEST_CUSTOMIZE: the preview's first picture (or "no preview") said, then the game
+//                        quits (tools/launchtest.sh: the preview starts however the player gave the ROM)
 #include "version.h"      // VF2_VERSION, VF2_DATE (made by the Makefile from git)
 #include "update_check.h"
 #include "../machine/model2a.h"
@@ -3811,14 +3813,14 @@ int main(int argc, char **argv)
 	std::vector<uint32_t> preview_px;
 	float preview_zoom = 1, preview_pan = 0;
 	auto start_preview = [&] {
-		if (preview || getenv("VF2_TEST_NO_PREVIEW") || zip.empty()) return;   // (tests: the screen without its picture)
+		if (preview || getenv("VF2_TEST_NO_PREVIEW")) return;   // (tests: the screen without its picture)
 		preview = std::make_unique<customise_preview::Preview>();
 		int ww = 0, wh = 0;
 		SDL_GetWindowSizeInPixels(win, &ww, &wh);
 		const int scale = getenv("VF2_PREVIEW_SCALE") ? std::clamp(atoi(getenv("VF2_PREVIEW_SCALE")), 1, 6) : 2;
 		preview->shape(ww > 0 && wh > 0 ? std::clamp(float(ww) / float(wh), 4.0f / 3, 21.0f / 9) : 16.0f / 9, scale);
 		preview->stage(cfg.customize_stage);
-		preview->open(zip);
+		preview->open(sound_roms);   // (the game's own set, however the player gave it: never a zip path, the player's own game has none)
 		preview->hold(true);
 	};
 	cu.show = [&](int f, int c, const looks::Look &l) { if (preview) preview->want(f, c, l); };
@@ -3859,7 +3861,15 @@ int main(int argc, char **argv)
 	// the height, never leaving a gap at an edge
 	cu.picture = [&, draw_spinner](SDL_Renderer *r, const SDL_FRect &box) {
 		preview_drawn = SDL_GetTicks();
-		if (const int st = cu.status(); st != preview_said) { preview_said = st; menu.refresh(); }   // (its words: made again)
+		if (const int st = cu.status(); st != preview_said) {   // (its words: made again)
+			preview_said = st;
+			menu.refresh();
+			// (tests, tools/launchtest.sh: the preview's first picture, or none, said; the game then quits)
+			if ((st == 2 || st == 3) && getenv("VF2_TEST_PREVIEW")) {
+				fprintf(stderr, "customize: %s\n", st == 2 ? "the preview shows its first picture" : "no preview");
+				running = false;
+			}
+		}
 		if (!preview) return;
 		preview->hold(false);
 		if (rec.on || getenv("VF2_RECORD")) { preview->paced(true); preview->tick(); cu.paced_dt = 1.0f / float(rec.hz); }   // (a recording: the showroom a frame a picture)
