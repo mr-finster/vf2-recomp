@@ -296,6 +296,10 @@ public:
 	// their carrier at the VS screen when they pick one not as made (frame); custom_on: any not as made
 	fighter_look::Look looks[2][13];
 	bool custom_on[2] = { false, false };
+	// The Customize preview's board (model2a::set_preview): random fighters' path on with nothing else (looks worn on
+	// it now: model2a::wear_look_now); a side's fighter not drawn in a fight (0, 1; -1 none)
+	bool preview = false;
+	int hide_side = -1;
 	bool custom_built[2] = { false, false };   // (this VS screen's: the player's look made)
 	u32 rng = 0;
 	bool picking[2] = { false, false };
@@ -1832,6 +1836,12 @@ void random_fighters::build_frame(int game)
 			const int f = ram[b - 0x500000 + 0x1b0];
 			if (f < N_RECORDS) want[pl] = f;
 		}
+	if (hide_side >= 0 && hide_side < 2 && game == 9) {   // (the preview's: that side's fighter as one not built yet, so not drawn)
+		u32 b;
+		memcpy(&b, &ram[0x804 + 4 * hide_side], 4);
+		if (want[hide_side] < 0 && b >= 0x500000 && b - 0x500000 + 0x200 < ram.size() && ram[b - 0x500000 + 0x1b0] < N_RECORDS) want[hide_side] = ram[b - 0x500000 + 0x1b0];
+		start[hide_side] = int64_t(1) << 50;
+	}
 	for (int pl = 0; pl < 2; pl++)
 		if (want[pl] >= 0 && !name_of[want[pl]].empty() && hair_hue[want[pl]] >= 0 && (custom[want[pl]] || (head_of[want[pl]] != DURAL && head_of[want[pl]] != 8)))
 			hue[pl] = hair_hue[want[pl]] + (head_of[want[pl]] == 3 ? 1000 : 0);   // (Random's: Dural's chrome and Shun's white hair as they are; a look's as it says)
@@ -1847,7 +1857,12 @@ void random_fighters::build_frame(int game)
 		build_start[pl] = v.m_build_start[pl] = start[pl];
 		v.m_hair_hue[pl] = int16_t(hue[pl]);
 		if (want[pl] < 0) continue;
-		for (const auto &[mdl, g] : groups(want[pl])) {
+		std::vector<std::pair<u32, u8>> parts(groups(want[pl]).begin(), groups(want[pl]).end());
+		if (pl == hide_side && game == 9)   // (the preview's hidden side: its shadow's pieces too, ATTACH's 15 for its number, both costumes)
+			for (int c : { want[pl] % 13, want[pl] % 13 + 13 })
+				if (const u32 q = rdl(ATTACH + 4 * u32(c)))
+					for (u32 k = 0; k < 15; k++) if (const u32 mdl = rdl(q + 24 * k + 4); mdl && mdl < 0x2000) parts.push_back({ mdl, 0 });
+		for (const auto &[mdl, g] : parts) {
 			const u32 oba = rdl(MODELS + 16 * mdl + 8), n = rdl(MODELS + 16 * mdl + 12) & 0xffff;
 			if (!oba) continue;
 			model2_video::build_part &bp = v.m_build_parts[oba];
@@ -2055,6 +2070,67 @@ void model2a::set_custom_looks(int pl, const fighter_look::Look *by_number, int 
 		any = any || !r.looks[pl][b].made();
 	}
 	r.custom_on[pl] = any;
+}
+
+void model2a::set_preview(int hide_side, bool hold_ready)
+{
+	render_wait();
+	random_fighters &r = randoms();
+	r.preview = hide_side >= 0 || hold_ready;
+	r.hide_side = hide_side;
+	m_preview_hold = hold_ready;
+}
+
+// The study's "block written" (VF2-CUSTOMIZE-STUDY section 4): the carrier made from the look, then the player's block
+// given what the game's loader would have given it from the record (its 16 parts, its skeleton, its basic moves, its
+// hands' poses, its colour entry and texture set) and its side's texture set and colours asked for again, the select's
+// way (0x4b838: 3, the set, the side, the colour number at 5502c0 / 5502d0, and 550000 set); its textures put together
+// once they're in (random_fighters::frame), its hair's hue drawn
+bool model2a::wear_look_now(int pl, const fighter_look::Look &l, int base, int costume)
+{
+	if (pl < 0 || pl > 1 || base < 0 || base > 10 || costume < 0 || costume > 1) return false;
+	render_wait();
+	random_fighters &r = randoms();
+	if (!r.known || !r.base_on || r.check(l, base, costume).refused()) return false;
+	u32 b;
+	memcpy(&b, &m_workram[0x804 + 4 * u32(pl)], 4);
+	if (b < 0x500000 || b - 0x500000 + 0x800 >= m_workram.size()) return false;
+	const u32 bl = b - 0x500000, carrier = 11 + u32(pl);
+	fighter_look::Look as = l;
+	as.random = false;
+	r.build(int(carrier), r.resolve(as, base, costume), pl);
+	const u32 rec = r.rdl(RECORDS + 4 * carrier), side = m_workram[bl + 4] & 1;
+	auto w32 = [&](u32 o, u32 v) { memcpy(&m_workram[bl + o], &v, 4); };
+	m_workram[bl + 0x1b0] = m_workram[bl + 0x1b1] = u8(carrier);
+	for (u32 s = 0; s < 16; s++) w32(0x40 + 4 * s, r.rdl(r.rdl(rec) + 4 * s));
+	for (u32 k = 0; k < 45; k++) w32(0x8c + 4 * k, r.rdl(r.rdl(rec + 4) + 4 * k));
+	w32(0x1a0, r.rdl(rec + 0x14));
+	w32(0x67c, r.rdl(rec + 0x3c));
+	const u32 col = r.rdl(rec + 8);
+	for (u32 k = 0; k < 0x40; k++) m_workram[bl + 0x1b4 + k] = *r.at(col + k);
+	const u32 set = r.rdl(rec + 0x30);
+	w32(0x640, set);
+	const u32 req = side ? 0x502d0 : 0x502c0, words[4] = { 3, set, side, m_workram[bl + 0x1b4] };
+	memcpy(&m_workram[req], words, 16);
+	const u32 one = 1;
+	memcpy(&m_workram[0x50000], &one, 4);
+	r.tex[side].applied = false;
+	return true;
+}
+
+bool model2a::look_settled(int pl)
+{
+	if (!m_random || pl < 0 || pl > 1) return true;
+	u32 b;
+	memcpy(&b, &m_workram[0x804 + 4 * u32(pl)], 4);
+	if (b < 0x500000 || b - 0x500000 + 0x800 >= m_workram.size()) return true;
+	const random_fighters::tex_side &t = m_random->tex[m_workram[b - 0x500000 + 4] & 1];
+	// (the side's colours asked for: 4 words at 5502c0 / 5502d0, the first 3 counted down a frame at a time to 0 as the
+	// game puts them in; its textures written once the side's set is in, apply_textures)
+	const u32 side = m_workram[b - 0x500000 + 4] & 1;
+	u32 asked;
+	memcpy(&asked, &m_workram[side ? 0x502d0 : 0x502c0], 4);
+	return !asked && t.applied && !t.busy;
 }
 
 model2a::look_fit model2a::check_look(const fighter_look::Look &l, int base, int costume)
@@ -2291,7 +2367,7 @@ bool model2a::apply_random_fighters()
 {
 	render_wait();
 	random_fighters &r = randoms();
-	const bool any = r.mode[0] || r.mode[1] || r.cpu || r.custom_on[0] || r.custom_on[1];
+	const bool any = r.mode[0] || r.mode[1] || r.cpu || r.custom_on[0] || r.custom_on[1] || r.preview;
 	r.on = any && r.known;
 	if (!r.on) { r.off(); return !any; }
 	random_fighter_names();   // (made now, as the game boots unseen: a quarter of a second, a hitch at a select)

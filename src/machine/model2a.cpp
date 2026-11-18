@@ -1323,6 +1323,8 @@ void model2a::run_frame()
 	// (random_fighter.cpp's select_inputs), this frame's only: the inputs as given after it)
 	const u8 in_were[2] = { m_in1, m_in2 }, sw_was = m_sw;
 	if (m_random) random_select_inputs();
+	if (m_preview_hold && m_workram[0x2b] == 9 && m_workram[0x30] == 7) { m_workram[0x24] = 30; m_workram[0x25] = 0; }   // (the preview's READY held: set_preview)
+	if (m_preview_hold && m_workram[0x2b] == 9 && m_workram[0x30] == 5 && m_workram[0x24] > 1) { m_workram[0x24] = 1; m_workram[0x25] = 0; }   // (... and the intro's camera sweep cut short)
 	if (m_debug_mode) {   // (Arcade settings > Debug mode: the secret code's flag, and switch 1 on, this frame's only)
 		write_dword(0x508000, read_dword(0x508000) | 0x4000);
 		m_sw = u8(m_sw & ~1);
@@ -3095,7 +3097,7 @@ void model2a::resize_screen()
 
 // A fight's screens (the attract's demos, the intros, knockouts and replays too) have a stage's
 // backdrop up: tile map 2's control register set. It's 0 on the title, select and versus screens.
-void model2a::freecam_fighters()
+void model2a::freecam_fighters(int only)
 {
 	constexpr u32 RECORDS = 0x0200620c, MODELS = 0x020e0004;   // (random_fighter.cpp's: the fighters' records, the models' table)
 	auto rd = [&](u32 a) -> u32 {
@@ -3108,7 +3110,7 @@ void model2a::freecam_fighters()
 	for (int pl = 0; pl < 2; pl++) {
 		u32 b;
 		memcpy(&b, &m_workram[0x804 + 4 * pl], 4);
-		if (b < 0x500000 || b - 0x500000 + 0x200 >= m_workram.size()) continue;
+		if ((only >= 0 && pl != only) || b < 0x500000 || b - 0x500000 + 0x200 >= m_workram.size()) continue;
 		const int f = m_workram[b - 0x500000 + 0x1b0];
 		if (f >= 26) continue;
 		const u32 rec = rd(RECORDS + 4 * u32(f));

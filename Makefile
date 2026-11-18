@@ -190,7 +190,7 @@ $(BIN)/vf2random: $(call objs,tools/vf2random.cpp src/host/vf2_netplay.cpp src/h
 
 # vf2looks: Game > Customize's looks headless (the book's fighters byte for byte, a look's fight and save states, the
 # preview's board, pictures)
-$(BIN)/vf2looks: $(call objs,tools/vf2looks.cpp src/host/looks.cpp src/host/stb_image_impl.cpp $(MACHINE) $(HOST) $(CORE) $(GEN_NONE) $(M68000) $(NET)) $(SLJIT_OBJ)
+$(BIN)/vf2looks: $(call objs,tools/vf2looks.cpp src/host/looks.cpp src/host/look_preview.cpp src/host/stb_image_impl.cpp $(MACHINE) $(HOST) $(CORE) $(GEN_NONE) $(M68000) $(NET)) $(SLJIT_OBJ)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $^ -o $@ $(LDLIBS)
 

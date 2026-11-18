@@ -1,0 +1,71 @@
+// Game > Customize's preview, its engine side (VF4 Recomp's vf4_preview in one family: docs/CUSTOMIZE-FAMILY.md in the
+// private repo): a hidden board of its own (its own ROMs, never the match's, no sound), driven to the first round's
+// READY of a versus with player 1 the look's base fighter, READY held (the countdown kept), player 2 not drawn, the HUD
+// off, the free camera on player 1 (VF4's: yaw 0 from the fighter's left side, 90 from in front, 135 by default; the
+// distance showing them whole). A look is shown through the match's own path: worn at the VS screen from a saved select
+// (a new fighter, costume or stance), else worn on READY's saved state (model2a::wear_look_now: the carrier made from it,
+// the block given it), so its first pictures are always the same moment.
+// The screen runs it on a thread of its own (nothing here is shared with the game's board) and shows picture().
+#pragma once
+#include "../machine/model2a.h"
+
+#include <chrono>
+#include <memory>
+#include <string>
+#include <vector>
+
+class look_preview
+{
+public:
+	explicit look_preview(const std::string &zip);   // (the ROMs loaded: the board boots at the first start)
+	bool ok() const { return m_board != nullptr; }
+	// The showroom: booted once (about 1.5 s headless: the boot, every texture a part may take decoded), a versus's
+	// select saved, then the look shown for a base fighter (0-10) in a costume (0, 1). False: not the program known
+	bool start(int base, int costume, const fighter_look::Look &look);
+	// A look shown, and what it took. The same base fighter, costume and stance (basic moves) as READY's: READY's state
+	// loaded and the look worn now (model2a::wear_look_now); another: replayed from the select, the look worn at the VS
+	// screen as a match wears it (custom looks), to READY (a fighter's stance is the one they came in with). A look
+	// refused (check_look) is shown as it was, ok false. Frames run until its textures and colours are in (12 at most).
+	// The timings: the state's load and the build, the first frame (and the ms from the call) whose picture differs from
+	// what READY's own run shows then, and the frame (and ms) it's complete
+	struct timing
+	{
+		bool ok = false, replayed = false;
+		double load_ms = 0, build_ms = 0;
+		int first_frame = -1, complete_frame = -1;
+		double first_ms = 0, complete_ms = 0;
+	};
+	timing show(int base, int costume, const fighter_look::Look &look);
+	timing show(const fighter_look::Look &look) { return show(m_base, m_costume, look); }
+	// One more frame of the showroom (the fighter in their stance, READY held), its picture drawn
+	void step();
+	const bitmap_rgb32 &picture();
+	// The camera, VF4's meaning: yaw in degrees (0 from the fighter's left side, 90 from in front), distance in the
+	// fighter's units (2.8 shows them whole; 0.6-4.2), height (-1 to 1: moves the view up or down); kept for the next
+	// pictures
+	void camera(float yaw, float distance, float height);
+	static constexpr float YAW = 135, DISTANCE = 2.8f, HEIGHT = 0;
+	int frames_run() const { return m_frames; }
+	int base() const { return m_base; }
+	int costume() const { return m_costume; }
+	model2a &board() { return *m_board; }
+
+private:
+	std::unique_ptr<model2a> m_board;
+	bool m_booted = false;
+	int m_base = -1, m_costume = 0, m_stance = -1, m_frames = 0;
+	int m_p2 = -1;                                // (the hidden opponent's fighter now: one the look shown doesn't use)
+	std::vector<uint8_t> m_select, m_ready;
+	std::vector<std::vector<uint32_t>> m_plain;   // (READY's own first pictures, no change: what a change is told from)
+	float m_yaw = YAW, m_distance = DISTANCE, m_height = HEIGHT;
+	uint8_t m_held[3] = {};
+	void frame();                                 // (a frame with the buttons held)
+	void press(int port, uint8_t mask, int frames);
+	bool boot();
+	bool pick(int pl, int fighter, int costume);
+	bool replay(int base, int costume, const fighter_look::Look &look);   // (from the select to READY, the look worn)
+	void pilot();                                 // (the free camera's place each picture, round player 1)
+	timing watch(std::chrono::steady_clock::time_point t0, timing t);   // (the frames until it's in)
+	static int stance_of(int base, int costume, const fighter_look::Look &l);   // (the record whose basic moves it has)
+	static unsigned used(int base, int costume, const fighter_look::Look &l);   // (the fighters, a bit each, whose parts it wears)
+};

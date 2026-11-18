@@ -21,7 +21,8 @@
 //   bot N SEED           both players random play for N frames
 //   watchpic N NAME      up to N frames, a shot each: the first whose picture differs from now's
 //   ko P                 player P knocked out now
-//   preview BASE COSTUME SPEC | preview_look SPEC | preview_shot NAME | preview_cam YAW DIST HEIGHT   (look_preview)
+//   preview BASE COSTUME SPEC | preview_look SPEC | preview_base BASE COSTUME SPEC | preview_shot NAME
+//   preview_cam YAW DIST HEIGHT | preview_step N | preview_hide SIDE   (look_preview)
 // lookspec keys: head torso arms (upper arms and forearms) uarms farms hands hips legs (thighs and shins) thighs shins
 //   feet upper (torso, arms, hands) lower (hips, legs, feet) body (all but the head): a record (fighter number, +13 the
 //   second costume); moves=N (one's) or moves=A,B,C:GGGGGGGG (mixed: the three, each group's owner of them); stance
@@ -432,15 +433,23 @@ int main(int argc, char **argv)
 			const bool ok = pv->start(b, c, l);
 			printf("preview start %d: %.0f ms (boot and the way to Ready, %d frames)\n", ok, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(), pv->frames_run());
 		}
+		else if (cmd == "preview_base") {   // preview_base BASE COSTUME SPEC: another fighter's look
+			int b, c; std::string spec; ss >> b >> c >> spec;
+			fighter_look::Look l;
+			if (!pv || !lookspec(spec, l)) { fprintf(stderr, "vf2looks: %s?\n", line.c_str()); return 2; }
+			const look_preview::timing t = pv->show(b, c, l);
+			printf("preview_base %d %d %s: %s%s, %d frames, %.1f ms\n", b, c, spec.c_str(), t.ok ? "ok" : "refused", t.replayed ? " (replayed from the select)" : "", t.complete_frame, t.complete_ms);
+		}
 		else if (cmd == "preview_look") {
 			std::string spec; ss >> spec;
 			fighter_look::Look l;
 			if (!pv || !lookspec(spec, l)) { fprintf(stderr, "vf2looks: %s?\n", line.c_str()); return 2; }
 			const look_preview::timing t = pv->show(l);
-			printf("preview_look %s: %s, build %.2f ms, first change +%d frames (%.1f ms), complete +%d (%.1f ms)\n", spec.c_str(), t.ok ? "ok" : "refused",
-				t.build_ms, t.first_frame, t.first_ms, t.complete_frame, t.complete_ms);
+			printf("preview_look %s: %s%s, load %.2f ms, build %.2f ms, first change +%d frames (%.1f ms), complete +%d (%.1f ms)\n", spec.c_str(), t.ok ? "ok" : "refused",
+				t.replayed ? " (replayed from the select)" : "", t.load_ms, t.build_ms, t.first_frame, t.first_ms, t.complete_frame, t.complete_ms);
 		}
 		else if (cmd == "preview_cam") { float y, d, h; ss >> y >> d >> h; if (pv) pv->camera(y, d, h); }
+		else if (cmd == "preview_hide") { int h; ss >> h; if (pv) pv->board().set_preview(h, true); }   // (test: -1 player 2 drawn)
 		else if (cmd == "preview_step") { int n; ss >> n; if (pv) for (int i = 0; i < n; i++) pv->step(); }
 		else if (cmd == "preview_shot") {
 			std::string n; ss >> n;

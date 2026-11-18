@@ -342,8 +342,9 @@ public:
 	bool freecam_scene() const;   // a stage's scene is up (its backdrop): the free camera's
 	// (tests: a free camera's path, the host's) the fighters' models now, by their polygon ROM addresses, into the
 	// video's m_fc_pilot's reach (m_fc_fighters): each side's fighter's record (its number in its block, +1b0), its 16
-	// parts near and far. The board is only read
-	void freecam_fighters();
+	// parts near and far; only: that side's alone (the other's none: the pilot's middle that fighter's). The board is
+	// only read
+	void freecam_fighters(int only = -1);
 	void set_freecam_pilot(std::function<void(model2_video::freecam_pilot_state &)> f) { render_wait(); m_video->m_fc_pilot = std::move(f); }
 	bool backdrop_filter() const { return m_backdrop_smooth; }
 	// The attract's SEGA logo is up (it sets bit 16 of the flags at 0x500068 every frame it
@@ -406,6 +407,18 @@ public:
 	// never made (the fighter plays as made): the screen dims it, with the reason
 	struct look_fit { int arms = 0, lost = 0, unmatched = 0; bool refused() const { return arms != 0 || lost != 0; } };
 	look_fit check_look(const fighter_look::Look &l, int base, int costume);
+	// The Customize preview's board (src/host/look_preview.h), never a match's: hide_side's fighter (0, 1; -1 none) not
+	// drawn in a fight (its models, its shadow's pieces: as a random fighter's not built yet); READY held (hold_ready: the
+	// round's countdown, 0x500024, kept while its stage, 0x500030, is 7: READY, the fighters in their stance; the intro's
+	// camera sweep, stage 5, cut short); random fighters' path on
+	// with nothing else (apply_random_fighters, then reset)
+	void set_preview(int hide_side, bool hold_ready);
+	// A look worn now by player pl: their carrier made from it (the match's path) and their block given what the game's
+	// loader gives it from the record (parts, skeleton, basic moves, hands' poses, colour entry, texture set), its
+	// textures and colours asked for again (the select's way). The preview's (a fight's board as it goes: a change of
+	// look shown the next frame). False: refused (check_look), no fighter, random fighters' path not on
+	bool wear_look_now(int pl, const fighter_look::Look &l, int base, int costume);
+	bool look_settled(int pl);   // (pl's textures and colours in: nothing asked for still loading)
 	// The settings into the game's tables: the ROMs as loaded when none is on. The program changed (made again) when
 	// the first goes on or the last off. False if the program isn't the one known (then all off). Before a reset.
 	bool apply_random_fighters();
@@ -462,6 +475,7 @@ public:
 	// Inputs, active low as on the cabinet (IN0: coins, service, start; IN1/IN2: players)
 	u8 m_in0 = 0xff, m_in1 = 0xff, m_in2 = 0xff, m_sw = 0xff;
 	bool m_debug_mode = false;   // (set_debug_mode: not in the saved state, a setting)
+	bool m_preview_hold = false;  // (set_preview's READY held: the Customize preview's board only)
 
 	// The sound board's output since the host last took it: stereo pairs at SOUND_RATE (the
 	// SCSP's 22.5792 MHz / 512). Empty while the board is held (set_sound(false)).
