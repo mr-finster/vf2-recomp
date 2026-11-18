@@ -399,7 +399,13 @@ public:
 	// not as made turns the random fighters' path on (apply_random_fighters, the menu restarting the game); a player on
 	// Random or a Seed (set_random_player) wears none. n: how many by_number holds
 	void set_custom_looks(int pl, const fighter_look::Look *by_number, int n);
-
+	// What a look would be refused for, for a base fighter (0-10) in a costume (0, 1), as its build would find it
+	// (nothing written; a few ms): arms 1 bigger than the torso's frame (upper arms or forearms), 2 smaller (Random
+	// fighter's size guard; -1 not a fighter); lost: textures with no room on the side's sheet (they'd draw what's
+	// there); unmatched: colour rows put in another's (drawn in its colours: said, not refused). A look refused is
+	// never made (the fighter plays as made): the screen dims it, with the reason
+	struct look_fit { int arms = 0, lost = 0, unmatched = 0; bool refused() const { return arms != 0 || lost != 0; } };
+	look_fit check_look(const fighter_look::Look &l, int base, int costume);
 	// The settings into the game's tables: the ROMs as loaded when none is on. The program changed (made again) when
 	// the first goes on or the last off. False if the program isn't the one known (then all off). Before a reset.
 	bool apply_random_fighters();

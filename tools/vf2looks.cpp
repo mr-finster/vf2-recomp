@@ -4,6 +4,8 @@
 //                                        carriers, two of the computer's), a digest of every byte each made (records,
 //                                        tables, colours, textures' plan): one line each, the same before and after a
 //                                        change to how fighters are made (record it before, diff after)
+//   vf2looks <vf2.zip> --fits [N]        every head x upper body x lower body look of the cast (both costumes), and N
+//                                        looks of every place from anyone: how many each refusal (check_look) finds
 //   vf2looks <vf2.zip> SCRIPT OUTDIR     a script (below): pictures, hashes and timings into OUTDIR
 // Script lines (# comments):
 //   look P BASE SPEC     player P's (1, 2) look for fighter BASE (0-10): "-" as made, else key=value;... (lookspec)
@@ -36,6 +38,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <random>
 #include <sstream>
 #include <string>
 
@@ -136,7 +139,7 @@ int book(model2a &m, const char *path)
 int main(int argc, char **argv)
 {
 	if (argc < 3) {
-		fprintf(stderr, "usage: vf2looks <vf2.zip> --book [OUT] | SCRIPT OUTDIR\n");
+		fprintf(stderr, "usage: vf2looks <vf2.zip> --book [OUT] | --fits [N] | SCRIPT OUTDIR\n");
 		return 2;
 	}
 	const std::string zip = argv[1], mode = argv[2];
@@ -145,6 +148,44 @@ int main(int argc, char **argv)
 	auto pm = std::make_unique<model2a>(std::move(roms));
 	model2a &m = *pm;
 	if (mode == "--book") return book(m, argc > 3 ? argv[3] : nullptr);
+	if (mode == "--fits") {
+		using namespace fighter_look;
+		const int n = argc > 3 ? atoi(argv[3]) : 3000;
+		const auto t0 = std::chrono::steady_clock::now();
+		long looks = 0, arms = 0, lost = 0, unmatched = 0, refused = 0;
+		auto one = [&](const Look &l, int base, int costume) {
+			const model2a::look_fit f = m.check_look(l, base, costume);
+			looks++; arms += f.arms != 0; lost += f.lost != 0; unmatched += f.unmatched != 0; refused += f.refused();
+			if (getenv("VF2_FITS_SHOW") && (f.lost || f.unmatched)) {   // TESTONLY: the looks with no room or rows unmatched
+				printf("  base %d/%d lost %d unmatched %d arms %d:", base, costume, f.lost, f.unmatched, f.arms);
+				for (int8_t p : l.part) printf(" %d", p);
+				printf("\n");
+			}
+		};
+		// (head x upper body x lower body, each one of the cast's eleven, its costume drawn; on Akira)
+		std::mt19937 rnd(7);
+		auto rec = [&](int c) { return c == 9 ? 9 : c + 13 * int(rnd() % 2); };
+		for (int a = 0; a < 11; a++)
+			for (int b = 0; b < 11; b++)
+				for (int c = 0; c < 11; c++) {
+					Look l;
+					l.part[HEAD] = int8_t(rec(a));
+					const int8_t up = int8_t(rec(b)), lo = int8_t(rec(c));
+					for (int p : { TORSO, UPPER_ARMS, FOREARMS, HANDS }) l.part[p] = up;
+					for (int p : { HIPS, THIGHS, SHINS, FEET }) l.part[p] = lo;
+					one(l, 0, 0);
+				}
+		printf("head/upper/lower (1331): %ld looks, arms %ld, textures with no room %ld, rows unmatched %ld, refused %ld\n", looks, arms, lost, unmatched, refused);
+		looks = arms = lost = unmatched = refused = 0;
+		for (int i = 0; i < n; i++) {
+			Look l;
+			for (int8_t &p : l.part) p = int8_t(rec(int(rnd() % 11)));
+			one(l, int(rnd() % 11), int(rnd() % 2));
+		}
+		const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+		printf("every place from anyone (%d): arms %ld, textures with no room %ld, rows unmatched %ld, refused %ld; %.2f ms a check\n", n, arms, lost, unmatched, refused, ms / double(1331 + n));
+		return 0;
+	}
 	if (argc < 4) { fprintf(stderr, "vf2looks: SCRIPT OUTDIR\n"); return 2; }
 	const std::string out = argv[3];
 	std::filesystem::create_directories(out);
@@ -187,7 +228,8 @@ int main(int argc, char **argv)
 		if (cmd == "look") {
 			int p, b; std::string spec; ss >> p >> b >> spec;
 			if (p < 1 || p > 2 || b < 0 || b > 10 || !lookspec(spec, looks[p - 1][b])) { fprintf(stderr, "vf2looks: %s?\n", line.c_str()); return 2; }
-			printf("look p%d %d: %s\n", p, b, spec.c_str());
+			const model2a::look_fit f = m.check_look(looks[p - 1][b], b, 0);
+			printf("look p%d %d: %s, arms %d lost %d unmatched %d\n", p, b, spec.c_str(), f.arms, f.lost, f.unmatched);
 		}
 		else if (cmd == "apply") {
 			for (int p = 0; p < 2; p++) m.set_custom_looks(p, looks[p], 11);

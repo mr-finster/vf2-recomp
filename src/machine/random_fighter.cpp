@@ -181,6 +181,11 @@ constexpr int G_TORSO = 0, G_HANDS = 3;
 // and the torso (parts 1 and 9: +38 swaps both)
 constexpr int G_HIPS = 7;
 const std::vector<int> HIPS_SLOTS = { 0 }, TORSO_SLOTS = { 1, 9 };
+// A look's fitted skeleton (fighter_look's fit): the torso's 15 joints, each limb's bones (a joint's offset) its part's
+// owner's: joint, the part whose owner's (the shoulders 3 and 6, upper arms 4 and 7, the hips' 9 and 12, thighs 10 and
+// 13, shins 11 and 14). Kept in its place's last 0x200 (FIT_AT: its commands end before it)
+constexpr int FIT_JOINTS[][2] = { { 3, 3 }, { 6, 6 }, { 4, 4 }, { 7, 7 }, { 9, 0 }, { 12, 0 }, { 10, 10 }, { 13, 13 }, { 11, 11 }, { 14, 14 } };
+constexpr u32 FIT_AT = 0xe00;
 
 // The game's own texture decompressor (0x4c180, 0x4cb64, 0x4cd18: the uploader's, from 0x4be68), run on an i960 of
 // its own over the ROMs, a work RAM of its own and nothing else: a texture block's data as the game would write it
@@ -347,6 +352,7 @@ public:
 
 	// a fighter number's record (as loaded)
 	u32 record(int f) const { return rd0(RECORDS + 4 * u32(f)); }
+	bool has_poses(int f) const { return rd0(record(f) + 0x3c) != 0; }   // (its hands' poses: none for Dural, her block the 16 parts alone)
 	int size_of(int f) const   // (its torso's length, the skeleton's second joint: 0 small (Pai, Sarah), 1, 2 big (Wolf, Jeffry))
 	{
 		float x; const u32 v = rd0(rd0(record(f) + 4) + 12); memcpy(&x, &v, 4);
@@ -375,6 +381,7 @@ public:
 		int size = -1;                 // (whose sizes and weight, +18-2c: a record; -1 the torso's)
 		int poses = -1;                // (whose win poses: a fighter number; -1 the torso's)
 		int bar = -1;                  // (whose energy bar's name: a fighter number; -1 the first's)
+		bool fit = false;              // (the skeleton fitted: each limb's bones its part's owner's)
 		bool custom = false;           // (Customize's: its colours the look's, as given; no draw, no build at its intro)
 		fighter_look::Look look;       // (the look it was made from)
 		int base = -1, costume = 0;    // (... its base fighter (a number) and the costume picked)
@@ -431,7 +438,12 @@ public:
 	u16 trd0(u32 i) const { const auto it = tex_was.find(i); return it != tex_was.end() ? it->second : trd(i); }
 	void twr(u32 i, u16 v) { if (2 * size_t(i) + 2 > texrom.size() || trd(i) == v) return; tex_was.emplace(i, trd(i)); memcpy(&texrom[2 * size_t(i)], &v, 2); }
 	u32 rdl(u32 a) { if (a >= 0x02000000 ? a - 0x02000000 + 4 > data.size() : a + 4 > prog.size()) return 0; u32 v; memcpy(&v, at(a), 4); return v; }   // (as they are)
-	void build_textures(int f, const plan &p, int side, const int slot_rec[16], int giver, u32 n);
+	// (dry: nothing written, the side's textures as they were: what a build would find, its textures with no room and
+	// its rows unmatched, check)
+	void build_textures(int f, const plan &p, int side, const int slot_rec[16], int giver, u32 n, bool dry = false, int *lost_out = nullptr, int *unmatched_out = nullptr);
+	u32 flat_of(int rec) const { return rec < 13 ? FLAT + FLAT_SIZE * u32(rec) : FLAT2 + FLAT_SIZE * u32(rec - 13); }   // (a record's rows as loaded: the base layer's copy's)
+	// A look's fit (model2a::look_fit): the arms' size against the torso's (Random fighter's guard), textures with no room
+	model2a::look_fit check(const fighter_look::Look &l, int base, int costume);
 	// what's worn that swings (WORN): a list's ops (where, which, the part its strand hangs from: -1 none), a fighter's
 	// list (the strands of each part's owner's that hang from that part, in the work the cast's lists take at most)
 	struct worn_op { u32 at, op; int slot; };
@@ -711,6 +723,7 @@ random_fighters::plan random_fighters::resolve(const fighter_look::Look &l, int 
 	p.size = l.size == OWN ? -1 : l.size;
 	p.poses = l.pose == OWN ? -1 : l.pose % 13;
 	p.bar = l.random ? -1 : base;
+	p.fit = l.fit;
 	p.custom = !l.random;
 	p.look = l;
 	p.base = base;
@@ -931,11 +944,22 @@ void random_fighters::build(int f, const plan &p, int side)
 	put32(hdr + 0x44, far44);
 	put32(hdr + 0x14, rd0(record(p.basic >= 0 ? p.basic : p.three[0]) + 0x14));   // (the first's basic moves: its stance and walk; a look's chosen)
 	if (p.size >= 0) for (u32 k = 0x18; k <= 0x2c; k += 4) put32(hdr + k, rd0(record(p.size) + k));   // (a look's sizes and weight)
+	if (p.fit) {   // (a look's skeleton fitted: the torso's, each limb's bones its part's owner's: in its place's last 0x200)
+		const u32 sk = at_ + FIT_AT, from = rd0(t_rec + 4);
+		for (u32 k = 0; k < 45; k++) put32(sk + 4 * k, rd0(from + 4 * k));
+		for (const auto &js : FIT_JOINTS) {
+			const u32 own = rd0(record(slot_rec[js[1]]) + 4);
+			for (u32 k = 0; k < 3; k++) put32(sk + 12 * u32(js[0]) + 4 * k, rd0(own + 12 * u32(js[0]) + 4 * k));
+		}
+		put32(hdr + 4, sk);
+	}
 	put32(hdr + 0x30, rd0(record(slot_rec[2]) + 0x30));   // (the head's texture set; one of its own, build_textures)
-	// (both hands' poses, the hands': in the block, and +3c the first's)
+	// (both hands' poses, the hands': in the block, and +3c the first's; hands with none (Dural's, +3c 0) none, as hers:
+	// her block is the 16 parts alone, what follows it no poses)
 	const bool old = getenv("VF2_TEXTURES_OLD") != nullptr;   // TESTONLY: as before (the head's set, the hands' first only)
-	if (!old) for (u32 k = 0x40; k < 0x240; k += 4) put32(blk + k, rd0(rd0(record(p.rec[G_HANDS])) + k));
-	put32(hdr + 0x3c, old ? rd0(record(p.rec[G_HANDS]) + 0x3c) : blk + 0x40);
+	const bool poses = has_poses(p.rec[G_HANDS]);
+	if (!old && poses) for (u32 k = 0x40; k < 0x240; k += 4) put32(blk + k, rd0(rd0(record(p.rec[G_HANDS])) + k));
+	put32(hdr + 0x3c, !poses ? 0 : old ? rd0(record(p.rec[G_HANDS]) + 0x3c) : blk + 0x40);
 	put32(hdr + 0x40, rd0(record(slot_rec[2]) + 0x40));
 	put32(hdr + 0x48, rd0(record(slot_rec[2]) + 0x48));   // (its portrait's hair, hair_model: its head's, not its torso's)
 	if (!old) build_textures(f, p, side, slot_rec, giver, n);
@@ -958,9 +982,10 @@ void random_fighters::build(int f, const plan &p, int side)
 	// three that has it: make_plan)
 	auto where = [&](int i, u16 k) -> u32 { for (const auto &[kk, a] : dispatch(p.three[i])) if (kk == k) return a; return 0; };
 	u32 w = cmds;
+	const u32 cmds_end = at_ + (p.fit ? FIT_AT : MADE);
 	for (const auto &[k, who] : p.keys) {
 		const u32 a = where(who, k);
-		if (!a || w + 8 > MADE_AT + MADE * u32(f + 1)) continue;
+		if (!a || w + 8 > cmds_end) continue;
 		put8(w, 0x0e); put8(w + 1, u8(k)); put8(w + 2, u8(k >> 8)); put32(w + 3, a);
 		w += 7;
 	}
@@ -1156,10 +1181,11 @@ std::vector<u32> random_fighters::worn_models(int rec, const std::vector<int> &s
 	return ms;
 }
 
-void random_fighters::build_textures(int f, const plan &p, int side, const int slot_rec[16], int giver, u32 n)
+void random_fighters::build_textures(int f, const plan &p, int side, const int slot_rec[16], int giver, u32 n, bool dry, int *lost_out, int *unmatched_out)
 {
-	tex_side &t = tex[side];
-	set_rewrites(side, false);
+	tex_side scratch;
+	tex_side &t = dry ? scratch : tex[side];
+	if (!dry) set_rewrites(side, false);
 	t.rewrite.clear();
 	t.fighter = f;
 	const int H = p.head;   // (the head's character)
@@ -1191,7 +1217,7 @@ void random_fighters::build_textures(int f, const plan &p, int side, const int s
 			if (const u32 q = rd0(r + o)) for (int s : slots_of(g)) ms.push_back(rd0(q + 4 * u32(s)));
 		if (g == G_TORSO) if (const u32 q = rd0(r + 0x38)) for (u32 k = 0; k < 4; k++) ms.push_back(rd0(q + 4 * k));
 		for (u32 mdl : worn_models(rec, slots_of(g))) ms.push_back(mdl);   // (what swings from them)
-		if (g == G_HANDS) {   // (the hands' poses, both hands', in the record's block)
+		if (g == G_HANDS && has_poses(rec)) {   // (the hands' poses, both hands', in the record's block)
 			const u32 b = rd0(r);
 			for (u32 k = 0x40; k < 0xc0; k += 4) ms.push_back(rd0(b + k));
 			for (u32 k = 0x1c0; k < 0x240; k += 4) ms.push_back(rd0(b + k));
@@ -1296,7 +1322,7 @@ void random_fighters::build_textures(int f, const plan &p, int side, const int s
 	t.applied = false;
 	t.busy = false;
 	t.head_set = rd0(record(slot_rec[2]) + 0x30);
-	texture_set_now(f, side);
+	if (!dry) texture_set_now(f, side);
 	// The colours: each row a part uses, of its record's (the head's: the giver's, as colours made them), in its own
 	// place if the head doesn't use it, else in one free; then the headers: a moved texture's place, a moved row's
 	// colour number
@@ -1316,7 +1342,7 @@ void random_fighters::build_textures(int f, const plan &p, int side, const int s
 	for (int g = 0; g < NG; g++) if (rec_of(g) == giver) for (u32 mdl : group_models(rec_of(g), g)) rows_of(mdl, [&](int r) { rows[r] = { giver, r }; });
 	auto same = [&](const row_src &a, int rec, int row) {
 		for (u32 k = 0; k < 0x60; k += 2)
-			if (rd16(FLAT_NEW + FLAT_SIZE * u32(a.rec) + 0x60 * u32(a.row) + k) != rd16(FLAT_NEW + FLAT_SIZE * u32(rec) + 0x60 * u32(row) + k)) return false;
+			if (rd16(flat_of(a.rec) + 0x60 * u32(a.row) + k) != rd16(flat_of(rec) + 0x60 * u32(row) + k)) return false;
 		return true;
 	};
 	std::map<int, std::array<int, 7>> remap;   // (a record's rows: where they are)
@@ -1336,6 +1362,9 @@ void random_fighters::build_textures(int f, const plan &p, int side, const int s
 				rm[size_t(r)] = to;
 			});
 	}
+	if (lost_out) *lost_out = lost;
+	if (unmatched_out) *unmatched_out = unmatched;
+	if (dry) return;
 	for (u32 r = 0; r < 7; r++) if (rows[r].rec >= 0 && rows[r].rec != giver) flat_copy(n, r, u32(rows[r].rec), u32(rows[r].row));
 	FILE *log = getenv("VF2_TEXLOG") ? fopen(getenv("VF2_TEXLOG"), "a") : nullptr;   // TESTONLY
 	if (log) {   // TESTONLY
@@ -1637,11 +1666,30 @@ void random_fighters::custom_frame(int pl, int game)
 		custom_built[pl] = true;
 		const int base = f % 13, costume = f >= 13 ? 1 : 0;
 		const fighter_look::Look &l = looks[pl][base];
-		if (l.made()) return;
+		if (l.made() || (check(l, base, costume).refused() && !getenv("VF2_LOOK_UNCHECKED"))) return;   // TESTONLY: VF2_LOOK_UNCHECKED, a refused look made all the same
 		build(carrier, resolve(l, base, costume), pl);
 		ram[bl + 0x1b0] = ram[bl + 0x1b1] = u8(carrier);
 	}
 	if (ram[bl + 0x1b0] == carrier && custom[carrier]) texture_set_now(carrier, pl);
+}
+
+// A look's fit, as a build on player side's carrier would find it (nothing written): Random fighter's size guard (the
+// upper arms or forearms of another size than the torso: inside a big chest, or out in the air; their owners' skeleton's
+// second joint, size_of), then the textures (build_textures dry: each part's must find room on the side's sheet;
+// rows unmatched draw in another row's colours, said but not refused)
+model2a::look_fit random_fighters::check(const fighter_look::Look &l, int base, int costume)
+{
+	model2a::look_fit r;
+	if (!known || l.made()) return r;
+	const plan p = resolve(l, base, costume);
+	const int t = size_of(p.rec[G_TORSO]), a = std::max(size_of(p.rec[1]), size_of(p.rec[2])), b = std::min(size_of(p.rec[1]), size_of(p.rec[2]));
+	r.arms = a > t ? 1 : b < t ? 2 : 0;
+	int slot_rec[16];
+	for (int g = 0; g < 7; g++) for (int s : GROUPS[g]) slot_rec[s] = p.rec[g];
+	if (p.hips >= 0) slot_rec[0] = p.hips;
+	slot_rec[2] = p.head + (p.head_costume && p.head != DURAL ? 13 : 0);
+	build_textures(11, p, 0, slot_rec, p.head + (p.head_costume ? 13 : 0), COLOUR_NUMBER[0], true, &r.lost, &r.unmatched);
+	return r;
 }
 
 // The round-1 build (model2_video's): a fighter's models by group, feet up as VF1 Recomp's: 0 the feet, 1 the shins, 2
@@ -1683,6 +1731,7 @@ void random_fighters::groups_of(const int slot_rec[16], int hands, int torso, st
 			e = nx;
 		}
 	}
+	if (!has_poses(hands)) return;   // (Dural's: none)
 	const u32 b = rd0(record(hands));
 	for (u32 k = 0x40; k < 0xc0; k += 4) put(rd0(b + k), 7);
 	for (u32 k = 0x1c0; k < 0x240; k += 4) put(rd0(b + k), 7);
@@ -1961,6 +2010,13 @@ void model2a::set_custom_looks(int pl, const fighter_look::Look *by_number, int 
 	r.custom_on[pl] = any;
 }
 
+model2a::look_fit model2a::check_look(const fighter_look::Look &l, int base, int costume)
+{
+	render_wait();
+	random_fighters &r = randoms();
+	if (base < 0 || base > 10 || costume < 0 || costume > 1) { look_fit f; f.arms = -1; return f; }
+	return r.check(l, base, costume);
+}
 
 bool model2a::random_fighters_on() const { return m_random && m_random->on; }
 
