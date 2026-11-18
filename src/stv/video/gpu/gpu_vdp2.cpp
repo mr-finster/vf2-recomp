@@ -1263,10 +1263,17 @@ bool gpu_vdp2::setup(const frame_packet &p, int n, const mame_quirks &q, frame_d
 		if (L.enabled && L.depth >= 2) note("VDP2 tile layer in 2048/RGB colours (NBG" + std::to_string(k) + ")");
 		if (L.enabled && L.vcs) note("VDP2 vertical cell scroll");
 		if (L.enabled && L.depth >= 3) L.enabled = false;
+		// (not one behind the floor: with RBG0 on, an NBG under it in priority is the stage's backdrop, still for a
+		// while (VF Remix's night city in Sarah's round intros, its scroll 0): kept in the middle it left the sides to
+		// the wing fill, each line's edge dot drawn on, streaks. A HUD is drawn over the floor)
+		auto behind_floor = [&](int n) {
+			const int pn = (f.R(n < 2 ? 0x0f8 : 0x0fa) >> ((n & 1) * 8)) & 7, pr = f.R(0x0fc) & 7;
+			return (f.R(0x020) & 0x10) && pr > 0 && pn > 0 && pn < pr;
+		};
 		// widescreen: HUD layers stay in the 4:3 middle: the ones named, or else any NBG fixed to the screen across (no
 		// horizontal scroll, fraction included, and no horizontal line scroll)
 		if (f.ml || f.mr)
-			L.hud = hud_layers >= 0 ? bool((hud_layers >> k) & 1) : (L.scrollx == 0 && L.fracx == 0 && !L.ls_x && !(k == 0 && (f.R(0x020) & 0x20)));
+			L.hud = hud_layers >= 0 ? bool((hud_layers >> k) & 1) : (L.scrollx == 0 && L.fracx == 0 && !L.ls_x && !(k == 0 && (f.R(0x020) & 0x20)) && !behind_floor(k));
 		F.layer[k] = to_gpu(L);
 		if (L.enabled)
 		{

@@ -1242,6 +1242,19 @@ bool gpu_renderer::compose_smooth(double g, const std::vector<const frame_packet
 			if (q && q->frame == prev.c.drawn) fa = q;
 			if (q && q->frame == cur.c.drawn) fb = q;
 		}
+	// (but where the floor cut away between the packet a list was drawn in and the one it's shown in, the pairing is
+	// off: at some of VF Remix's camera cuts the floor's table changes an update after the 3D does, so the floor of the
+	// frame drawn in is the old camera's under the new 3D: clip v11 picture 391, frames 3543-3545, the floor's turn
+	// 2.2 to 15.8 degrees, the ring's top swung across its own sides, a wedge of sand and boards. There that side keeps
+	// the floor of the frame shown, as the board. A cut: a turn over 4 degrees between them; the camera's own turns
+	// reach 3 an update in the play.vfs match and Sarah's lit run, its cuts 4.9 to 67.5)
+	auto same_camera = [&](const frame_packet *drawn_in, const frame_packet *shown) {
+		const impl::camera a = impl::camera_of(*drawn_in), b = impl::camera_of(*shown);
+		if (!a.floor || !b.floor) return true;
+		return std::fabs(std::remainder(a.yaw - b.yaw, 6.283185307179586)) <= 4.0 * 0.017453292519943295;   // (radians)
+	};
+	if (fa && ra && !same_camera(fa, ra)) fa = ra;
+	if (fb && rb && !same_camera(fb, rb)) fb = rb;
 	if (ra && rb && t > 0 && t < 1) { I.v2.mix_from = ra; I.v2.mix_to = rb; I.v2.mix_t = t; }
 	if (fa && fb && t < 1) { I.v2.floor_from = fa; I.v2.floor_to = fb; I.v2.floor_t = std::max(t, 1e-9); }
 	if (ra && rb) { I.v2.glide_from = ra; I.v2.glide_to = rb; I.v2.glide_t = t; I.v2.glide = &I.glide; }
