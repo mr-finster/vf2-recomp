@@ -1083,6 +1083,7 @@ void Online::room2_seat()
 	if (challenger && !m.seat.side.empty()) m.stayer = m.seat.side;   // (at the table already, a new challenger: this side stays)
 	else if (!stayed && !m.stayer.empty() && !other.empty()) m.stayer = other;   // (come from the line: the other side stays)
 	peer_looks = vf2net::looks_version(m.seat.them) ? 1 : 0;   // (Customize's looks: the other's version, the lobby's word)
+	adapter.peer_stage = is_host && vf2net::stage_version(m.seat.them);   // (the random stage's fix: the other's version, the lobby's word)
 	if (!use_terms(m.seat.as)) {   // (can't play this one: the lobby moves on when neither says started)
 		log("Rooms 2: the opponent's terms can't be played (" + m.seat.as + ")");
 		m.failed_token = m.seat.token;

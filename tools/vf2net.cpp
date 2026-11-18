@@ -6,6 +6,7 @@
 // step: its rollback, its save and its frame). VF3's vf3net, for VF2.
 //   vf2net <vf2.zip> [--script FILE | --random SEED] [--frames N] [--latency MS] [--jitter MS] [--loss PERCENT]
 //          [--delay D] [--interp] [--soft] [--stage N] [--hashes FILE] [--p1 F] [--p2 F] [--match-seed N] [--mix]
+//          [--stage-early]   (the random stage's fix: a pool's match, its count put on mode 6's first frame; vf2_netplay.h)
 // --p1, --p2: each player's fighter (Cheats' random fighters), as the handshake carries it (R, S<place>) or as the
 // Cheats page has it (*, a name), either one making it a random fighters' match (start_blob_random's; neither: v0.1.16's
 // match, start_blob's); --match-seed: the host's blob's seed (else a fixed one). Game > Customize's looks: a look's
@@ -145,6 +146,7 @@ int main(int argc, char **argv)
 	const char *hashes_path = nullptr, *blob_out = nullptr, *blob_in = nullptr, *snap_out = nullptr, *replay_dir = nullptr;
 	bool watch_snap = false;
 	bool mix = false;   // --mix: a pool match (MIX_TAG): the random fighters' protocol, Normal fighters too
+	bool stage_early = false;   // (--stage-early)
 	bool interp = false, soft = false, synthetic = false;   // soft: each side's clock a little slower while ahead, as the game's
 	std::string p1, p2;
 	uint32_t match_seed = 0x2545f491;
@@ -165,6 +167,7 @@ int main(int argc, char **argv)
 		else if (a == "--hashes" && i + 1 < argc) hashes_path = argv[++i];
 		else if (a == "--blob-out" && i + 1 < argc) blob_out = argv[++i];
 		else if (a == "--mix") mix = true;
+		else if (a == "--stage-early") { stage_early = true; mix = true; }
 		else if (a == "--blob-in" && i + 1 < argc) blob_in = argv[++i];
 		else if (a == "--p1" && i + 1 < argc) p1 = argv[++i];
 		else if (a == "--p2" && i + 1 < argc) p2 = argv[++i];
@@ -324,7 +327,9 @@ int main(int argc, char **argv)
 	                                    p2.empty() ? "Normal" : p2.c_str(), vf2net::fighter_words(p2, *A.m).c_str());
 	const bool looks_both = vf2net::look_form(p1) && vf2net::look_form(p2);   // (Customize's looks: both sides' this form)
 	if (looks_both) printf("looks: both sides Customize's (%s, %s)\n", p1.c_str(), p2.c_str());
-	std::vector<uint8_t> blob = random ? vf2net::start_blob_random(*A.m, 0, vf2net::release_form(p1), match_seed) : vf2net::start_blob(*A.m);
+	// (--stage-early: the host's blob the random stage's fix's, vf2net::STAGE_FLAG's: both boards build it)
+	std::vector<uint8_t> blob = random ? vf2net::start_blob_random(*A.m, 0, vf2net::release_form(p1), match_seed, stage_early) : vf2net::start_blob(*A.m);
+	if (stage_early) printf("the random stage's fix: the count on mode 6's first frame (the blob's VF2D)\n");
 	if (stage >= 0) blob[4 + A.m->backup_ram().size() + 64 * 2 + 1] = uint8_t(stage % vf2net::STAGES);
 	if (blob_in) {
 		FILE *f = fopen(blob_in, "rb");

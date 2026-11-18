@@ -180,6 +180,7 @@ bool Online::open_host(tr::line &error)
 	peer_looks = 0;   // (by address: no lobby to say whether the other knows looks: none sent)
 	fighter_identity(started_with);   // (this player's fighter, in the hello: Cheats' random fighters)
 	adapter.hosting = true;
+	adapter.peer_stage = false;   // (by address: no lobby to say whether the other has the random stage's fix: the release's way)
 	snapper.stop();
 	adapter.watching = false;
 	session = std::make_unique<vfnet::Session>(lagged(*link), adapter, match_identity(), config(started_with), true, adapter.host_blob());
@@ -648,12 +649,13 @@ std::string Online::me_json(const std::string &extra) const
 		cands.erase(std::remove_if(cands.begin(), cands.end(), lan), cands.end());
 		if (const std::string h = room ? room->lan_hint() : std::string(); !h.empty()) cands.push_back(h);   // (readable on this network only)
 	}
-	// (Customize's looks: this game's version with "+" vf2net::LOOKS_FLAG, its pool and the flags it accepts with it:
-	// the lobby's terms the same as a release's, which it meets as ever (the pool's, or an older one's version), and the
-	// other told this one's version ("them"), so it sends a look only to a game that knows them)
+	// (Customize's looks and the random stage's fix: this game's version with "+" vf2net::STAGE_FLAG and "+" vf2net::LOOKS_FLAG,
+	// its pool and the flags it accepts with them: the lobby's terms the same as a release's, which it meets as ever (the
+	// pool's, or an older one's version), and the other told this one's version ("them"), so it sends a look only to a game
+	// that knows them, and a host plays the fix only with a guest whose game has it)
 	std::vector<std::string> acc = accepts;
-	if (!pool.empty()) acc.push_back(vf2net::LOOKS_FLAG);
-	return "{\"game\":" + vfnet::json::quote(identity.game) + ",\"version\":" + vfnet::json::quote(identity.build + vf2net::LOOKS_TAG) + ",\"content\":" +
+	if (!pool.empty()) { acc.push_back(vf2net::LOOKS_FLAG); acc.push_back(vf2net::STAGE_FLAG); }
+	return "{\"game\":" + vfnet::json::quote(identity.game) + ",\"version\":" + vfnet::json::quote(identity.build + "+" + vf2net::STAGE_FLAG + vf2net::LOOKS_TAG) + ",\"content\":" +
 	       vfnet::json::quote(hex64(identity.content)) + ",\"name\":" + vfnet::json::quote(identity.name) + ",\"cands\":" + vfnet::json::list(cands) +
 	       ",\"relay\":" + vfnet::json::quote(room ? room->relay_address() : "") +
 	       (pool.empty() ? std::string() : ",\"pool\":" + vfnet::json::quote(pool) + ",\"accepts\":" + vfnet::json::list(acc)) + ",\"watchable\":true" +
@@ -842,10 +844,11 @@ void Online::feed_begin()
 	s.match = vfnet::watch::new_match_id();
 	s.meta.game = identity.game;
 	// (a match with Customize's looks: its terms with vf2net::LOOKS_TAG, so a release's game, which can't play its start,
-	// says it's another version's ("The players have another version (CUSTOMIZE)"), its build as a name shows it)
-	s.meta.terms = terms + (adapter.looks_match ? vf2net::LOOKS_TAG : std::string());
+	// says it's another version's ("The players have another version (CUSTOMIZE)"), its build as a name shows it; the random
+	// stage's fix in it: its terms with vf2net::STAGE_FLAG too, so a release's game says it's another version's)
+	s.meta.terms = terms + (adapter.looks_match ? vf2net::LOOKS_TAG : std::string()) + (adapter.stage_early ? "+" + std::string(vf2net::STAGE_FLAG) : std::string());
 	s.meta.content = hex64(identity.content);
-	s.meta.build = adapter.looks_match ? std::string("Customize") : identity.build;
+	s.meta.build = adapter.looks_match ? std::string("Customize") : adapter.stage_early && !release.empty() ? release : identity.build;   // (the fix's alone: the build's own name, as a release's watcher is told)
 	for (int p = 0; p < 2; p++) {
 		s.meta.name[p] = player_name(p);
 		s.meta.country[p] = player_country(p);
@@ -1167,10 +1170,17 @@ bool Online::watch_start(const vfnet::watch::Start &sent, tr::line &why)
 	vfnet::watch::Start st = sent;
 	std::string guest;
 	if (!vf2net::watch_blob_split(sent.blob, st.blob, guest)) { why = tr::WATCH_START_BAD; return false; }
-	// (a match with Customize's looks: its terms the pool's with vf2net::LOOKS_TAG, which this build plays)
+	// (a match with Customize's looks or the random stage's fix: its terms the pool's with vf2net::LOOKS_TAG and/or
+	// "+" vf2net::STAGE_FLAG at the end, in either order, which this build plays)
 	std::string t = sent.meta.terms;
-	const size_t lt = t.size() > vf2net::LOOKS_TAG.size() ? t.size() - vf2net::LOOKS_TAG.size() : std::string::npos;
-	if (lt != std::string::npos && t.compare(lt, std::string::npos, vf2net::LOOKS_TAG) == 0) t.resize(lt);
+	const std::string stage_tag = "+" + std::string(vf2net::STAGE_FLAG);
+	bool looks_cut = false, stage_cut = false;
+	for (bool cut = true; cut;) {
+		cut = false;
+		auto ends = [&](const std::string &tag) { return t.size() > tag.size() && t.compare(t.size() - tag.size(), tag.size(), tag) == 0; };
+		if (!looks_cut && ends(vf2net::LOOKS_TAG)) { t.resize(t.size() - vf2net::LOOKS_TAG.size()); looks_cut = cut = true; }
+		else if (!stage_cut && ends(stage_tag)) { t.resize(t.size() - stage_tag.size()); stage_cut = cut = true; }
+	}
 	if (!use_terms(t)) { why = tr::line(tr::WATCH_OTHER_VERSION, { { "version", online_menu::clean_name(sent.meta.build) } }); return false; }
 	adapter.hosting = false;
 	adapter.watching = true;
@@ -2011,6 +2021,7 @@ void Online::room_poll()
 			}
 			job.reset();
 			peer_looks = -1;   // (a code's room: whoever comes, not known yet)
+			adapter.peer_stage = false;   // (a code's room: whoever comes, not known yet: the release's blob till then)
 			use_terms("");   // (its own till a player comes: then the lobby's terms for the two)
 			room_session(true);
 			st = Step::waiting;
@@ -2047,9 +2058,11 @@ void Online::room_poll()
 					country_peer = country(g["country"].str());   // (the guest's flag: the lobby sends it, as it does the host's to the guest)
 					const std::string was = terms;
 					const int looks_were = peer_looks;
+					const bool stage_was = adapter.peer_stage;
 					peer_looks = vf2net::looks_version(g["them"].str()) ? 1 : 0;   // (Customize's looks: the guest's version, the lobby's word)
+					adapter.peer_stage = vf2net::stage_version(g["them"].str());   // (the random stage's fix: the guest's version, the lobby's word)
 					if (!use_terms(g["as"].str())) { host_again(tr::THEIR_SETTINGS_UNPLAYABLE); return; }
-					if (terms != was || peer_looks != looks_were) room_session(true);   // (the session for the two's terms: the pool's, or the player's version; and the look)
+					if (terms != was || peer_looks != looks_were || adapter.peer_stage != stage_was) room_session(true);   // (the session for the two's terms: the pool's, or the player's version; the look; its blob the fix's or not)
 					room->set_peer(g["cands"].strings(), g["relay"].str(), true);
 					st = Step::connecting;
 					step_at = now;
@@ -2129,6 +2142,7 @@ void Online::room_poll()
 				if (lobby_code(v["wid"].str()) && lobby_hex(v["wkey"].str(), 32)) { wid = v["wid"].str(); wkey = v["wkey"].str(); }   // (watchable by its code)
 				ticket.clear();
 				peer_looks = vf2net::looks_version(v["them"].str()) ? 1 : 0;
+				adapter.peer_stage = vf2net::stage_version(v["them"].str());   // (the random stage's fix: the guest's version, the lobby's word)
 				if (!use_terms(v["as"].str())) { room_failed(tr::MATCHED_UNPLAYABLE); return; }
 				room_session(true);
 				st = Step::waiting;
@@ -2325,6 +2339,7 @@ void Online::begin_match(const std::string &who)
 	if (adapter.looks_match) log_line("Customize's looks in this match: player 1 " + adapter.extras[0] + ", player 2 " + adapter.extras[1]);
 	else if (look_left_out()) log_line("Customize's look not in this match (the other's game doesn't know looks): this player's fighters as made");
 	else if (room_rule_off() && started_with.look.size() > 1) log_line("Customize's look not in this match (the room's Random and custom fighters rule is Off): the select's fighters as made");
+	if (adapter.stage_early) log_line("the random stage's fix in this match (both games have it): the stage's count put before the select");
 	notices.push_back({ Notice::joined, tr::line(tr::PLAYING_PRESS_START, { { "name", who } }) });
 	notices.push_back({ Notice::tip, match_said() });
 	log_line("this match: " + match_said().en());

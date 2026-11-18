@@ -178,3 +178,22 @@ the lobby's seat terms carry no random fighters (r2_ruled) and the game itself s
 shows only..." notice). On: a look goes to a game that knows them, as in a Quick match.
 Tests: `vf2net --p1 AK-.... --p2 LI-.... --watchers 2` (each look's share code; "a look worn" printed as each fighter
 is in a fight on their carrier), `vf2net --p1 C=R --p2 LI-....`; lookstest's online forms.
+
+The random stage's textures (`vf2net::STAGE_FLAG`, "stage1"): a match's random stage is its count of fights (work RAM
+0x5b) put at the host's place in the list, the stage (0x64) with it, through the first select after Start. Every release
+since v0.1.16 puts them on the select's first frame (mode 7), but the game loads the stage's textures from the count
+from the first frame before (mode 6): parts of round 1's stage drew the first stage's textures for 5 to 20 seconds (9 in
+10 matches: every place but 0; stages 7 and 9 the longest). Offline Stage select puts them on mode 6's first frame
+(main.cpp's `stage_select`), and so does this way: a 1P game's count put back to 0 as its fight starts (the 1P
+ladder's fight number, 0x54, 1), and a challenger's select still the release's (mode 7). It changes the match's state
+from mode 6 on, so it's played only between two builds that have it, with no change to src/net, the lobby or
+NET_VERSION: this build tells the lobby its version with `+stage1` (matched exactly), in the same pool, accepting it,
+so the lobby's terms are a release's and each side is told the other's version (`them`); a host whose guest has it
+starts the match with the blob "VF2D" (start_blob_random's "VF2C" otherwise), and the guest and every watcher play the
+blob's way, so the two sides never differ. Against any other build (a release, by address, a guest the lobby said
+nothing of): the release's way, its states hash for hash (compat.sh's matches). A watched match with it: its terms with
+`+stage1`, so a release's watcher, which can't start its blob, is told it's another version. A new form, a new flag.
+Tests: `vf2net --stage N --stage-early` (in step; states differ from the release's from mode 6 on, as they should);
+VF2_TEST_STAGE_PLACE=n (the host's place, for pictures of each stage).
+Both flags in one build: its version `+stage1+looks1` (each flag found among the `+` parts), accepting both;
+a match with both carries both in its terms (`+looks1+stage1`), and a watcher strips either, in either order.

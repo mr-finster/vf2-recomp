@@ -70,7 +70,7 @@ std::vector<uint8_t> start_blob(const model2a &board, int secret = 0);
 // A random fighters' match's ("VF2C", only between two RANDOM_TAG versions): start_blob's, then the match's random seed
 // (Cheats' random fighters made alike on both sides: Random's draws, the colours) and the host's fighter (player 1's:
 // fighter_extra)
-std::vector<uint8_t> start_blob_random(const model2a &board, int secret, const std::string &host_fighter, uint32_t seed);
+std::vector<uint8_t> start_blob_random(const model2a &board, int secret, const std::string &host_fighter, uint32_t seed, bool stage_early = false);
 
 // A watched match's start (src/net/watch.h, the host's to the lobby): the session's blob, then the guest's fighter
 // (player 2's Identity::extra, which only the guest's hello carries) and its length, then "VF2W", so a watcher plays
@@ -144,6 +144,19 @@ constexpr bool SELECT_LOCKSTEP = false;
 // ladder). Checked over a 30,000-frame versus of 8 fights in vf2net: 3 (the place), 4 ... 9, Dural's; in step
 constexpr uint32_t STAGE = 0x64, FIGHTS = 0x5b, STREAK = 0xa2, VERSUS = 0x56;
 constexpr int STAGES = 10;
+// The random stage's textures (the handoff's -38: every release since v0.1.16): the game loads a stage's textures from
+// its count of fights from the first frame before the select (mode 6), not the select's first (7), so a count put there
+// leaves parts of round 1's stage in the first stage's textures for 5 to 20 seconds (stages 2-10; 7 and 9 the longest).
+// Put on mode 6's first frame instead, as Arcade settings > Stage select does offline (main.cpp's stage_select: a 1P
+// game's count put back to 0 as its fight starts, LADDER its fight number), the stage is drawn right from its first
+// frame. That changes the match's state from mode 6 on, so it's played only between two builds that have it: this build
+// tells the lobby its version with "+" STAGE_FLAG (exact; Online's me_json), and a host whose guest has it (the lobby's
+// "them") says so in its blob (BLOB_MAGIC_STAGE, else start_blob_random's own "VF2C"): the guest and every watcher
+// play the blob's way, so the two sides never differ; against any other build, the release's way, its states hash for
+// hash. A new form of it, a new flag
+inline constexpr const char *STAGE_FLAG = "stage1";
+constexpr uint32_t LADDER = 0x54;   // (the 1P ladder's fight number, from 1: main.cpp's stage_select's)
+bool stage_version(const std::string &version);   // (the lobby's "them": a version with STAGE_FLAG among its flags)
 
 // The score between the two players, read from the game's own RAM after each frame (as Fightcade's detectors do):
 // each player's rounds won in the match on now (both back to 0 when it's over), and which players are playing (a
@@ -320,6 +333,8 @@ public:
 	// frame for each with them as it starts, as it would have booted alongside this board, before the match's own
 	std::vector<std::vector<uint8_t>> boot_sound;
 	int stage_offset = 0;   // (the host's place in the stages' list, from its blob)
+	bool stage_early = false;   // (the blob's: the random stage's count put on mode 6's first frame, STAGE_FLAG's way)
+	bool peer_stage = false;    // (the host's: the guest's game has STAGE_FLAG, the lobby's word: its blob says stage_early)
 	int secret() const { return started_secret; }   // (the match's secret character, from the host's blob)
 	// The fighters (Online sets these before the session): whether the match is a random fighters' one (both sides'
 	// online version RANDOM_TAG's: start_blob_random's blob; else v0.1.16's match, start_blob's, no fighters), this

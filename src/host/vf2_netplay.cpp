@@ -15,6 +15,7 @@ constexpr uint8_t IN0_COIN[2] = { 0x01, 0x02 }, IN0_START[2] = { 0x10, 0x20 };
 
 constexpr uint32_t BLOB_MAGIC = 0x42324656;          // "VF2B" (v0.1.16's: no random fighters)
 constexpr uint32_t BLOB_MAGIC_RANDOM = 0x43324656;   // "VF2C" (a random fighters' match: the seed, the host's fighter)
+constexpr uint32_t BLOB_MAGIC_STAGE = 0x44324656;    // "VF2D" (VF2C's, the random stage put STAGE_FLAG's way: only to a guest that has it)
 
 } // namespace
 
@@ -63,6 +64,15 @@ std::string online_version(const std::string &b)
 
 uint64_t content_hash(const model2a &b) { return b.rom_hash(); }
 
+bool stage_version(const std::string &v)
+{
+	for (size_t at = v.find('+'); at != std::string::npos; at = v.find('+', at + 1)) {
+		const size_t end = v.find('+', at + 1);
+		if (v.compare(at + 1, end == std::string::npos ? std::string::npos : end - at - 1, STAGE_FLAG) == 0) return true;
+	}
+	return false;
+}
+
 bool random_version(const std::string &v)
 {
 	const size_t n = strlen(RANDOM_TAG);
@@ -101,15 +111,16 @@ std::vector<uint8_t> start_blob(const model2a &b, int secret)
 	out.push_back(uint8_t(secret));
 	// the host's random place in the stages' list (stage_for): a fresh one each match
 	const uint64_t t = uint64_t(std::chrono::steady_clock::now().time_since_epoch().count()) * 2654435761u;
-	out.push_back(uint8_t((t >> 24) % STAGES));
+	static const char *place = getenv("VF2_TEST_STAGE_PLACE");   // TESTONLY: the host's place in the stages' list, for pictures of each
+	out.push_back(uint8_t(place ? atoi(place) % STAGES : (t >> 24) % STAGES));
 	return out;
 }
 
 // [magic "VF2C"][backup RAM][EEPROM][secret][stage][seed: 4][the host's fighter's length][its letters]
-std::vector<uint8_t> start_blob_random(const model2a &b, int secret, const std::string &host_fighter, uint32_t seed)
+std::vector<uint8_t> start_blob_random(const model2a &b, int secret, const std::string &host_fighter, uint32_t seed, bool stage_early)
 {
 	std::vector<uint8_t> out = start_blob(b, secret);
-	memcpy(out.data(), &BLOB_MAGIC_RANDOM, 4);
+	memcpy(out.data(), stage_early ? &BLOB_MAGIC_STAGE : &BLOB_MAGIC_RANDOM, 4);
 	for (int k = 0; k < 4; k++) out.push_back(uint8_t(seed >> (8 * k)));
 	const std::string f = host_fighter.substr(0, vfnet::MAX_EXTRA);
 	out.push_back(uint8_t(f.size()));
@@ -238,7 +249,7 @@ std::vector<uint8_t> Adapter::host_blob(int secret)
 	if (!random_fighters) return start_blob(board, secret);
 	uint32_t seed = uint32_t(uint64_t(std::chrono::steady_clock::now().time_since_epoch().count()) * 2654435761u) ^ 0x9e3779b9u;
 	if (!seed) seed = 1;
-	return start_blob_random(board, secret, release_form(own_extra), seed);   // (a release's game takes the blob: never a look's form)
+	return start_blob_random(board, secret, release_form(own_extra), seed, peer_stage);   // (a release's game takes the blob: never a look's form; VF2D only to a guest with the stage's fix)
 }
 
 namespace {
@@ -357,7 +368,8 @@ bool Adapter::begin(const std::vector<uint8_t> &blob)
 	uint32_t magic = 0, seed = 0;
 	if (random_fighters ? blob.size() < FIXED || blob.size() != FIXED + blob[FIXED - 1] : blob.size() != BASE) return false;
 	memcpy(&magic, blob.data(), 4);
-	if (magic != (random_fighters ? BLOB_MAGIC_RANDOM : BLOB_MAGIC)) return false;
+	stage_early = random_fighters && magic == BLOB_MAGIC_STAGE;
+	if (magic != (random_fighters ? BLOB_MAGIC_RANDOM : BLOB_MAGIC) && !stage_early) return false;
 	const int secret = blob[BASE - 2];
 	stage_offset = blob[BASE - 1] % STAGES;
 	if (secret != 0 && secret != 9 && secret != 11 && secret != 12) return false;
@@ -609,6 +621,15 @@ void Adapter::advance(const uint16_t input[2], bool resim)
 	// alone: the same on both sides)
 	{
 		auto &ram = const_cast<std::vector<u8> &>(board.workram());
+		// (STAGE_FLAG's way, between two builds that have it: the count put on the first frame before the select, Stage
+		// select's, so the stage's textures are loaded for it; a 1P game's put back to 0 as its fight starts. From the
+		// board's RAM alone, as the release's: the same on both sides, a frame run again the same)
+		if (stage_early && stage_offset) {
+			if (board.game_mode() == 6 && ram[FIGHTS] == 0 && ram[STREAK] == 0 && ram[LADDER] == 1)
+				ram[FIGHTS] = ram[STAGE] = u8(stage_offset);
+			else if (board.game_mode() == 9 && ram[VERSUS] == 0 && ram[LADDER] == 1 && ram[FIGHTS] == u8(stage_offset))
+				ram[FIGHTS] = 0;
+		}
 		if (board.game_mode() == 7 && ram[VERSUS] == 1 && ram[FIGHTS] == 0 && ram[STREAK] == 0 && stage_offset)
 			ram[FIGHTS] = ram[STAGE] = u8(stage_offset);
 	}
