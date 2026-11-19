@@ -47,6 +47,9 @@ constexpr bool ROW_INEXACT[11][fighter_look::ROWS] = {
 // kind (MK_: the list's plain name), the attack it answers (a reversal's, a counter's: MA_), the preview's demonstration
 // (look_preview::demo's script, "" none: the opponent attacking first for a reversal), the opponent
 // drawn, and whether vf2looks democheck saw the demonstration start the move (false: listed dimmed, "no demo")
+// (Akira's counters, 19 Nov: guard held, then the direction and P as the attack comes (StrategyWiki's "G ←P"), found by
+// trying each against each attack (vf2looks, scratchpad mui/ctr): 321 G↙P vs f+P, 326 G←P vs a jab, 363 G↓P vs d+K, 377
+// G↙P vs df+K, 428 G←P vs a high kick (it was listed against a high punch); 323, 369 and 379 not found: no input yet)
 enum move_kind : uint8_t { MK_PUNCH, MK_KICK, MK_LOW_PUNCH, MK_LOW_KICK, MK_THROW, MK_REVERSAL, MK_COUNTER, MK_SPECIAL, MK_DASH, MK_JUMP_PUNCH, MK_JUMP_KICK, MK_RISING_PUNCH, MK_RISING_KICK, MK_POUNCE, MK_DOWN_ATTACK };
 enum move_attack : uint8_t { MA_NONE, MA_HIGH_PUNCH, MA_MID_PUNCH, MA_LOW_PUNCH, MA_HIGH_KICK, MA_MID_KICK, MA_LOW_KICK };
 struct row_move { uint8_t fighter, row; uint16_t move; const char *keys; move_kind kind; move_attack attack; const char *demo; bool opponent, demo_ok; };
@@ -73,13 +76,13 @@ constexpr row_move ROW_MOVES[] = {
 	{ 0, 4, 577, "→→P", MK_DASH, MA_NONE, "walk:150 f:2 -:1 f:2 fP:4", false, true },
 	{ 0, 4, 108, "←→→P+K", MK_SPECIAL, MA_NONE, "walk:150 b:2 -:1 f:2 -:1 f:2 fPK:4", false, true },
 	{ 0, 4, 578, "→→→P", MK_DASH, MA_NONE, "walk:150 f:2 -:1 f:2 -:1 f:2 fP:4", false, true },
-	{ 0, 4, 321, "", MK_COUNTER, MA_MID_PUNCH, "", false, false },
-	{ 0, 4, 326, "", MK_COUNTER, MA_HIGH_PUNCH, "", false, false },
-	{ 0, 4, 363, "", MK_COUNTER, MA_LOW_KICK, "", false, false },
+	{ 0, 4, 321, "G ↙P", MK_COUNTER, MA_MID_PUNCH, "walk:40 w:30 o:f:2 o:fP:3 G:1 dbG:2 dbPG:4", true, true },
+	{ 0, 4, 326, "G ←P", MK_COUNTER, MA_HIGH_PUNCH, "walk:40 w:30 o:P:3 G:1 bG:2 bPG:4", true, true },
+	{ 0, 4, 363, "G ↓P", MK_COUNTER, MA_LOW_KICK, "walk:40 w:30 o:d:2 o:dK:3 G:1 dG:2 dPG:4", true, true },
 	{ 0, 4, 369, "", MK_COUNTER, MA_LOW_PUNCH, "", false, false },
-	{ 0, 4, 377, "", MK_COUNTER, MA_MID_KICK, "", false, false },
+	{ 0, 4, 377, "G ↙P", MK_COUNTER, MA_MID_KICK, "walk:40 w:30 o:df:2 o:dfK:3 G:1 dbG:2 dbPG:4", true, true },
 	{ 0, 4, 379, "", MK_COUNTER, MA_MID_KICK, "", false, false },
-	{ 0, 4, 428, "", MK_COUNTER, MA_HIGH_PUNCH, "", false, false },
+	{ 0, 4, 428, "G ←P", MK_COUNTER, MA_HIGH_KICK, "walk:40 w:30 o:K:3 G:1 bG:2 bPG:4", true, true },
 	{ 0, 4, 323, "", MK_COUNTER, MA_HIGH_PUNCH, "", false, false },
 	{ 0, 5, 41, "↑…K", MK_JUMP_KICK, MA_NONE, "walk:150 u:3 w:8 K:4", false, true },
 	{ 0, 5, 1044, "↑P", MK_JUMP_PUNCH, MA_NONE, "walk:150 u:2 uP:4", false, true },
