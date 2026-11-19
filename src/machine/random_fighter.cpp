@@ -457,8 +457,11 @@ public:
 		u32 rows = 0;
 		bool only = false;
 		std::vector<u16> moves;   // (only: these; else cut these: the slots given to others), sorted
+		std::vector<u16> owned;   // (only: the owner's moves of every slot, sorted: those not in moves cut; a move in no
+		                          // slot (a string's later hit, found in the programs by the move in progress) kept when
+		                          // its row is one of rows: the picked moves' rows)
 		bool keeps(u16 move) const;
-		bool operator<(const keep_set &o) const { return std::tie(rows, only, moves) < std::tie(o.rows, o.only, o.moves); }
+		bool operator<(const keep_set &o) const { return std::tie(rows, only, moves, owned) < std::tie(o.rows, o.only, o.moves, o.owned); }
 	};
 	u32 copy_program(u32 entry, const keep_set &keep, std::map<u32, u32> &at, u32 &w, u32 end, const std::set<u32> &resumes);
 	struct cut_code { u32 clear = 0, cut = 0, check = 0, fail = 0, last = 0; };   // (a side's: the cut's routines, a failing op, the last link's way out)
@@ -1007,8 +1010,8 @@ const std::set<u32> &random_fighters::resumes_of(int who)
 bool random_fighters::keep_set::keeps(u16 move) const
 {
 	const bool listed = std::binary_search(moves.begin(), moves.end(), move);
-	if (only) return listed;
 	const int row = row_of_move(move);
+	if (only) return listed || (!std::binary_search(owned.begin(), owned.end(), move) && row >= 0 && (rows >> row & 1));
 	return !listed && (row < 0 || (rows >> row & 1));
 }
 
@@ -1145,14 +1148,29 @@ u32 random_fighters::rows_dispatch(const plan &p, int side, u32 cmds, u32 end)
 	for (const auto &[who, v] : picked) add_keys(who);
 	auto entry_of = [&](int who, u16 k) -> u32 { for (const auto &[kk, a] : dispatch(who)) if (kk == k) return a; return 0; };
 	// the chain's links: (owner, rows kept), the rows in ORDER, those one after another of one owner as one
-	std::vector<std::pair<int, keep_set>> links;
-	for (const auto &[who, v] : picked) { keep_set k; k.only = true; k.moves = v; links.push_back({ who, k }); }
+	std::vector<std::pair<int, keep_set>> links, follow;   // (follow: the keys of a move in progress, a string's next hits)
+	for (const auto &[who, v] : picked) {
+		keep_set k; k.only = true; k.moves = v;
+		for (const slot_move &m : SLOT_MOVES) if (m.fighter == who) k.owned.push_back(m.move);
+		std::sort(k.owned.begin(), k.owned.end());
+		for (u16 mv : v) if (row_of_move(mv) >= 0) k.rows |= 1u << row_of_move(mv);
+		links.push_back({ who, k });
+		// (after its owner's move, a string goes on as its owner's: everything kept but the owner's moves of the slots not
+		// given it; those keys' programs test the move in progress, so they take nothing after another's)
+		keep_set fk; fk.rows = ~0u;
+		for (const slot_move &m : SLOT_MOVES) if (m.fighter == who && !std::binary_search(v.begin(), v.end(), m.move)) fk.moves.push_back(m.move);
+		std::sort(fk.moves.begin(), fk.moves.end());
+		fk.moves.erase(std::unique(fk.moves.begin(), fk.moves.end()), fk.moves.end());
+		follow.push_back({ who, fk });
+	}
 	const size_t first_row = links.size();
 	for (int i = 0; i < ROWS; i++) {
 		const int r = ORDER[i], who = p.rows[r];
 		if (links.size() > first_row && links.back().first == who) links.back().second.rows |= 1u << r;
 		else { keep_set k; k.rows = 1u << r; k.moves = given; links.push_back({ who, k }); }
 	}
+	follow.insert(follow.end(), links.begin() + long(first_row), links.end());
+	const auto &links_normal = links;
 	bool one = true;
 	for (const auto &l : links) one = one && l.first == links[0].first;
 	one = one && picked.empty() && given.empty();
@@ -1164,6 +1182,7 @@ u32 random_fighters::rows_dispatch(const plan &p, int side, u32 cmds, u32 end)
 	u32 d = cmds;
 	for (const u16 k : keys) {
 		if (d + 8 > end) break;
+		const auto &links = (k >> 8) >= 1 && (k >> 8) <= 4 ? follow : links_normal;
 		u32 to = 0;
 		bool same = true;   // (every link's owner's program for the key the same one: the game's common ones)
 		for (const auto &l : links) same = same && entry_of(l.first, k) == entry_of(links[0].first, k);

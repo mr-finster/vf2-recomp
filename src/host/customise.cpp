@@ -1436,7 +1436,7 @@ menu_page page(Host &h)
 				if (pk_line < int(list.size())) {
 					const row_move &m = *list[size_t(pk_line)];
 					const SlotDef &d = defs[size_t(picking)];
-					what = E(SHORT[m.fighter]) + " · " + E(label(m)) + (has_real(m) ? " (" + E(move_name(m)) + ")" : std::string()) + (*m.keys ? " <span class=\"cu-keys\">" + E(m.keys) + "</span>" : std::string());
+					what = E(SHORT[m.fighter]) + " · " + E(label(m)) + (has_real(m) ? " (" + E(move_kind_name(m)) + ")" : std::string()) + (*m.keys ? " <span class=\"cu-keys\">" + E(m.keys) + "</span>" : std::string());
 					const int s = slot_of(m);
 					if (s == picking) {
 						const int was = slot_owner(f, picking);

@@ -998,7 +998,7 @@ T(CU_SIT_DOWN, "foe down")      // (the opponent lying down)
 T(CU_SIT_VS, "vs {attack}")     // (a reversal's, a counter's: {attack} as CU_ATK_*: "vs a high punch")
 T(CU_SL_COUNT, "{own} of {fighter}'s · {chosen} chosen · {slots} slots")   // the info bar on the Fill chip
 T(CU_SL_FILL, "Fill from")      // the chip over the slots: every slot a fighter has, theirs
-T(CU_SL_FILL_WHAT, "Every slot {fighter} has, {fighter}'s move; the rest your own. Your look stays as it is.")
+T(CU_SL_FILL_WHAT, "{fighter}'s whole moveset: every slot {fighter} has, strings and all. Your look stays as it is.")
 T(CU_SL_FOR, "For")             // the picker's heading: "For →K"
 T(CU_SL_MOVES_OF, "Moves of")   // the picker's fighter, a choice (Left / Right)
 T(CU_SL_FITS_N, "{n} fit")      // how many of the fighter's moves can go in the slot

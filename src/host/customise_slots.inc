@@ -67,49 +67,22 @@ std::vector<const row_move *> pick_list(int who)
 	for (const row_move &m : ROW_MOVES) if (m.fighter == who) v.push_back(&m);
 	return v;
 }
-// "Fill from": each slot a fighter has their move, the rest the base's own; the rows the base's (never the look)
+// "Fill from": a fighter's whole moveset (every row theirs: their slots and the moves no slot lists, strings' later hits,
+// motions), no slot of anyone else's; the look never touched. The base's own: all as made
 void fill_from(Look &l, int f, int who)
 {
-	for (int8_t &r : l.row) r = OWN;
+	for (int8_t &r : l.row) r = who == f ? OWN : int8_t(who);
 	for (int s = 0; s < fighter_look::SLOTS_MAX; s++) l.slot[s] = OWN;
-	if (who != f) for (int s = 0; s < fighter_look::SLOTS; s++) if (!unit_of(who, s).empty()) l.slot[s] = int8_t(who);
+	l.moves = MOVES_ROWS;   // (normalise: none set, own)
 }
-// the fighter every slot's from (the fill), -1 a mix
+// the fighter the moves are all from (the fill), -1 a mix
 int filled_from(const Look &l, int f)
 {
-	for (int8_t r : l.row) if (r != OWN) return -1;
-	int who = f;
-	for (int s = 0; s < fighter_look::SLOTS; s++) if (l.slot[s] != OWN) { if (who != f && who != l.slot[s]) return -1; who = l.slot[s]; }
-	if (who == f) return f;
-	for (int s = 0; s < fighter_look::SLOTS; s++) if (!unit_of(who, s).empty() != (l.slot[s] == who)) return -1;
-	return who;
+	if (l.slots_set()) return -1;
+	for (int8_t r : l.row) if (r != l.row[0]) return -1;
+	return l.row[0] == OWN ? f : l.row[0];
 }
 std::string hint_s(const char *key, const std::string &what) { return "<div class=\"hint\"><div class=\"key\">" + E(key) + "</div><div>" + E(what) + "</div></div>"; }
-// Real move names (StrategyWiki's Virtua Fighter 2 move lists, read 19 Nov 2026; the prototype names Akira's and Pai's
-// only, docs/VF2-MOVE-NAMES.md is to name everyone's): by fighter, input and situation; else the plain kind
-struct RealName { int fighter; const char *keys; int sit; const char *name; };
-constexpr RealName REAL_NAMES[] = {
-	{ 0, "P", SIT_STAND, "Chusui" }, { 0, "↓P", SIT_STAND, "Housui" }, { 0, "K", SIT_STAND, "Shoutai" }, { 0, "↓K", SIT_STAND, "Youzentai" },
-	{ 0, "↘K", SIT_STAND, "Sokutai" }, { 0, "→P", SIT_STAND, "Jouho Chouchu" }, { 0, "→→P", SIT_STAND, "Rimon Chouchu" },
-	{ 0, "→→→P", SIT_STAND, "Yakuho Chouchu" }, { 0, "→P", SIT_CROUCH, "Mouko Kouhazan" }, { 0, "→→K", SIT_STAND, "Renkantai" },
-	{ 0, "←→→P+K", SIT_STAND, "Tetsuzankou" }, { 0, "P+G", SIT_CLOSE, "Toushin Soutai" }, { 0, "↙→P", SIT_CLOSE, "Shin'iha" },
-	{ 0, "→←→P+K", SIT_CLOSE, "Daiden Housui" }, { 0, "P+K+G", SIT_CLOSE, "Houken" }, { 0, "→P+G", SIT_CLOSE, "Kaiko" },
-	{ 0, "←P+G", SIT_CLOSE, "Honko" }, { 0, "↓P+G", SIT_CLOSE, "Gekiho Honko" }, { 0, "↙P+G", SIT_CLOSE, "Shinporiko" },
-	{ 0, "←↓P+G", SIT_CLOSE, "Junho Honko" }, { 0, "↘P", SIT_DOWN, "Soukahou" }, { 0, "↑P", SIT_DOWN, "Gekihousui" },
-	{ 0, "↑P", SIT_AIR, "Rakuho Shasui" },
-	{ 6, "P", SIT_STAND, "Chuken" }, { 6, "↓P", SIT_STAND, "Souchuken" }, { 6, "K", SIT_STAND, "Koushutai" }, { 6, "↓K", SIT_STAND, "Sentaitai" },
-	{ 6, "↘K", SIT_STAND, "Senchutai" }, { 6, "↘P", SIT_STAND, "Haishin Chuken" }, { 6, "→K", SIT_STAND, "Sokuchukyaku" },
-	{ 6, "→→K", SIT_STAND, "Koutankyaku" }, { 6, "←←P", SIT_STAND, "Rikensui" }, { 6, "←K+G", SIT_STAND, "Enjin Senpukyaku" },
-	{ 6, "K+G", SIT_STAND, "Senpuga" }, { 6, "↓K+G", SIT_STAND, "Ensenshu" }, { 6, "P+G", SIT_CLOSE, "Tenshin Soutou" },
-	{ 6, "→→P+K", SIT_CLOSE, "Toushin Inshou" }, { 6, "←→P", SIT_CLOSE, "Senpu Enjin" }, { 6, "→↓P", SIT_CLOSE, "Tenchi Touraku" },
-	{ 6, "←↓P+G", SIT_CLOSE, "Sei'en Katou" }, { 6, "←P", SIT_VS + MA_HIGH_PUNCH, "Ensen Hairyu" }, { 6, "↙P", SIT_VS + MA_MID_PUNCH, "Ensen Hairyu" },
-	{ 6, "←P", SIT_VS + MA_HIGH_KICK, "Rasen Anshou" }, { 6, "↙P", SIT_VS + MA_MID_KICK, "Kakyaku Senten" }, { 6, "↘P", SIT_DOWN, "Rai'in Shouda" },
-	{ 6, "↑P", SIT_DOWN, "Enshu Raigeki" }, { 6, "↑P", SIT_AIR, "Touku Soushou" }, { 6, "↗K", SIT_AIR, "Hi'en Tankyaku" },
-};
-std::string label(const row_move &m)
-{
-	const int s = sit_of(m);
-	for (const RealName &n : REAL_NAMES) if (n.fighter == m.fighter && n.sit == s && !strcmp(n.keys, m.keys)) return n.name;
-	return move_name(m);
-}
-bool has_real(const row_move &m) { return label(m) != move_name(m); }
+// A move's name on the slots and the picker: its published one (customise_names.inc), else its kind
+std::string label(const row_move &m) { return move_name(m); }
+bool has_real(const row_move &m) { return *known_name(m) != 0; }

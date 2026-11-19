@@ -2175,9 +2175,10 @@ int main(int argc, char **argv)
 		key(SDL_SCANCODE_RIGHT);   // (Jacky's)
 		{
 			bool all = ak.moves == fighter_look::MOVES_ROWS, parts = true;
-			for (int k = 0; k < fighter_look::SLOTS; k++) all = all && (has_slot(1, k) ? ak.slot[k] == 1 : ak.slot[k] == fighter_look::OWN);
+			for (int8_t r : ak.row) all = all && r == 1;   // (Jacky's whole moveset: every row his, no slot anyone else's)
+			all = all && !ak.slots_set() && has_slot(1, 0);
 			for (int p = 0; p < fighter_look::PARTS; p++) parts = parts && ak.part[p] == fighter_look::OWN;
-			check(all && parts && !ak.skin && !ak.main, ("Fill from Jacky: every slot Jacky has his, the look as it was (" + looks::share_code(0, ak) + ")").c_str());
+			check(all && parts && !ak.skin && !ak.main, ("Fill from Jacky: his whole moveset, the look as it was (" + looks::share_code(0, ak) + ")").c_str());
 		}
 		key(SDL_SCANCODE_LEFT);    // (Akira's own)
 		check(ak.made(), "Fill from Akira's own: the look as made");
