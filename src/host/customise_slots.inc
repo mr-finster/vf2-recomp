@@ -6,55 +6,40 @@
 // rows_dispatch), so a chosen move puts its group's owner on the look under the hood; and nothing is saved (the picks
 // live while the game runs).
 
-// a slot's situation: as the game's programs gate a move (from the probe's set-up for it)
-enum : int { SIT_STAND, SIT_CROUCH, SIT_CLOSE, SIT_AIR, SIT_RISE, SIT_DOWN, SIT_VS = 10 };
+// a slot's situation (fighter_look's SIT_), as tools/scripts/vf2_slots.py has it: from the move list's set-up for it
+using fighter_look::SLOT_DEFS;
 int sit_of(const row_move &m)
 {
-	if (m.kind == MK_REVERSAL || m.kind == MK_COUNTER) return SIT_VS + m.attack;
-	if (m.row == fighter_look::ROW_JUMPING) return SIT_AIR;
-	if (m.row == fighter_look::ROW_GETUP) return SIT_RISE;
-	if (m.row == fighter_look::ROW_DOWN) return SIT_DOWN;
-	if (m.kind == MK_THROW) return SIT_CLOSE;
-	if (strstr(m.demo, "d:16")) return SIT_CROUCH;
-	return SIT_STAND;
+	if (m.kind == MK_REVERSAL || m.kind == MK_COUNTER) return fighter_look::SIT_VS + m.attack;
+	if (m.row == fighter_look::ROW_JUMPING) return fighter_look::SIT_AIR;
+	if (m.row == fighter_look::ROW_GETUP) return fighter_look::SIT_RISE;
+	if (m.row == fighter_look::ROW_DOWN) return fighter_look::SIT_DOWN;
+	if (m.kind == MK_THROW) return fighter_look::SIT_CLOSE;
+	if (strstr(m.demo, "d:16")) return fighter_look::SIT_CROUCH;
+	return fighter_look::SIT_STAND;
 }
 std::string sit_words(int s)
 {
-	static const char *const VS[] = { "", "vs high punch", "vs mid punch", "vs low punch", "vs high kick", "vs mid kick", "vs low kick" };
+	static const tr::text ATTACK[] = { tr::CU_ATK_HIGH_PUNCH, tr::CU_ATK_HIGH_PUNCH, tr::CU_ATK_MID_PUNCH, tr::CU_ATK_LOW_PUNCH, tr::CU_ATK_HIGH_KICK,
+	                                    tr::CU_ATK_MID_KICK, tr::CU_ATK_LOW_KICK };
 	switch (s) {
-	case SIT_STAND: return "";
-	case SIT_CROUCH: return "crouching";
-	case SIT_CLOSE: return "close in";
-	case SIT_AIR: return "jumping";
-	case SIT_RISE: return "getting up";
-	case SIT_DOWN: return "foe down";
-	default: return VS[std::clamp(s - SIT_VS, 0, 6)];
+	case fighter_look::SIT_STAND: return "";
+	case fighter_look::SIT_CROUCH: return tr::CU_SIT_CROUCH;
+	case fighter_look::SIT_CLOSE: return tr::CU_SIT_CLOSE;
+	case fighter_look::SIT_AIR: return tr::CU_SIT_AIR;
+	case fighter_look::SIT_RISE: return tr::CU_SIT_RISE;
+	case fighter_look::SIT_DOWN: return tr::CU_SIT_DOWN;
+	default: return tr::fill(tr::CU_SIT_VS, { { "attack", std::string(ATTACK[std::clamp(s - fighter_look::SIT_VS, 0, 6)]) } });
 	}
 }
-struct SlotDef { std::string keys; int sit, group; };
-const std::vector<SlotDef> &slot_defs()
-{
-	static const std::vector<SlotDef> v = [] {
-		std::vector<SlotDef> s;
-		for (const row_move &m : ROW_MOVES) {
-			if (!*m.keys || m.fighter == 9) continue;
-			const int si = sit_of(m);
-			auto it = std::find_if(s.begin(), s.end(), [&](const SlotDef &d) { return d.keys == m.keys && d.sit == si; });
-			if (it == s.end()) s.push_back({ m.keys, si, int(m.row) });
-			else it->group = std::min(it->group, int(m.row));
-		}
-		std::stable_sort(s.begin(), s.end(), [](const SlotDef &a, const SlotDef &b) { return a.group != b.group ? a.group < b.group : a.sit < b.sit; });
-		return s;
-	}();
-	return v;
-}
-int slot_count() { return int(slot_defs().size()); }
+using SlotDef = fighter_look::slot_def;
+const SlotDef *slot_defs() { return SLOT_DEFS; }
+constexpr int slot_count() { return fighter_look::SLOTS; }
 int slot_of(const row_move &m)
 {
 	if (!*m.keys) return -1;
 	const int si = sit_of(m);
-	const auto &d = slot_defs();
-	for (size_t i = 0; i < d.size(); i++) if (d[i].keys == m.keys && d[i].sit == si) return int(i);
+	for (int i = 0; i < fighter_look::SLOTS; i++) if (SLOT_DEFS[i].sit == si && !strcmp(SLOT_DEFS[i].keys, m.keys)) return i;
 	return -1;
 }
 // a fighter's move(s) for a slot (a fighter can have two for one input, by distance: they come together)
@@ -64,9 +49,15 @@ std::vector<const row_move *> unit_of(int who, int s)
 	for (const row_move &m : ROW_MOVES) if (m.fighter == who && slot_of(m) == s) v.push_back(&m);
 	return v;
 }
-// each base fighter's slots: -1 their own (or empty), else the fighter whose move is in it
-std::array<std::array<int8_t, 128>, FIGHTERS> slot_who = [] { std::array<std::array<int8_t, 128>, FIGHTERS> a; for (auto &x : a) x.fill(-1); return a; }();
-int slot_owner(int f, int s) { return slot_who[size_t(f)][size_t(s)] < 0 ? f : slot_who[size_t(f)][size_t(s)]; }
+// The look the screen changes (the profile's, the fighter's worn: page()'s look()), for the slots' helpers
+looks::Book *slots_book = nullptr;
+Look &cur_look() { return slots_book->profiles[size_t(prof)].worn(fighter()); }
+// a slot's fighter: its own (OWN: the row's, the base's unless the look has rows)
+int slot_owner(int f, int s)
+{
+	const Look &l = cur_look();
+	return l.slot[s] != OWN ? l.slot[s] : mv_value(l, f, MV_MOVE + SLOT_DEFS[s].group);
+}
 // the slots' screen: the slot selected and the first shown; the picker (a slot open: its fighter's whole list beside it)
 int sl_line = 0, sl_top = 0, picking = -1, pk_who = 0, pk_line = 0, pk_top = 0;
 constexpr int SLOT_LINES = 11, PICK_LINES = 9;
@@ -76,16 +67,22 @@ std::vector<const row_move *> pick_list(int who)
 	for (const row_move &m : ROW_MOVES) if (m.fighter == who) v.push_back(&m);
 	return v;
 }
-// the look's rows from the slots (the prototype's stand-in for per-move dispatch: a group's owner the last one chosen in it)
-void slots_to_rows(Look &l, int f)
+// "Fill from": each slot a fighter has their move, the rest the base's own; the rows the base's (never the look)
+void fill_from(Look &l, int f, int who)
 {
-	for (int r = 0; r < fighter_look::ROWS; r++) {
-		int who = f;
-		for (int s = 0; s < slot_count(); s++)
-			if (slot_who[size_t(f)][size_t(s)] >= 0)
-				for (const row_move *m : unit_of(slot_who[size_t(f)][size_t(s)], s)) if (m->row == r) who = m->fighter;
-		mv_set(l, f, MV_MOVE + r, who);
-	}
+	for (int8_t &r : l.row) r = OWN;
+	for (int s = 0; s < fighter_look::SLOTS_MAX; s++) l.slot[s] = OWN;
+	if (who != f) for (int s = 0; s < fighter_look::SLOTS; s++) if (!unit_of(who, s).empty()) l.slot[s] = int8_t(who);
+}
+// the fighter every slot's from (the fill), -1 a mix
+int filled_from(const Look &l, int f)
+{
+	for (int8_t r : l.row) if (r != OWN) return -1;
+	int who = f;
+	for (int s = 0; s < fighter_look::SLOTS; s++) if (l.slot[s] != OWN) { if (who != f && who != l.slot[s]) return -1; who = l.slot[s]; }
+	if (who == f) return f;
+	for (int s = 0; s < fighter_look::SLOTS; s++) if (!unit_of(who, s).empty() != (l.slot[s] == who)) return -1;
+	return who;
 }
 std::string hint_s(const char *key, const std::string &what) { return "<div class=\"hint\"><div class=\"key\">" + E(key) + "</div><div>" + E(what) + "</div></div>"; }
 // Real move names (StrategyWiki's Virtua Fighter 2 move lists, read 19 Nov 2026; the prototype names Akira's and Pai's

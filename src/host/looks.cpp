@@ -370,7 +370,8 @@ void put_fields(writer &w, const Look &l, int v = VERSION)
 		else if (!own) w.radix(v, 4, SRC);
 	}
 	if (v >= 2) {   // (the rows: one bit, any set; then each OWN or a cast index, radix 12 for the cast and own)
-		const bool any = l.moves == MOVES_ROWS;
+		bool any = false;   // (rows not all own: a look of slots only has moves by rows, its rows all own)
+		for (int8_t x : l.row) any = any || x != OWN;
 		w.put(any, 1);
 		if (any) { int r[ROWS]; for (int i = 0; i < ROWS; i++) r[i] = row_code(l.row[i]); w.radix(r, ROWS, ROW_VALUES); }
 	} else {

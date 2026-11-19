@@ -2159,84 +2159,81 @@ int main(int argc, char **argv)
 		check(book.profiles[0].worn(0).part[fighter_look::TORSO] == 6, "Pai's torso on Akira: worn");
 		key(SDL_SCANCODE_DELETE);
 		check(book.profiles[0].worn(0).made(), "Delete: Akira's own torso again, the look as made");
-		// the moves: the preset turned (Akira's own, then All Jacky's: every row and the stance Jacky's), a row turned
-		// (the punches Sarah's) and put back (Delete), the throws' row's words in the info bar (two lines)
+		// the moves as slots (docs/MOVES-UI-PROPOSAL.md): Right into the slots; Up to the Fill chip, Right: every slot Jacky has
+		// Jacky's, the look's parts as they were; Left: Akira's own; a slot (->K) opened: Pai's list beside the slots, her ->K
+		// fitting, put in; the empty "<-P vs a high punch" slot: Pai's reversal rested on (the jab set up) and put in; Delete:
+		// ->K Akira's own again; Esc: back to the category
 		gm.close();
 		gm.open(root());
 		customise::test_show(0, 4, 0);   // (Akira, Moves)
 		gm.push(customise::page(cu));
 		const looks::Look &ak = book.profiles[0].worn(0);
-		key(SDL_SCANCODE_RIGHT);   // (into the panel: the preset)
-		key(SDL_SCANCODE_RIGHT);   // (All Jacky's)
-		bool all = ak.stance == 1;
-		for (int8_t r : ak.row) all = all && r == 1;
-		check(all, ("the preset turned: All Jacky's, every row and the stance (" + looks::share_code(0, ak) + ")").c_str());
-		key(SDL_SCANCODE_LEFT);    // (Akira's own again)
-		check(ak.made(), "the preset turned back: Akira's own moves, the look as made");
-		key(SDL_SCANCODE_DOWN);    // (the stance)
-		key(SDL_SCANCODE_DOWN);    // (the punches)
+		auto slot_index = [](const char *keys, int sit) { for (int i = 0; i < fighter_look::SLOTS; i++) if (!strcmp(fighter_look::SLOT_DEFS[i].keys, keys) && fighter_look::SLOT_DEFS[i].sit == sit) return i; return -1; };
+		auto has_slot = [](int who, int s) { for (const fighter_look::slot_move &m : fighter_look::SLOT_MOVES) if (m.fighter == who && m.slot == s) return true; return false; };
+		key(SDL_SCANCODE_RIGHT);   // (into the slots: P)
+		key(SDL_SCANCODE_UP);      // (the Fill chip)
 		key(SDL_SCANCODE_RIGHT);   // (Jacky's)
-		key(SDL_SCANCODE_RIGHT);   // (Sarah's)
-		check(ak.row[fighter_look::ROW_PUNCHES] == 2 && ak.moves == fighter_look::MOVES_ROWS, "a row turned: the punches Sarah's");
-		key(SDL_SCANCODE_DELETE);
-		check(ak.made(), "Delete on the row: Akira's own punches again");
-		for (int i = 0; i < 3; i++) key(SDL_SCANCODE_DOWN);   // (kicks, low, throws)
-		for (int i = 0; i < 7; i++) key(SDL_SCANCODE_RIGHT);  // (Wolf's throws)
-		check(ak.row[fighter_look::ROW_THROWS] == 7, "the throws Wolf's");
-		for (int i = 0; i < 4; i++) shot("", w, h);
-		shot("customize_moves_throws.png", w, h);
-		key(SDL_SCANCODE_RIGHT);
-		key(SDL_SCANCODE_RIGHT);   // (Lion's throws: not exactly his on a look, said in the info bar's two lines)
-		check(ak.row[fighter_look::ROW_THROWS] == 10, "the throws Lion's");
-		for (int i = 0; i < 4; i++) shot("", w, h);
-		shot("customize_moves_inexact.png", w, h);
-		// (A on a row: its move list, a line a move, its fighter's; resting on one: the picture told that move, its
-		// opponent set up as it needs (Pai's reversal: the opponent's jab caught); Right: the row another fighter's, the
-		// list open still; B: back to the row)
+		{
+			bool all = ak.moves == fighter_look::MOVES_ROWS, parts = true;
+			for (int k = 0; k < fighter_look::SLOTS; k++) all = all && (has_slot(1, k) ? ak.slot[k] == 1 : ak.slot[k] == fighter_look::OWN);
+			for (int p = 0; p < fighter_look::PARTS; p++) parts = parts && ak.part[p] == fighter_look::OWN;
+			check(all && parts && !ak.skin && !ak.main, ("Fill from Jacky: every slot Jacky has his, the look as it was (" + looks::share_code(0, ak) + ")").c_str());
+		}
+		key(SDL_SCANCODE_LEFT);    // (Akira's own)
+		check(ak.made(), "Fill from Akira's own: the look as made");
+		const int fk = slot_index("\xe2\x86\x92K", fighter_look::SIT_STAND), rev = slot_index("\xe2\x86\x90P", fighter_look::SIT_VS + 1);
+		check(fk >= 0 && rev > fk, "the slots ->K and <-P vs a high punch");
+		key(SDL_SCANCODE_DOWN);    // (P)
+		for (int i = 0; i < fk; i++) key(SDL_SCANCODE_DOWN);
 		{
 			std::string told;
 			bool told_opp = false;
 			cu.demo = [&told, &told_opp](const std::string &s, bool o) { told = s, told_opp = o; };
-			gm.toast("");   // (the refused torso's note above, its 2 s not over yet: not over the list's picture)
-			for (int i = 0; i < 10 && ak.row[fighter_look::ROW_THROWS] != 6; i++) key(SDL_SCANCODE_LEFT);   // (Pai's throws)
-			const int throws = 1 + int(fighter_look::ROW_THROWS);   // (the stance first)
-			const int tile = gm.selected() - 1 - throws;            // (the panel's first row: the preset)
+			gm.toast("");
 			key(SDL_SCANCODE_RETURN);
-			check(customise::test_listing() == throws && gm.selected() == tile + 1, "A on Pai's throws on Akira: their move list, its first move selected");
-			const size_t lines = gm.boxes("cu-mline").size();
-			check(lines >= 3, ("the list: a line a move (" + std::to_string(lines) + ")").c_str());
-			bool caught = false;
-			for (int i = 0; i < 12 && !caught; i++) {
-				told.clear();
-				for (int k = 0; k < 20 && told.empty(); k++) { shot("", w, h); SDL_Delay(50); }   // (the cursor's rest, 0.15 s)
-				caught = told.find("o:P:3") != std::string::npos && told_opp;
-				if (!caught) key(SDL_SCANCODE_DOWN);
-			}
-			check(caught, ("resting on Pai's reversal: the picture told it, the opponent's jab set up (" + told + ")").c_str());
+			check(customise::test_picking() == fk, "A on ->K: its picker open");
+			for (int i = 0; i < 6; i++) key(SDL_SCANCODE_RIGHT);   // (Pai's list)
+			check(gm.boxes("cu-pline").size() >= 3 && gm.boxes("cu-mlchip").size() == 1 && gm.boxes("cu-sline").size() >= 8, "the picker: Pai's moves beside the slots, her chip");
+			told.clear();
+			for (int k = 0; k < 20 && told.empty(); k++) { shot("", w, h); SDL_Delay(50); }
+			check(told.find("fK") != std::string::npos, ("resting on Pai's ->K: the picture told it (" + told + ")").c_str());
 			for (int i = 0; i < 4; i++) shot("", w, h);
-			shot("customize_moves_list.png", w, h);
+			shot("customize_slots_picker.png", w, h);
 			int n = 0;
 			for (const std::string &x : gm.clashes())
-				if (x.rfind("#.cu-swatch over", 0)) { check(false, ("customize_moves_list.png: " + x).c_str()); n++; }
-			if (!n) printf("ok   customize_moves_list.png: no words over others\n");
-			key(SDL_SCANCODE_RIGHT);
-			check(ak.row[fighter_look::ROW_THROWS] == 7 && customise::test_listing() == throws, "Right in the list: the throws Wolf's, the list open still");
-			check(gm.boxes("cu-pill").size() >= 3 && gm.boxes("cu-mlchip").size() == 1, "the list's head: the groups' pills, the fighter's chip");
-			key(SDL_SCANCODE_C);
-			check(customise::test_listing() == throws + 1, "C: the next group's list (Specials)");
-			key(SDL_SCANCODE_Z);
-			check(customise::test_listing() == throws, "Z: back to Throws");
-			key(SDL_SCANCODE_ESCAPE);
-			check(customise::test_listing() == -1 && gm.selected() == tile + 1 + throws, "B (Esc): back to the throws' row");
+				if (x.rfind("#.cu-swatch over", 0)) { check(false, ("customize_slots_picker.png: " + x).c_str()); n++; }
+			if (!n) printf("ok   customize_slots_picker.png: no words over others\n");
+			key(SDL_SCANCODE_DOWN);    // (Pai's ↓K: another input, dimmed: A puts nothing in)
+			key(SDL_SCANCODE_RETURN);
+			check(customise::test_picking() == fk && ak.slot[fk] == fighter_look::OWN, "A on a move of another input: nothing put in, the picker open");
+			key(SDL_SCANCODE_UP);
+			key(SDL_SCANCODE_RETURN);
+			check(customise::test_picking() == -1 && ak.slot[fk] == 6, "A on Pai's ->K: in the slot, the slots again");
+			for (int i = fk; i < rev; i++) key(SDL_SCANCODE_DOWN);
+			key(SDL_SCANCODE_RETURN);
+			check(customise::test_picking() == rev, "A on <-P vs a high punch (empty): its picker, Pai's");
+			told.clear();
+			for (int k = 0; k < 20 && told.empty(); k++) { shot("", w, h); SDL_Delay(50); }
+			check(told.find("o:P:3") != std::string::npos && told_opp, ("resting on Pai's reversal: the opponent's jab set up (" + told + ")").c_str());
+			key(SDL_SCANCODE_RETURN);
+			check(ak.slot[rev] == 6 && ak.slot[fk] == 6, "Pai's reversal in its slot, ->K still Pai's");
+			for (int i = 0; i < 4; i++) shot("", w, h);
+			shot("customize_slots.png", w, h);
+			n = 0;
+			for (const std::string &x : gm.clashes())
+				if (x.rfind("#.cu-swatch over", 0)) { check(false, ("customize_slots.png: " + x).c_str()); n++; }
+			if (!n) printf("ok   customize_slots.png: no words over others\n");
+			for (int i = fk; i < rev; i++) key(SDL_SCANCODE_UP);
+			key(SDL_SCANCODE_DELETE);
+			check(ak.slot[fk] == fighter_look::OWN && ak.slot[rev] == 6, "Delete on ->K: Akira's own again");
 			cu.demo = nullptr;
 		}
-		// (Up row by row to the preset, then Up again: back to the category shown, Moves; Left and Right turn the rows)
-		for (int i = 0; i < 6; i++) key(SDL_SCANCODE_UP);
+		key(SDL_SCANCODE_ESCAPE);
 		{
 			const auto cats = gm.boxes("cu-cat"), sel = gm.boxes("selected");
 			bool back = false;
 			for (const auto &b : sel) back = back || (!cats.empty() && b.y0 == cats.back().y0 && b.x0 == cats.back().x0);
-			check(back, "Up from the moves' preset: back to the category, Moves");
+			check(back, "Esc from the slots: back to the category, Moves");
 		}
 		// (VF4's spec: a pasted code that isn't one: its message, nothing changed; Copy then Paste: the look worn again)
 		{

@@ -56,5 +56,7 @@ void test_clipboard(const std::string &text);
 std::string test_clipboard();
 // Tests: the moves row whose move list is open (0 the stance, 1 the punches, ...), -1 none
 int test_listing();
+// Tests: the Moves slot whose picker is open (fighter_look's slot), -1 none
+int test_picking();
 
 } // namespace customise

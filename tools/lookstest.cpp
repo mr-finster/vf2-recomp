@@ -45,6 +45,8 @@ Look random_look(std::mt19937 &r, int how)
 		if (maybe(3)) l.three[2] = OWN;
 		for (uint8_t &g : l.group) g = uint8_t(r() % 3);
 	}
+	// (the Moves slots: none, a few or many, each a playable fighter: the share code and looks.ini carry them, online not)
+	if (how == 2 || maybe(odds)) { const int n = how == 2 ? int(r() % unsigned(SLOTS)) + 1 : int(r() % 6); for (int i = 0; i < n; i++) l.slot[r() % unsigned(SLOTS)] = play(); }
 	if (maybe(odds)) l.stance = rec();
 	if (maybe(odds)) l.voice = num();
 	if (maybe(odds)) l.pose = num();
@@ -174,9 +176,13 @@ int main()
 		for (size_t k = 2; k < typed.size(); k++) { if (typed[k] == '1') typed[k] = (k & 1) ? 'l' : 'i'; else if (typed[k] == '0') typed[k] = 'o'; }
 		expect(looks::read_code(typed, f, back) && back == l, "read as typed", typed);
 		const std::string o = looks::online_code(fighter, l);
-		if (!l.made()) {
+		Look plain = l;   // (online, the look without its Moves slots: they stay offline for now)
+		memset(plain.slot, OWN, sizeof plain.slot);
+		plain = looks::normalise(plain);
+		if (o.empty()) expect(plain.made(), "online: nothing for a look of only slots", c);
+		if (!plain.made()) {
 			expect(o.size() <= looks::MAX_ONLINE && o[0] == 'C', "online code's length", o);
-			expect(looks::read_online_code(o, f, back) && f == fighter && back == l, "online round trip", o);
+			expect(looks::read_online_code(o, f, back) && f == fighter && back == plain, "online round trip (without the slots)", o);
 		} else expect(o.empty(), "a look as made sends nothing", o);
 		trips++;
 	}

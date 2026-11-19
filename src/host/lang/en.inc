@@ -989,3 +989,39 @@ T(CU_MV_NO_DEMO, "no demo")   // a move the picture can't show (its situation no
 T(CU_HELP_MV_LIST, "Rest on a move: the picture shows it. Left and Right: another fighter's. B: back to the rows.")
 T(CU_MV_FIGHTER, "Fighter")   // over a move list: the fighter the row is from, a choice (Left / Right)
 T(CU_HINT_GROUP, "move type")   // a key hint (a key, then this): the move list's groups (Punches, Throws...)
+// Moves as slots (docs/MOVES-UI-PROPOSAL.md): your moveset an input a slot, each slot's move chosen from any fighter's list
+T(CU_SIT_CROUCH, "crouching")   // a slot's situation, after its input: "→P crouching"
+T(CU_SIT_CLOSE, "close in")     // (a throw's: the opponent close)
+T(CU_SIT_AIR, "jumping")
+T(CU_SIT_RISE, "getting up")
+T(CU_SIT_DOWN, "foe down")      // (the opponent lying down)
+T(CU_SIT_VS, "vs {attack}")     // (a reversal's, a counter's: {attack} as CU_ATK_*: "vs a high punch")
+T(CU_SL_COUNT, "{own} of {fighter}'s · {chosen} chosen · {slots} slots")   // the info bar on the Fill chip
+T(CU_SL_FILL, "Fill from")      // the chip over the slots: every slot a fighter has, theirs
+T(CU_SL_FILL_WHAT, "Every slot {fighter} has, {fighter}'s move; the rest your own. Your look stays as it is.")
+T(CU_SL_FOR, "For")             // the picker's heading: "For →K"
+T(CU_SL_MOVES_OF, "Moves of")   // the picker's fighter, a choice (Left / Right)
+T(CU_SL_FITS_N, "{n} fit")      // how many of the fighter's moves can go in the slot
+T(CU_SL_FITS_ONE, "1 fits")
+T(CU_SL_NONE_FIT, "none fit")
+T(CU_SL_TAG_FITS, "Fits")       // a tag on a move that can go in the slot
+T(CU_SL_COMES_TAG, "comes too") // a tag on a move that comes with the one rested on (the same input, by distance)
+T(CU_SL_EMPTY, "{fighter} has no move here · A: choose one from anyone's list")
+T(CU_SL_HIS, "{fighter}'s {move}")
+T(CU_SL_CHOSEN, "chosen, instead of {was}")
+T(CU_SL_NOTHING, "nothing")
+T(CU_SL_NOW, "in this slot now")
+T(CU_SL_REPLACES, "fits: replaces {was}")
+T(CU_SL_NEW, "nothing (a new move for {fighter})")
+T(CU_SL_COMES, "its other {keys} comes too")
+T(CU_SL_CANT, "can't go in {slot}: VF2 keeps a move on its own input ({own})")
+T(CU_SL_NO_INPUT, "no input found: it can't go in a slot")
+T(CU_SL_OFFLINE, "Chosen moves are offline for now")   // online, a look plays without its chosen moves (said in the info bar)
+T(CU_HELP_SLOTS, "Your moveset, an input a slot (every one the cast has). A: choose its move from any fighter's list.")
+T(CU_HELP_PICK, "A fighter's every move, the ones that go in this slot lit. Rest on one: the picture shows it. Left and Right: another fighter.")
+T(CU_HELP_FILL, "Left and Right: every slot from one fighter's moves. Your look stays as it is.")
+T(CU_HINT_RANDOM_MOVES, "random moves")   // key hints
+T(CU_HINT_OWN, "own")
+T(CU_HINT_CHOOSE, "choose")
+T(CU_HINT_PUT_IN, "put in")
+T(CU_HINT_FIGHTER, "fighter")

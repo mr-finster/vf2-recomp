@@ -264,3 +264,4 @@
 .cu-ptag { position: absolute; right: 6dp; top: 4dp; height: 16dp; line-height: 16dp; padding: 0 6dp; border-radius: 8dp; font-size: 11dp; font-weight: 700; color: #f2d14b; border: 1dp #8a7a36; }
 .cu-ptag.on { color: #121628; background-color: #f2d14b; border-color: #f2d14b; }
 .cu-ptag.comes { color: #c8b76a; border-color: #00000000; }
+.cu-fillab { display: block; margin-right: 6dp; font-size: 14dp; font-weight: 700; color: #7f89b8; white-space: nowrap; }
