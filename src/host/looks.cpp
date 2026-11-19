@@ -84,7 +84,7 @@ bool Book::load(const std::string &path)
 {
 	FILE *f = fopen(path.c_str(), "r");
 	if (!f) return false;
-	char line[512];
+	char line[2048];
 	int at = -1;   // (the profile being read)
 	while (fgets(line, sizeof line, f))
 	{
@@ -132,6 +132,19 @@ bool Book::load(const std::string &path)
 			s.look = lk;
 			s.name = name.substr(0, MAX_NAME);
 		}
+		else if (k == "moves")   // fighter, slot, then each chosen Moves slot as S:F (fighter_look's slot, a fighter number); after its slot line
+		{
+			int fi = -1, si = -1, n = 0;
+			if (sscanf(v.c_str(), "%d %d %n", &fi, &si, &n) < 2 || fi < 0 || fi >= FIGHTERS || si < 0 || si >= SLOTS) continue;
+			Look &lk = profiles[size_t(at)].slots[size_t(fi)][size_t(si)].look;
+			for (const char *q = v.c_str() + n; *q;) {
+				int sl = -1, w = -1, used = 0;
+				if (sscanf(q, " %d:%d%n", &sl, &w, &used) != 2) break;
+				if (sl >= 0 && sl < fighter_look::SLOTS && w >= 0 && w < GAME.per_costume) lk.slot[sl] = int8_t(w);
+				q += used;
+			}
+			lk = normalise(lk);
+		}
 	}
 	fclose(f);
 	return true;
@@ -156,7 +169,8 @@ bool Book::save(const std::string &path) const
 	put("# size (records), the moves' rows: punches, kicks, low, throws, specials, jumping, getting up, down (fighters),\n");
 	put("# win pose, voice (fighters), costume (a record), skin, clothes (RRGGBB, - as made), details, hair (hues 0-127,\n");
 	put("# -1 as made), the look's name. online = the fighter whose look goes online; random = what Random changes:\n");
-	put("# 1 the looks only, 2 the moves only. A slot line with a share code in the numbers' place is read too\n");
+	put("# 1 the looks only, 2 the moves only. A slot line with a share code in the numbers' place is read too.\n");
+	put("# moves = fighter slot, then each Moves slot given another's move: slot:fighter (the slots: fighter_slots.inc)\n");
 	put("player1 = %d\nplayer2 = %d\n", player[0], player[1]);
 	for (const Profile &p : profiles)
 	{
@@ -168,7 +182,15 @@ bool Book::save(const std::string &path) const
 		for (int fi = 0; fi < FIGHTERS; fi++)
 			for (int si = 0; si < SLOTS; si++)
 				if (const Slot &s = p.slots[size_t(fi)][size_t(si)]; !(s == Slot{}))
+				{
 					put("slot = %d %d %s%s%s\n", fi, si, slot_fields(s.look).c_str(), s.name.empty() ? "" : " ", s.name.c_str());
+					const Look l = normalise(s.look);
+					if (l.slots_set()) {
+						put("moves = %d %d", fi, si);
+						for (int k = 0; k < fighter_look::SLOTS; k++) if (l.slot[k] != OWN) put(" %d:%d", k, l.slot[k]);
+						put("\n");
+					}
+				}
 	}
 	const std::string tmp = path + ".new";
 	FILE *out = fopen(tmp.c_str(), "w");
@@ -235,7 +257,7 @@ const char *const DIGITS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";   // (Crockford's
 // Codes' versions: 1 the moves as one fighter's or three mixed by button (read still: made rows), 2 the moves by rows
 // (fighter_look::ROWS, each OWN or a fighter number: radix 11) and a custom hue (the details', the hair's) in 32 steps,
 // not 128 (the 16 hue chips as before), so the longest look still fits the online extra (C + 31 letters)
-constexpr int VERSION = 2;
+constexpr int VERSION = 3;   // (3: the Moves slots after the fit; online still writes 2: online_code)
 constexpr int HUE_STEP = 4;   // (version 2's custom hues: every 4th of HUES' 128)
 // A part's source: 0 the base's own, else 1 + 2 x the cast's index + the costume; the cast's index alone in 4 bits
 const int SRC = 1 + 2 * GAME.n;
@@ -367,6 +389,16 @@ void put_fields(writer &w, const Look &l, int v = VERSION)
 	w.put(l.pose != OWN, 1); if (l.pose != OWN) w.put(uint64_t(cast_of(l.pose)), CAST_BITS);
 	w.put(l.size != OWN, 1); if (l.size != OWN) w.put(uint64_t(src_of(l.size)), 5);
 	w.put(l.fit, 1);
+	if (v >= 3) {   // (the Moves slots: one bit, any; then how many, and each: the slot (7 bits), its fighter (the cast's index))
+		int n = 0;
+		for (int k = 0; k < fighter_look::SLOTS; k++) n += l.slot[k] != OWN;
+		w.put(n > 0, 1);
+		if (n) {
+			w.put(uint64_t(n - 1), 7);
+			for (int k = 0; k < fighter_look::SLOTS; k++)
+				if (l.slot[k] != OWN) { w.put(uint64_t(k), 7); w.put(uint64_t(cast_of(l.slot[k])), CAST_BITS); }
+		}
+	}
 	const bool colours = l.skin || l.main || l.outfit != OWN || l.detail >= 0 || l.hair >= 0;
 	w.put(colours, 1);
 	if (!colours) return;
@@ -391,7 +423,7 @@ bool get_fields(reader &r, Look &out, int *version = nullptr)
 {
 	Look l;
 	const int v = int(r.get(2));
-	if (v != 1 && v != 2) return false;
+	if (v < 1 || v > 3) return false;
 	if (version) *version = v;
 	if (r.get(1) && !rec_of(int(r.get(5)), l.part[HEAD])) return false;
 	for (const int *grp : { UPPER, LOWER }) {
@@ -429,6 +461,18 @@ bool get_fields(reader &r, Look &out, int *version = nullptr)
 	if (r.get(1) && (!number_of(int(r.get(CAST_BITS)), l.pose) || l.pose == OWN)) return false;
 	if (r.get(1) && (!rec_of(int(r.get(5)), l.size) || l.size == OWN)) return false;
 	l.fit = r.get(1);
+	if (v >= 3 && r.get(1)) {
+		const int n = int(r.get(7)) + 1;
+		int last = -1;
+		for (int i = 0; i < n; i++) {
+			const int k = int(r.get(7));
+			int8_t who = OWN;
+			if (k <= last || k >= fighter_look::SLOTS || !number_of(int(r.get(CAST_BITS)), who) || who == OWN) return false;
+			l.slot[k] = who;
+			last = k;
+		}
+		if (l.moves == MOVES_OWN) l.moves = MOVES_ROWS;
+	}
 	if (r.get(1)) {
 		auto rgb = [&](uint32_t &c, const std::array<uint32_t, 16> &chips, int8_t *outfit) {
 			switch (r.get(2)) {
@@ -535,6 +579,12 @@ Look normalise(const Look &in)
 		if (r != OWN && !GAME.cast[GAME.index_of(r)].moves) r = OWN;
 		any = any || r != OWN;
 	}
+	for (int k = 0; k < fighter_look::SLOTS_MAX; k++) {   // (a slot: a fighter whose moves are offered, of the slots there are)
+		int8_t &v = l.slot[k];
+		number(v);
+		if (v != OWN && (k >= fighter_look::SLOTS || !GAME.cast[GAME.index_of(v)].moves)) v = OWN;
+		any = any || v != OWN;
+	}
 	l.moves = any ? MOVES_ROWS : MOVES_OWN;
 	l.three[0] = l.three[1] = l.three[2] = OWN;
 	memset(l.group, 0, sizeof l.group);
@@ -599,9 +649,14 @@ std::string online_code(int fighter, const Look &look)
 {
 	const Look l = normalise(look);
 	if (fighter < 0 || fighter >= GAME.n || l.made()) return "";
+	// (the Moves slots stay offline for now: online, a look plays without them, as version 2 has it)
+	Look plain = l;
+	memset(plain.slot, OWN, sizeof plain.slot);
+	plain = normalise(plain);
+	if (plain.made()) return "";
 	writer w;
 	w.put(uint64_t(fighter), CAST_BITS);
-	put_fields(w, l);
+	put_fields(w, plain, 2);
 	w.put(0, int((5 - w.b.size() % 5) % 5));
 	return "C" + letters(w.b);
 }

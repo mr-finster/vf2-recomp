@@ -124,6 +124,17 @@ bool look_spec(const std::string &spec, fighter_look::Look &l)
 			for (int i = 0; i < ROWS; i++) l.row[i] = int8_t(x[i]);
 			l.moves = MOVES_ROWS;
 		}
+		else if (k == "slots") {   // slots=S:F,S:F...: slot S (fighter_slots.inc's number) given fighter F's move(s)
+			for (size_t at = 0; at < v.size();) {
+				size_t e = v.find(',', at);
+				if (e == std::string::npos) e = v.size();
+				int sl = -1, f = -1;
+				if (sscanf(v.substr(at, e - at).c_str(), "%d:%d", &sl, &f) != 2 || sl < 0 || sl >= SLOTS) return false;
+				l.slot[sl] = int8_t(f);
+				at = e + 1;
+			}
+			if (l.moves == MOVES_OWN) l.moves = MOVES_ROWS;
+		}
 		else if (k == "stance") l.stance = int8_t(atoi(v.c_str()));
 		else return false;
 	}

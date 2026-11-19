@@ -68,6 +68,16 @@ enum moves_id : uint8_t { MOVES_OWN, MOVES_ONE, MOVES_MIXED, MOVES_ROWS };
 enum row_id : uint8_t { ROW_PUNCHES, ROW_KICKS, ROW_LOW, ROW_THROWS, ROW_SPECIALS, ROW_JUMPING, ROW_GETUP, ROW_DOWN, ROWS };
 // Random fighter's move groups (a command key's buttons): P, K, P+K, P+G (empty: a throw), K+G, P+K+G, throws, the rest
 constexpr int MOVE_GROUPS = 8;
+// Customize's Moves slots: an input in a situation each, every one the playable cast has (fighter_slots.inc, made by
+// tools/scripts/vf2_slots.py from the screen's move list); a look's slot a fighter number whose move(s) for that input go
+// there, OWN the base's (its own, or none). The game's commands keep a move on its own input, so a slot takes only the
+// moves its input starts (per move: rows_dispatch's links, random_fighter.cpp)
+enum sit_id : uint8_t { SIT_STAND, SIT_CROUCH, SIT_CLOSE, SIT_AIR, SIT_RISE, SIT_DOWN, SIT_VS = 10 };   // (SIT_VS + the attack answered)
+struct slot_def { const char *keys; uint8_t sit, group; };   // (group: the row it's listed under)
+struct slot_move { uint8_t fighter, slot; uint16_t move; };
+#include "fighter_slots.inc"
+constexpr int SLOTS_MAX = 128;   // (a look's room: SLOTS grows at the end, never past this)
+static_assert(SLOTS <= SLOTS_MAX, "a look's slots");
 constexpr int HUES = 128;   // (a hue's steps: hair's, the details')
 
 struct Look {
@@ -76,6 +86,8 @@ struct Look {
 	int8_t three[3] = { OWN, OWN, OWN };   // fighter numbers (no costume): ONE three[0]'s; MIXED the three (three[2] OWN: two)
 	uint8_t group[MOVE_GROUPS] = {};        // MIXED: each move group's owner, of the three (0-2)
 	int8_t row[ROWS] = { OWN, OWN, OWN, OWN, OWN, OWN, OWN, OWN };   // ROWS: each row's fighter number (no costume), OWN the base's
+	// the slots (with ROWS): each slot's fighter number (no costume) whose move(s) for its input, OWN the rows' (the base's)
+	int8_t slot[SLOTS_MAX];
 	int8_t stance = OWN;   // a record whose basic moves (stance, walk, guards, reactions: +14): OWN the moves' first's
 	int8_t voice = OWN;    // a fighter number (no costume) whose voice: OWN the base's
 	int8_t pose = OWN;     // a fighter number (no costume) whose win poses: OWN the torso's
@@ -94,10 +106,12 @@ struct Look {
 	// the first's, built polygon by polygon at its first round's intro; never a player's)
 	bool random = false;
 
+	Look() { memset(slot, OWN, sizeof slot); }
+	bool slots_set() const { for (int8_t v : slot) if (v != OWN) return true; return false; }
 	bool operator==(const Look &o) const
 	{
 		return !memcmp(part, o.part, sizeof part) && moves == o.moves && !memcmp(three, o.three, sizeof three) &&
-		       !memcmp(group, o.group, sizeof group) && !memcmp(row, o.row, sizeof row) && stance == o.stance && voice == o.voice && pose == o.pose &&
+		       !memcmp(group, o.group, sizeof group) && !memcmp(row, o.row, sizeof row) && !memcmp(slot, o.slot, sizeof slot) && stance == o.stance && voice == o.voice && pose == o.pose &&
 		       size == o.size && fit == o.fit && outfit == o.outfit && skin == o.skin && main == o.main &&
 		       detail == o.detail && hair == o.hair && random == o.random;
 	}
@@ -115,7 +129,7 @@ inline uint32_t rgb15(uint32_t rgb)
 
 // The look in a fixed row of words (a save state's: random_host_state), its base fighter and costume first; and back
 // (false: not a look's words)
-constexpr int WORDS = 32;
+constexpr int WORDS = 48;   // (28 words, then the slots: 4 bits each, 15 OWN, 8 a word)
 inline void to_words(const Look &l, int base, int costume, uint32_t w[WORDS])
 {
 	memset(w, 0, sizeof(uint32_t) * WORDS);
@@ -136,6 +150,7 @@ inline void to_words(const Look &l, int base, int costume, uint32_t w[WORDS])
 	w[k++] = uint32_t(l.fit) | uint32_t(l.random) << 1;
 	w[k++] = uint32_t(int32_t(l.outfit)); w[k++] = l.skin; w[k++] = l.main;
 	w[k++] = uint32_t(int32_t(l.detail)); w[k++] = uint32_t(int32_t(l.hair));
+	for (int i = 0; i < SLOTS_MAX; i++) w[k + i / 8] |= uint32_t(l.slot[i] == OWN ? 15 : l.slot[i] & 15) << (4 * (i % 8));
 }
 inline bool from_words(const uint32_t w[WORDS], const game_cast &g, Look &l, int &base, int &costume)
 {
@@ -167,6 +182,11 @@ inline bool from_words(const uint32_t w[WORDS], const game_cast &g, Look &l, int
 	{ const int32_t v = sv(); if (!rec(v)) return false; o.outfit = int8_t(v); }
 	o.skin = w[k++]; o.main = w[k++];
 	o.detail = int16_t(sv()); o.hair = int16_t(sv());
+	for (int i = 0; i < SLOTS_MAX; i++) {
+		const uint32_t v = w[k + i / 8] >> (4 * (i % 8)) & 15;
+		if (v != 15 && (i >= SLOTS || !mover(int32_t(v)))) return false;
+		o.slot[i] = v == 15 ? OWN : int8_t(v);
+	}
 	if (o.moves > MOVES_ROWS || o.detail < -1 || o.detail >= HUES || o.hair < -1 || o.hair >= HUES || (o.skin && o.skin >> 24 != 1) ||
 	    (o.main && o.main >> 24 != 1) || (fl >> 2) || (gr >> (2 * MOVE_GROUPS)))
 		return false;

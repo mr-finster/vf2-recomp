@@ -34,6 +34,7 @@
 #include "model2a.h"
 #include "fighter_look.h"
 #include <algorithm>
+#include <tuple>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -417,6 +418,7 @@ public:
 		std::vector<std::pair<u16, int>> keys;   // (each command key, whose: of the three)
 		bool by_rows = false;          // (a look's moves by rows: rows_dispatch)
 		int rows[fighter_look::ROWS] = {};   // (... each row's owner, a fighter number without the costume)
+		int slot[fighter_look::SLOTS_MAX] = {};   // (... each slot's owner + 1, 0 the rows')
 		std::string name;
 		u32 place = 0;                 // (make_plan's: its place in the book, from 1)
 		int share = 0;                 // (the most of its looks one character's, in %)
@@ -449,7 +451,16 @@ public:
 	void build(int f, const plan &p, int side);   // (fighter number f made the plan's fighter, for a side)
 	// (a plan by rows: its commands' dispatch at cmds (up to end), its programs in the side's MOVES_AT place; the dispatch's end)
 	u32 rows_dispatch(const plan &p, int side, u32 cmds, u32 end);
-	u32 copy_program(u32 entry, u32 keep, std::map<u32, u32> &at, u32 &w, u32 end, const std::set<u32> &resumes);
+	// (what a link of a key's chain keeps: its rows' moves (a move in no row: everyone's), less some; or only some moves:
+	// a slot's (its own and the moves it shares nothing with cut))
+	struct keep_set {
+		u32 rows = 0;
+		bool only = false;
+		std::vector<u16> moves;   // (only: these; else cut these: the slots given to others), sorted
+		bool keeps(u16 move) const;
+		bool operator<(const keep_set &o) const { return std::tie(rows, only, moves) < std::tie(o.rows, o.only, o.moves); }
+	};
+	u32 copy_program(u32 entry, const keep_set &keep, std::map<u32, u32> &at, u32 &w, u32 end, const std::set<u32> &resumes);
 	struct cut_code { u32 clear = 0, cut = 0, check = 0, fail = 0, last = 0; };   // (a side's: the cut's routines, a failing op, the last link's way out)
 	cut_code cut_at;   // (the side rows_dispatch is making)
 	cut_code put_cut_code(u32 &w);
@@ -760,9 +771,10 @@ random_fighters::plan random_fighters::resolve(const fighter_look::Look &l, int 
 	if (l.moves == MOVES_MIXED) {
 		p.three[0] = who(l.three[0]); p.three[1] = who(l.three[1]); p.three[2] = l.three[2] == OWN ? -1 : l.three[2] % 13;
 		for (int k = 0; k < 8; k++) p.moves[k] = l.group[k] % (p.three[2] < 0 ? 2 : 3);
-	} else if (l.moves == MOVES_ROWS) {   // (the base's keys here; the dispatch made by rows)
+	} else if (l.moves == MOVES_ROWS || l.slots_set()) {   // (the base's keys here; the dispatch made by rows and slots)
 		p.by_rows = true;
-		for (int r = 0; r < ROWS; r++) p.rows[r] = who(l.row[r]);
+		for (int r = 0; r < ROWS; r++) p.rows[r] = l.moves == MOVES_ROWS ? who(l.row[r]) : l.moves == MOVES_ONE ? who(l.three[0]) : base;
+		for (int s = 0; s < SLOTS_MAX; s++) p.slot[s] = s < SLOTS && l.slot[s] != OWN && VF2.index_of(l.slot[s]) >= 0 && VF2.cast[VF2.index_of(l.slot[s])].moves ? who(l.slot[s]) + 1 : 0;
 		p.three[0] = p.three[1] = p.three[2] = base;
 	} else {
 		const int x = l.moves == MOVES_ONE ? who(l.three[0]) : base;
@@ -992,7 +1004,15 @@ const std::set<u32> &random_fighters::resumes_of(int who)
 	return out;
 }
 
-u32 random_fighters::copy_program(u32 entry, u32 keep, std::map<u32, u32> &at, u32 &w, u32 end, const std::set<u32> &resumes)
+bool random_fighters::keep_set::keeps(u16 move) const
+{
+	const bool listed = std::binary_search(moves.begin(), moves.end(), move);
+	if (only) return listed;
+	const int row = row_of_move(move);
+	return !listed && (row < 0 || (rows >> row & 1));
+}
+
+u32 random_fighters::copy_program(u32 entry, const keep_set &keep, std::map<u32, u32> &at, u32 &w, u32 end, const std::set<u32> &resumes)
 {
 	if (const auto it = at.find(entry); it != at.end()) return it->second;
 	auto op_at = [&](u32 a) -> int { return a < 0x80000 ? prog0[a] : -1; };
@@ -1044,16 +1064,14 @@ u32 random_fighters::copy_program(u32 entry, u32 keep, std::map<u32, u32> &at, u
 		u32 out = to;
 		if (resumes.count(a)) { put8(out, OP_CALL); put32(out + 1, cut_at.check); out += 5; }
 		if (op == OP_MOVE || op == OP_MOVE6) {
-			const int row = row_of_move(rd0_16(a + 1));
-			if (row >= 0 && !(keep >> row & 1)) {   // (another row's: the link cut, then failed; 14 cut, its 5 bytes the move's)
+			if (!keep.keeps(rd0_16(a + 1))) {   // (another row's: the link cut, then failed; 14 cut, its 5 bytes the move's)
 				put8(out, OP_CALL); put32(out + 1, cut_at.cut);
 				continue;
 			}
 		}
 		if (op == OP_SET_NEXT && i + 1 < order.size() && order[i + 1] == a + len) {
 			const u32 b = order[i + 1];
-			const int row = (op_at(b) == OP_MOVE || op_at(b) == OP_MOVE6) ? row_of_move(rd0_16(b + 1)) : -1;
-			if (row >= 0 && !(keep >> row & 1)) { put8(out, OP_GOTO); put32(out + 1, at[b]); continue; }
+			if ((op_at(b) == OP_MOVE || op_at(b) == OP_MOVE6) && !keep.keeps(rd0_16(b + 1))) { put8(out, OP_GOTO); put32(out + 1, at[b]); continue; }
 		}
 		if (op == OP_NATIVE) {   // (its inline code called where it is, then on)
 			put8(out, OP_CALL); put32(out + 1, (a + 5 + 3) & ~3u);
@@ -1105,25 +1123,44 @@ u32 random_fighters::rows_dispatch(const plan &p, int side, u32 cmds, u32 end)
 	using namespace fighter_look;
 	static constexpr int ORDER[ROWS] = { ROW_THROWS, ROW_DOWN, ROW_GETUP, ROW_JUMPING, ROW_SPECIALS, ROW_LOW, ROW_PUNCHES, ROW_KICKS };
 	const int base = p.base;
+	// (the slots given to others: a link each owner, first, its moves for those slots only; the rows' links then lose the
+	// moves those slots had)
+	std::map<int, std::vector<u16>> picked;   // (owner: its moves for the slots it's given)
+	std::vector<u16> given;                   // (the moves of the slots given, the rows' owners': cut from the rows' links)
+	for (int s = 0; s < SLOTS; s++) {
+		if (!p.slot[s]) continue;
+		for (const slot_move &m : SLOT_MOVES) {
+			if (m.slot != s) continue;
+			if (m.fighter == p.slot[s] - 1) picked[m.fighter].push_back(m.move);
+			else given.push_back(m.move);
+		}
+	}
+	for (auto &[who, v] : picked) std::sort(v.begin(), v.end());
+	std::sort(given.begin(), given.end());
+	// (a move given and also picked, its owner's: a slot's own move in another's: kept where picked, cut elsewhere)
 	std::vector<u16> keys;
 	auto add_keys = [&](int who) { for (const auto &[k, a] : dispatch(who)) if (std::find(keys.begin(), keys.end(), k) == keys.end()) keys.push_back(k); };
 	add_keys(base);
 	for (int r = 0; r < ROWS; r++) add_keys(p.rows[r]);
+	for (const auto &[who, v] : picked) add_keys(who);
 	auto entry_of = [&](int who, u16 k) -> u32 { for (const auto &[kk, a] : dispatch(who)) if (kk == k) return a; return 0; };
 	// the chain's links: (owner, rows kept), the rows in ORDER, those one after another of one owner as one
-	std::vector<std::pair<int, u32>> links;
+	std::vector<std::pair<int, keep_set>> links;
+	for (const auto &[who, v] : picked) { keep_set k; k.only = true; k.moves = v; links.push_back({ who, k }); }
+	const size_t first_row = links.size();
 	for (int i = 0; i < ROWS; i++) {
 		const int r = ORDER[i], who = p.rows[r];
-		if (!links.empty() && links.back().first == who) links.back().second |= 1u << r;
-		else links.push_back({ who, 1u << r });
+		if (links.size() > first_row && links.back().first == who) links.back().second.rows |= 1u << r;
+		else { keep_set k; k.rows = 1u << r; k.moves = given; links.push_back({ who, k }); }
 	}
 	bool one = true;
 	for (const auto &l : links) one = one && l.first == links[0].first;
+	one = one && picked.empty() && given.empty();
 	u32 w = MOVES_AT + MOVES_SIZE * u32(side);
 	const u32 w_end = w + MOVES_SIZE;
 	for (u32 a = w; a < w + moves_used[side & 1]; a++) put8(a, 0);   // (the side's last made: gone, so a side's bytes are its look's alone)
 	if (!one) cut_at = put_cut_code(w);
-	std::map<std::pair<int, u32>, std::map<u32, u32>> copies;
+	std::map<std::pair<int, keep_set>, std::map<u32, u32>> copies;
 	u32 d = cmds;
 	for (const u16 k : keys) {
 		if (d + 8 > end) break;
