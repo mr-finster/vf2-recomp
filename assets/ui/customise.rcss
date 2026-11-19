@@ -230,3 +230,37 @@
 	background-color: #161c38; font-size: 17dp; font-weight: 700; color: #e8ebf8; }
 .cu-mlchip.set { color: #f2d14b; border-color: #8a7a36; }
 .cu-mlchip .drop { display: inline-block; width: 9dp; height: 9dp; margin-left: 8dp; decorator: image(tri-down.png); image-color: #9aa4cf; }
+/* PROTOTYPE (docs/MOVES-UI-PROPOSAL.md in the private repo): Moves as slots, an input in a situation each; a slot open:
+   the slots in a column where the categories were, the fighter's whole move list beside it, the moves that fit lit */
+.cu-sline { height: 24dp; }
+.cu-slkeys { position: absolute; left: 8dp; top: 0; width: 132dp; height: 24dp; line-height: 24dp; font-family: "JetBrains Mono"; font-size: 13dp; color: #c8cff0; white-space: nowrap; overflow: hidden; }
+.cu-slsit { font-family: "Barlow Condensed"; font-size: 12dp; font-weight: 600; color: #7f89b8; margin-left: 6dp; }
+.cu-slname { position: absolute; left: 142dp; right: 64dp; top: 0; height: 24dp; line-height: 24dp; font-size: 15dp; font-weight: 600; color: #d8ddf5; white-space: nowrap; overflow: hidden; }
+.cu-slwho { position: absolute; right: 8dp; top: 0; height: 24dp; line-height: 24dp; font-size: 14dp; font-weight: 600; color: #7f89b8; white-space: nowrap; }
+.cu-sline.set .cu-slname, .cu-sline.set .cu-slwho { color: #f2d14b; }
+.cu-sline.empty .cu-slname, .cu-sline.empty .cu-slkeys { color: #5c6590; }
+.cu .cu-sline.selected .cu-slname { color: #ffffff; }
+.cu .cu-sline.set.selected .cu-slname { color: #f2d14b; }
+.cu .cu-sline.selected .cu-slkeys { color: #ffffff; }
+.cu-slotcol { position: absolute; left: 36dp; top: 252dp; width: 250dp; height: 352dp; border-top: 1dp #ffffff1c; }
+.cu-slotcol .cu-head { margin: 0 4dp 0 6dp; }
+.cu-sline.compact { margin-left: 0; }
+.cu-sline.compact .cu-slkeys { width: 180dp; }
+.cu-sline.open { border-left-color: #d8213a; decorator: horizontal-gradient(#d8213a50 #d8213a00); }
+.cu-sline.open .cu-slkeys { color: #ffffff; }
+.cu-panel.pick { left: 300dp; width: 300dp; }
+.cu-forkeys { font-family: "JetBrains Mono"; font-size: 19dp; color: #ffffff; margin-left: 8dp; }
+.cu-forsit { font-size: 15dp; font-weight: 600; color: #9aa4cf; margin-left: 8dp; }
+.cu-fits { display: inline-block; margin-left: 12dp; font-size: 13dp; font-weight: 700; color: #f2d14b; }
+.cu-fits.none { color: #6f79a8; }
+.cu-pline { height: 24dp; }
+.cu-pline .cu-mlkeys, .cu-pline .cu-mlname { height: 24dp; line-height: 24dp; }
+.cu-pline .cu-mlname { right: 70dp; }
+.cu-pline.nofit .cu-mlkeys, .cu-pline.nofit .cu-mlname { color: #5c6590; }
+.cu .cu-pline.nofit.selected .cu-mlname { color: #9aa4cf; }
+.cu-pline.fits .cu-mlname { color: #ffffff; }
+.cu-pline.fits .cu-mlkeys { color: #f2d14b; }
+.cu-pline.comes { decorator: horizontal-gradient(#f2d14b20 #f2d14b00); }
+.cu-ptag { position: absolute; right: 6dp; top: 4dp; height: 16dp; line-height: 16dp; padding: 0 6dp; border-radius: 8dp; font-size: 11dp; font-weight: 700; color: #f2d14b; border: 1dp #8a7a36; }
+.cu-ptag.on { color: #121628; background-color: #f2d14b; border-color: #f2d14b; }
+.cu-ptag.comes { color: #c8b76a; border-color: #00000000; }
