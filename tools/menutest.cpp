@@ -2123,6 +2123,22 @@ int main(int argc, char **argv)
 				if (!n) printf("ok   %s: no words over others\n", name.c_str());
 			}
 		const looks::Look &pai = book.profiles[0].worn(6);
+		// (R in the Moves category: the moves only, whatever Options' lock, the parts and colours as they were (the owner, 19
+		// Nov); in another category the lock's)
+		{
+			looks::Look was = pai;
+			bool kept = true;
+			for (int i = 0; i < 6; i++) {
+				key(SDL_SCANCODE_R);
+				for (int p = 0; p < fighter_look::PARTS; p++) kept = kept && pai.part[p] == was.part[p];
+				kept = kept && pai.skin == was.skin && pai.main == was.main && pai.hair == was.hair && pai.detail == was.detail && pai.fit == was.fit;
+			}
+			check(kept, "R in Moves, six times: the moves only, the look's parts and colours as they were");
+		}
+		gm.close();
+		gm.open(root());
+		customise::test_show(6, 0, 0);   // (Pai, Head)
+		gm.push(customise::page(cu));
 		key(SDL_SCANCODE_R);
 		check(!pai.made() && saves > 0, ("R: a random look for Pai, saved (" + looks::share_code(6, pai) + ")").c_str());
 		gm.close();

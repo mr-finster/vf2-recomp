@@ -461,7 +461,9 @@ menu_page page(Host &h)
 		static std::mt19937 rng{ std::random_device{}() };
 		Look &l = look();
 		const int f = fighter();
-		const int lock = profile().random_lock;   // (Options' Random changes: everything, the looks only, the moves only)
+		// (Options' Random changes: everything, the looks only, the moves only; in the Moves category the moves only, whatever
+		// the lock: anything done there changes the moves, never the look (the owner, 19 Nov: Random in Moves made Akira another)
+		const int lock = cat == C_MOVES ? 2 : profile().random_lock;
 		auto pick = [&] { return int8_t(rng() % 3 == 0 ? OWN : records()[rng() % unsigned(nrec())]); };
 		// (each place the fighter's own a third of the time, else any of the cast's records, all as likely; the arms one
 		// place, the legs one; tried again till the game takes it, 50 times, then the body their own)
