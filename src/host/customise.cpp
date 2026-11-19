@@ -11,6 +11,7 @@
 #include "online.h"
 #include "text.h"
 
+#include <cstring>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -313,8 +314,16 @@ std::vector<const row_move *> row_list(int r, int who)
 	for (const row_move &m : ROW_MOVES) if (m.fighter == who && m.row == r - MV_MOVE) v.push_back(&m);
 	return v;
 }
+// A move's published name (customise_names.inc: StrategyWiki's VF2 lists, where one entry surely fits), "" none
+#include "customise_names.inc"
+const char *known_name(const row_move &m)
+{
+	for (const move_known &k : MOVE_NAMES)
+		if (k.fighter == m.fighter && k.row == m.row && k.move == m.move && !strcmp(k.keys, m.keys)) return k.name;
+	return "";
+}
 // A move's plain name: its kind, a reversal's or a counter's with the attack it answers
-std::string move_name(const row_move &m)
+std::string move_kind_name(const row_move &m)
 {
 	static const tr::text KIND[] = { tr::CU_MK_PUNCH, tr::CU_MK_KICK, tr::CU_MK_LOW_PUNCH, tr::CU_MK_LOW_KICK, tr::CU_MK_THROW, tr::CU_MK_REVERSAL,
 	                                  tr::CU_MK_COUNTER, tr::CU_MK_SPECIAL, tr::CU_MK_DASH, tr::CU_MK_JUMP_PUNCH, tr::CU_MK_JUMP_KICK,
@@ -323,6 +332,8 @@ std::string move_name(const row_move &m)
 	                                    tr::CU_ATK_MID_KICK, tr::CU_ATK_LOW_KICK };
 	return tr::fill(KIND[m.kind], { { "attack", std::string(ATTACK[m.attack]) } });
 }
+// The list's line: its published name, else its kind
+std::string move_name(const row_move &m) { return *known_name(m) ? std::string(known_name(m)) : move_kind_name(m); }
 
 // The same in the row's own column (16 letters of the mono font at most): whole inputs only, then "…" when some are left
 // for the info bar, never one cut through
@@ -1291,11 +1302,29 @@ menu_page page(Host &h)
 			std::vector<int> groups;
 			for (int g = MV_MOVE; g < MV_POSE; g++) if (!row_list(g, mv_value(lm, f, g)).empty()) groups.push_back(g);
 			const int at = int(std::find(groups.begin(), groups.end(), listing) - groups.begin());
-			const int from = std::clamp(at - 1, 0, std::max(0, int(groups.size()) - 4));
+			// (as many as fit, four at most, the open one always whole (VF1 Recomp's 0022): each pill's width reckoned from
+			// its letters (13dp bold: a CJK or Hangul letter ~13.5dp, others ~6.2dp, padding and gap 24dp), the one before
+			// the open one first, then those after, then the rest before; the strip 340dp)
+			auto pill_w = [](const std::string &t) {
+				float w = 24;
+				for (size_t i = 0; i < t.size(); i++) {
+					const uint8_t c = uint8_t(t[i]);
+					if ((c & 0xc0) == 0x80) continue;
+					w += c >= 0xe3 ? 13.5f : 6.2f;
+				}
+				return w;
+			};
+			auto gw = [&](int k) { return pill_w(MV_NAME[groups[size_t(k)]]); };
+			const int ng = int(groups.size());
+			int from = at, to = at + 1;
+			float used = pill_w(MV_NAME[listing]);
+			if (from > 0 && used + gw(from - 1) <= 340) used += gw(--from);
+			while (to < ng && to - from < 4 && used + gw(to) <= 340) used += gw(to++);
+			while (from > 0 && to - from < 4 && used + gw(from - 1) <= 340) used += gw(--from);
 			r += "<div class=\"cu-mv\"><div class=\"cu-pills\">" + std::string(from > 0 ? "<span class=\"tri back cu-pillmore\"></span>" : "");
-			for (int k = from; k < int(groups.size()) && k < from + 4; k++)
+			for (int k = from; k < to; k++)
 				r += "<span class=\"cu-pill" + std::string(groups[size_t(k)] == listing ? " on" : "") + "\">" + E(MV_NAME[groups[size_t(k)]]) + "</span>";
-			if (from + 4 < int(groups.size())) r += "<span class=\"tri cu-pillmore\"></span>";
+			if (to < ng) r += "<span class=\"tri cu-pillmore\"></span>";
 			r += "</div><div class=\"cu-mlwho\"><span class=\"cu-mllab\">" + E(tr::CU_MV_FIGHTER) + "</span><span class=\"bigtri back\"></span><span class=\"cu-mlchip" +
 			     std::string(who != f ? " set" : "") + "\">" + E(SHORT[who]) + "<span class=\"drop\"></span></span><span class=\"bigtri\"></span></div>";
 			for (int i = list_top; i < int(ms.size()) && i < list_top + LIST_LINES; i++) {
@@ -1430,7 +1459,7 @@ menu_page page(Host &h)
 			const int i = sel - TILE - 1;
 			if (i >= 0 && i < int(ms.size())) {
 				const row_move &m = *ms[size_t(i)];
-				what = E(SHORT[who]) + " · " + E(move_name(m)) + (*m.keys ? " <span class=\"cu-keys\">" + E(m.keys) + "</span>" : std::string());
+				what = E(SHORT[who]) + " · " + E(move_name(m)) + (*known_name(m) ? " · " + E(move_kind_name(m)) : std::string()) + (*m.keys ? " <span class=\"cu-keys\">" + E(m.keys) + "</span>" : std::string());
 				if (!m.demo_ok) what += " · <span class=\"cu-guard\">" + E(tr::CU_MV_NO_DEMO) + "</span>";
 				two_lines = true;
 				where = std::to_string(i + 1) + " / " + std::to_string(ms.size());
