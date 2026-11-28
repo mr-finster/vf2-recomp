@@ -396,7 +396,7 @@ T(ROOM2_RULE_CHANGE, "Winner may change character")   // (Room settings: a rule 
 T(ROOM2_RULE_CHANGE_HELP, "On: the winner picks again at each new challenger's select. Off: the winner keeps the fighter they won with, as in the arcade. A winner playing Random still gets a new random fighter each match. It applies from the next new challenger on; a rematch between the same two plays as in the arcade.")
 T(ROOM2_RULES_OWNER_ONLY, "Only the room's creator can change its rules.")
 T(ROOM2_WATCH_FAILED, "Couldn't load the match.")
-T(ROOM2_NEEDS_UPDATE, "This room needs the latest version — please update.")
+T(ROOM2_NEEDS_UPDATE, "This room needs the latest version: please re-download it.")
 T(ROOM2_IDLE_HINT, "Esc: the room's page")
 T(ROOM2_RULE_RANDOM, "Random fighters")
 T(ROOM2_RULE_RANDOM_HELP, "On: a player's random fighter (Online > Settings > Your fighter) plays in the room. Off: everyone plays the game's own fighters, as picked at the select.")

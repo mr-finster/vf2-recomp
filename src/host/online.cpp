@@ -2572,7 +2572,12 @@ bool Online::step(uint16_t input)
 	// before the deciding KO and at the select; the two playing on (nobody READY), a rematch as ever
 	// (from the KO till the session ends: the lobby's PLAYING, then DECIDED once the other game's report is in (its own may
 	// be later: on a slow link the gap was seconds, and a mashed Start in it gave the rematch's select), then READY)
-	const bool r2_ko_hold = r2_play && r2_beaten && (r2->next_ready() || room2_moving_on() || r2->phase == "READY") && (r2->phase == "PLAYING" || r2->phase == "DECIDED" || r2->phase == "READY") &&
+	// (6b, the gate's VF2 loser_mashes: the lobby already seating the next pair (CONNECTING, this player back in the line)
+	// while this session still plays the winner's ending: the loser's Start held then too, never a rematch the arcade
+	// starts with both in after the lobby moved on)
+	const bool r2_moved_on = r2->pos != 0 || r2->phase == "CONNECTING";
+	const bool r2_ko_hold = r2_play && r2_beaten && (r2->next_ready() || room2_moving_on() || r2->phase == "READY" || r2_moved_on) &&
+	                        (r2->phase == "PLAYING" || r2->phase == "DECIDED" || r2->phase == "READY" || r2->phase == "CONNECTING") &&
 	                        !vf2net::in_select(board);
 	// (a game without the room's socket (refused, a proxy) hears the lobby only when it asks, every 4 s at the table: someone
 	// READY just before the KO isn't known yet. So the beaten player's Start, from the deciding KO but at the select,
@@ -2921,6 +2926,7 @@ namespace online_menu {
 
 // (Create room's rules list: this many rows at most shown, each this high (screen.rcss .crow); more scroll in its box)
 constexpr int CREATE_RULES_SHOWN = 6, CREATE_ROW_DP = 44;
+bool room2_start_on_leave = false;
 int test_create_extra = 0;   // (menutest: this many made-up rule rows more on Create room's form, its list past its column)
 
 namespace {
@@ -3574,7 +3580,7 @@ menu_page create_room_page(Online &o, OnlineSettings &s, game_menu &menu, std::f
 // ---- a Rooms 2 room's own page (online_room.h): the table, the line in order, this player's place; watch or not,
 // leave the line (still watching), leave the room; the creator's settings ----
 
-// The creator's: listed or not, the ready check's time, closing the room
+// The creator's: listed or not, the room's rules, closing the room
 menu_page room2_settings_page(Online &o, OnlineSettings &s, game_menu &menu, std::function<void()> changed)
 {
 	menu_page p{ tr::ROOM2_SETTINGS, "", {} };
@@ -3588,7 +3594,7 @@ menu_page room2_settings_page(Online &o, OnlineSettings &s, game_menu &menu, std
 		[&o] { return std::string(o.room2() && o.room2()->listed ? tr::ON : tr::OFF); },
 		[&o, put](int) { if (RoomMember *m = const_cast<RoomMember *>(o.room2())) { m->listed = !m->listed; put(); } } });
 	// (the room's rules as the lobby has them (as made till its first word; a lobby without them: this player's saved
-	// ones); each change the room's with that one changed, to the lobby at once (sent again if it fails); this game has no Dural, Customize nor stage select: the winner's side, random fighters and the room's size)
+	// ones); each change the room's with that one changed, to the lobby at once (sent again if it fails; one it refuses, or given up: the lobby's own shown again); this game has no Dural, Customize nor stage select: the winner's side, random fighters and the room's size)
 	struct ruled { bool side; int max; bool random; bool change; };
 	auto now = [&o, &s] {
 		const RoomMember *m = o.room2();
@@ -3655,7 +3661,7 @@ menu_page room2_page(Online &o, OnlineSettings &s, game_menu &menu, std::functio
 		} }, "r2.copy");
 	if (owner) settings = add({ tr::BUTTON_ROOM_SETTINGS, "", {}, {}, [&o, &s, &menu, changed] { menu.push(room2_settings_page(o, s, menu, changed)); } }, "r2.settings");
 	const int leave = add({ tr::BUTTON_LEAVE_ROOM, "", {}, {}, [&o, redo] { o.room2_leave(false); redo(); } }, "r2.leave");
-	p.start = ready >= 0 ? ready : join >= 0 ? join : leave;
+	p.start = room2_start_on_leave ? leave : ready >= 0 ? ready : join >= 0 ? join : leave;
 	p.on_event = [&menu](const SDL_Event &e) { return closes(menu, e); };
 	p.own_note = true;   // (a note while it's open: in the line's column, where its help is, not over the page)
 	p.by_height = true;  // (the line as long as the window's height holds: made again for a taller or shorter one)
