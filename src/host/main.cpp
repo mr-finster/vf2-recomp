@@ -3451,10 +3451,15 @@ int main(int argc, char **argv)
 	// event loop, where the renderer is at hand to place them (finger's x, y are of the window).
 	touch_controls touch;
 	bool touch_present = false;   // (a touch screen here: asked of SDL once, and a finger means one)
+	// (hotfix 6: SDL 3.4's own pretend devices aren't a screen: "pen_input" (SDL_PEN_TOUCHID, -2) on every machine, its
+	// pen's touch events on by default, and "mouse_input" (SDL_MOUSE_TOUCHID, -1) when the mouse makes touches. Counted, a
+	// desktop with a keyboard had Auto's controls over the game. By value: SDL 3.2's headers have no SDL_PEN_TOUCHID)
+	auto real_touch = [](SDL_TouchID id) { return id != SDL_TouchID(-1) && id != SDL_TouchID(-2); };
 	{
 		int n = 0;
 		SDL_TouchID *devs = SDL_GetTouchDevices(&n);
-		touch_present = n > 0;
+		for (int i = 0; devs && i < n; i++)
+			if (real_touch(devs[i])) touch_present = true;
 		SDL_free(devs);
 	}
 	auto touch_shown = [&] {
@@ -5510,6 +5515,7 @@ int main(int argc, char **argv)
 			else if (menu.handle_event(e)) continue;
 			else if (e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_FINGER_MOTION ||
 					 e.type == SDL_EVENT_FINGER_UP || e.type == SDL_EVENT_FINGER_CANCELED) {
+				if (!real_touch(e.tfinger.touchID)) continue;   // (a pen's or the mouse's, SDL's own: no touch screen, no controls)
 				touch_present = true;
 				if (touch_shown())
 					touch.finger(ren, win, e.tfinger, e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_FINGER_MOTION);
