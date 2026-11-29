@@ -957,7 +957,14 @@ void model2_renderer::prepare(polygon *poly, const rectangle &cliprect, model2_v
 	if (poly->hue >= 0 && (poly->texheader[1] & 0xff) == 0 && (renderer & 2)) {
 		const u32 hc = model2_video::hair_colour(u16(m_state.m_palram[extra.colorbase + 0x1000] & 0x7fff), poly->hue);
 		extra.pal = u16(hc);
-		if (hc >> 16) extra.luma = u16(std::min<u32>(u32(extra.luma) * (hc >> 16) / 16, 0xffff));
+		// (a dark hair's light lifted, but no texel of its luma table past 47: the colour ramps are the colour to there, the
+		// game's lumas 48-63 hold other ramps (Jeffry's black dreadlocks, lifted past them, came out purple under green))
+		if (hc >> 16) {
+			u32 top = 1;
+			for (u32 i = 0; i < 128; i++) top = std::max<u32>(top, m_state.m_lumaram[extra.lumabase + i]);
+			const u32 lifted = std::min<u32>(u32(extra.luma) * (hc >> 16) / 16, 47u * 256u / top);
+			extra.luma = u16(std::max<u32>(extra.luma, lifted));
+		}
 	}
 	// (Cheats' random fighters' build: a polygon landing (white), or on but grey (its light's grey): drawn solid)
 	if (poly->build >= 2) {
@@ -3172,6 +3179,9 @@ u32 model2_video::hair_colour(u16 pal, int hue)
 	if (dl > 0) { hh = mx == fr ? (fg - fb) / dl : mx == fg ? 2 + (fb - fr) / dl : 4 + (fr - fg) / dl; hh /= 6; if (hh < 0) hh += 1; }
 	const bool skin = hh > 0.015f && hh < 0.13f && ss > 0.15f && ss < 0.75f && vv > 0.45f;
 	if (skin) return 0;
+	// (a full red is the face's, as VF1 Recomp's lips: Wolf's war paint, 0x001b, took the hair's colour; his hair's orange
+	// red, 0x00db, is hair)
+	if (ss > 0.9f && hh < 0.02f && vv > 0.5f) return 0;
 	const bool no_lift = hue >= 1000;   // (Kage's head: his mask black, not lifted)
 	hh = float(hue % 1000) / 1000.f;
 	ss = std::max(ss, 0.6f);
@@ -3182,7 +3192,8 @@ u32 model2_video::hair_colour(u16 pal, int hue)
 	float rr = 0, gg = 0, bb = 0;
 	const int sx = int(hh * 6) % 6;
 	if (sx == 0) rr = c, gg = x; else if (sx == 1) rr = x, gg = c; else if (sx == 2) gg = c, bb = x; else if (sx == 3) gg = x, bb = c; else if (sx == 4) rr = x, bb = c; else rr = c, bb = x;
-	auto q = [](float v) { return u16(std::clamp(int(std::lround(v * 31)), 0, 31)); };
+	// (5 bits a channel, but 28-31 are the game's own ramps, not the colour's: kept to 27)
+	auto q = [](float v) { return u16(std::clamp(int(std::lround(v * 31)), 0, 27)); };
 	return u32(0x8000 | q(rr + m) | q(gg + m) << 5 | q(bb + m) << 10) | lift << 16;
 }
 
