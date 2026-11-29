@@ -809,7 +809,8 @@ std::string Online::player_extra(int p) const
 
 bool Online::look_left_out() const
 {
-	return session && ph != Phase::watching && fighter_choice.empty() && started_with.look.size() > 1 && !adapter.looks_match;
+	// (not in a Rooms 2 room whose Random and custom fighters rule is Off: no look goes there, by the room's rule)
+	return session && ph != Phase::watching && fighter_choice.empty() && started_with.look.size() > 1 && !adapter.looks_match && !room_rule_off();
 }
 
 std::string Online::player_country(int p) const
@@ -1810,7 +1811,9 @@ void Online::fighter_identity(const OnlineSettings &s)
 void Online::set_extra()
 {
 	identity.extra = adapter.random_fighters ? vf2net::fighter_extra(fighter_choice, board) : std::string();
-	if (adapter.random_fighters && (peer_looks > 0 || (peer_looks < 0 && is_host)))
+	// (a Rooms 2 room whose Random and custom fighters rule is Off: no look, by the room's rule, whatever terms the lobby
+	// gave (it strips the random fighters' flags there, so the extra's empty as a release's: the select's fighters as made))
+	if (adapter.random_fighters && !room_rule_off() && (peer_looks > 0 || (peer_looks < 0 && is_host)))
 		identity.extra = vf2net::look_extra(identity.extra, started_with.look);
 	adapter.own_extra = identity.extra;
 }
@@ -2320,6 +2323,7 @@ void Online::begin_match(const std::string &who)
 	}
 	if (adapter.looks_match) log_line("Customize's looks in this match: player 1 " + adapter.extras[0] + ", player 2 " + adapter.extras[1]);
 	else if (look_left_out()) log_line("Customize's look not in this match (the other's game doesn't know looks): this player's fighters as made");
+	else if (room_rule_off() && started_with.look.size() > 1) log_line("Customize's look not in this match (the room's Random and custom fighters rule is Off): the select's fighters as made");
 	notices.push_back({ Notice::joined, tr::line(tr::PLAYING_PRESS_START, { { "name", who } }) });
 	notices.push_back({ Notice::tip, match_said() });
 	log_line("this match: " + match_said().en());

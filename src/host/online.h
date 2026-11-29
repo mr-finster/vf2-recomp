@@ -270,6 +270,7 @@ public:
 	// (this player's look not in the match: the other's game doesn't know looks (a release's, or a match by address, or
 	// the terms an older version's); said as it begins: "Your look shows only to players with Customize")
 	bool look_left_out() const;
+	bool room_rule_off() const { return r2 && !r2->rule_random; }   // (a Rooms 2 room whose Random and custom fighters rule is Off: no look)
 	// How many watch: this match's (the host told by the lobby with each upload, the guest asking now and then), or
 	// the watched one's; -1 a match nobody can watch
 	int watchers() const;

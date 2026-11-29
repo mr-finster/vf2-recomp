@@ -102,10 +102,10 @@ std::string fighter_words(const std::string &extra, model2a &board);
 // (Adapter::begin); otherwise each side plays as a release's: player 1 from the blob (its release form), player 2
 // from their extra's (a look's as made)
 // (the lobby's flag for looks, matched exactly: the version a Customize build asks as carries "+" LOOKS_FLAG, its
-// share codes' version 2 the form it sends (the moves by rows; looks1 was version 1's, one fighter's or three mixed); a
-// flag of its own each time that form changes, so two builds that can't read each other's looks play as made, never
-// refused)
-inline constexpr const char *LOOKS_FLAG = "looks2";
+// share codes' version 2 the form it sends (the moves by rows); "looks1" from Customize's first release on (the
+// unreleased builds' looks1 and looks2 never went out); a flag of its own each time that form changes, so two builds
+// that can't read each other's looks play as made, never refused)
+inline constexpr const char *LOOKS_FLAG = "looks1";
 inline const std::string LOOKS_TAG = std::string("+") + LOOKS_FLAG;
 inline bool look_form(const std::string &extra) { return !extra.empty() && extra[0] == 'C'; }
 std::string release_form(const std::string &extra);                                   // ("C=R" "R", "C..." "", others as they are)
