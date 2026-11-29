@@ -1,6 +1,6 @@
 /* Game > Customise's screen (src/host/customise.cpp): VF4 Recomp's, the same file, with VF1's few additions (the body's
    tabs in the panel's head, a guarded part's reason, five rows of colours) and VF2's at its end (the footer's shade, the
-   camera's hints on a backing, the colour rows' chips). In dp as screen.rcss: a 1280 x
+   colour rows' chips). In dp as screen.rcss: a 1280 x
    720 window is the mock's pixels.
    The fighter fills the window (the host draws it first, under this: Skyrim's character screen), framed in #picture,
    the open space on the right; the fighter's look over the left on a dark, partly clear shade that fades out. Open:
@@ -18,8 +18,8 @@
             display: flex; align-items: center; gap: 8dp; }
 .cu-stage .cu-label { width: auto; color: #aab3dc; }
 .cu-tab.stage { font-style: normal; font-size: 17dp; color: #e8ebf8; }
-.cu-camhints { position: absolute; right: 28dp; bottom: 52dp; height: 36dp; padding: 0 14dp; display: flex; justify-content: flex-end;
-	align-items: center; gap: 22dp; font-size: 16dp; font-weight: 500; color: #e8ebf8; border-radius: 18dp; background-color: #070b1cc8; }
+.cu-camhints { position: absolute; left: 640dp; right: 0; bottom: 48dp; height: 44dp; padding-right: 28dp; display: flex; justify-content: flex-end;
+	align-items: center; gap: 22dp; font-size: 16dp; font-weight: 500; color: #d8ddf5; }
 .cu-wait { position: absolute; left: 0; right: 0; top: 330dp; text-align: center; font-size: 22dp; font-weight: 500; color: #aeb7e0; }
 .cu .key { min-width: 24dp; height: 24dp; line-height: 24dp; padding: 0 7dp; border-radius: 6dp; font-size: 14dp; background-color: #d8ddf5e0; }
 
@@ -175,8 +175,8 @@
 
 /* VF2's: the panel's fade and the footer's shade (150dp, clear to nearly the panel's dark, so the camera's hints and
    the help read over a bright floor) drawn by the host under this with the picture (main.cpp's cu.picture: SDL's
-   software renderer drew neither as an image or a gradient here); the camera's hints on a backing of
-   their own; the colours' rows: as made, 16 chips and Custom (18), the costume colours' as made and 21 sets (22) */
+   software renderer drew neither as an image or a gradient here); the camera's hints as VF4's (no backing: the
+   footer's shade under them); the colours' rows: as made, 16 chips and Custom (18), the costume colours' as made and 21 sets (22) */
 .cu-item.fitrow .cu-inum { color: #7f89b8; }
 
 /* VF2's moves (VF1 Recomp's one list): the preset in the panel's head (turned with Left / Right), then the moveset, a

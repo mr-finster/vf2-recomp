@@ -1516,6 +1516,36 @@ menu_page page(Host &h)
 			else if (is_on(cat, t)) what += " <span class=\"cu-onword\">" + E(tr::CU_ON) + "</span>";
 			else what += " <span class=\"cu-trying\">" + E(tr::CU_TRYING) + "</span>";
 		}
+		else if (sel >= CAT && sel < CAT + CATS) {
+			// (a category: what of it is worn, counted as its column counts: the head worn out of the records; the body's
+			// places, the colours or the moves' rows not the fighter's own out of how many there are)
+			const int c = sel - CAT;
+			what = E(CAT_NAME[c]);
+			auto of = [](int n, int all) { return std::to_string(n) + " / " + std::to_string(all); };
+			auto row_of = [](int8_t rec) { const auto &rs = records(); const auto it = std::find(rs.begin(), rs.end(), int(rec)); return rec == OWN || it == rs.end() ? 0 : int(it - rs.begin()) + 1; };
+			if (c == C_HEAD) {
+				const int t = row_of(l.part[HEAD]);
+				what += " · " + (t == 0 ? E(row_name(c, t)) : two(t) + "  " + E(row_name(c, t))) + " <span class=\"cu-onword\">" + E(tr::CU_ON) + "</span>";
+				where = of(t, nrec());
+			} else if (is_body(c)) {
+				const std::vector<int> &all = PLACES[c == C_LOWER][0];
+				int set = 0;
+				for (int p : all) set += l.part[size_t(p)] != OWN;
+				const int8_t first = l.part[size_t(all[0])];
+				if (set == int(all.size()) && std::all_of(all.begin(), all.end(), [&](int p) { return l.part[size_t(p)] == first; }))
+					what += " · " + two(row_of(first)) + "  " + E(row_name(c, row_of(first)));
+				else if (!set) what += " · " + E(row_name(c, 0));
+				where = of(set, int(all.size()));
+			} else if (c == C_COLOURS) {
+				const int set = (l.skin != 0) + (l.main != 0) + (l.outfit != OWN) + (l.detail >= 0) + (l.hair >= 0);
+				where = of(set, COLOUR_ROWS);
+			} else {
+				int set = 0;
+				for (int r = 0; r < MV_ROWS; r++) set += mv_value(l, f, r) != f;
+				what += " · " + E(preset_words(l, f));
+				where = of(set, MV_ROWS);
+			}
+		}
 		else if (sel >= TAB && sel < TAB + TABS && has_tabs(cat))
 			what = E(CAT_NAME[cat]) + " · " + E(TAB_NAME[ti][sel - TAB]);
 		else if (sel == TYPE_A || sel == TYPE_B)
