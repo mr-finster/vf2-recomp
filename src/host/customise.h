@@ -17,6 +17,16 @@
 
 namespace customise {
 
+// The picture's own camera distance (VF4's units, as look_preview's pilot scales them): nearer than this, the 3D camera
+// stays here and the picture's enlarged instead, so a close view keeps the head and the shoes there to be seen; from
+// this far there's room over the tallest head for the head views to put every fighter's eyes at one height (VF4
+// Recomp's 3.6)
+inline constexpr float PICTURE_AT = 3.6f;
+// The point the preview's camera puts at the box's middle: a fighter's middle, this far over their lowest model (their
+// ankles: look_preview's pilot's LOOK_UP), and the view's height: VF4's 45 degrees, tan 22.5 either side (the pilot's
+// distance scaled to VF2's own view's so)
+inline constexpr float MIDDLE = 0.58f, HALF_VIEW = 0.41421356f;
+
 struct Host
 {
 	game_menu &menu;
@@ -25,7 +35,11 @@ struct Host
 	std::function<void(int fighter, int costume, const looks::Look &look)> show;   // what the picture's to show
 	std::function<int()> status;                                  // the picture: 0 none yet, 1 loading, 2 showing, 3 none to be had
 	std::function<void(SDL_Renderer *, const SDL_FRect &)> picture;
-	std::function<void(float yaw, float distance, float height)> camera;   // the picture's camera (customise_preview.h)
+	// the picture's camera (customise_preview.h): nearer than PICTURE_AT the 3D camera stays there and the picture's
+	// enlarged PICTURE_AT / distance; height: the point of the picture at the box's middle, 0 its top, 1 its foot
+	std::function<void(float yaw, float distance, float height)> camera;
+	std::function<float()> shown;    // the part of the picture's height the box shows, unenlarged
+	std::function<float()> middle;   // where the fighter's middle (MIDDLE over their ankles) is in the picture, 0 its top, 1 its foot
 	// The picture demonstrating a moves row (look_preview::demo's script, the look shown doing it over and over; opponent:
 	// the other fighter drawn, for throws and the floor's), "" the showroom again
 	std::function<void(const std::string &script, bool opponent)> demo;

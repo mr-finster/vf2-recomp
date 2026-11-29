@@ -3811,7 +3811,8 @@ int main(int argc, char **argv)
 	int preview_w = 0, preview_h = 0, preview_said = -1;
 	uint64_t preview_seq = 0, preview_drawn = 0;
 	std::vector<uint32_t> preview_px;
-	float preview_zoom = 1, preview_pan = 0;
+	float preview_zoom = 1, preview_mid = 0.5f;
+	float preview_shown = 1, preview_middle = 0.5f;   // (Customize's: the part of the picture the box shows, the fighter's middle in it)
 	auto start_preview = [&] {
 		if (preview || getenv("VF2_TEST_NO_PREVIEW")) return;   // (tests: the screen without its picture)
 		preview = std::make_unique<customise_preview::Preview>();
@@ -3825,11 +3826,15 @@ int main(int argc, char **argv)
 	};
 	cu.show = [&](int f, int c, const looks::Look &l) { if (preview) preview->want(f, c, l); };
 	cu.demo = [&](const std::string &script, bool opponent) { if (preview) preview->demo(script, opponent); };
-	cu.camera = [&](float yaw, float d, float h) {   // (nearer than 1.6: the picture enlarged instead, moved up or down by the height: VF4's)
-		preview_zoom = d < 1.6f ? 1.6f / d : 1;
-		preview_pan = h;
-		if (preview) preview->camera(yaw, std::max(d, 1.6f), 0);
+	// (nearer than PICTURE_AT the 3D camera stays there and the picture's enlarged instead, the height the point of it at
+	// the box's middle (0 its top, 1 its foot), so the head and the shoes are always there to be seen: VF4 Recomp's)
+	cu.camera = [&](float yaw, float d, float h) {
+		preview_zoom = d < customise::PICTURE_AT ? customise::PICTURE_AT / d : 1;
+		preview_mid = h;
+		if (preview) preview->camera(yaw, std::max(d, customise::PICTURE_AT), 0);
 	};
+	cu.shown = [&] { return preview_shown; };
+	cu.middle = [&] { return preview_middle; };
 	cu.status = [&] {
 		if (!preview) return 3;
 		switch (preview->state()) {
@@ -3857,8 +3862,8 @@ int main(int argc, char **argv)
 		SDL_RenderGeometry(r, nullptr, v.data(), int(v.size()), idx.data(), int(idx.size()));
 	};
 	// The picture fills the window (it's made in the window's shape), the fighter's middle drawn at the #picture box's
-	// (the preview's across: its camera moved so); nearer than 1.6 it's enlarged round that place, moved up or down by
-	// the height, never leaving a gap at an edge
+	// (the preview's across: its camera moved so); nearer than PICTURE_AT it's enlarged, the point of it the height names
+	// at the box's middle, never leaving a gap at an edge
 	cu.picture = [&, draw_spinner](SDL_Renderer *r, const SDL_FRect &box) {
 		preview_drawn = SDL_GetTicks();
 		if (const int st = cu.status(); st != preview_said) {   // (its words: made again)
@@ -3880,7 +3885,9 @@ int main(int argc, char **argv)
 		if (ow > 0 && oh > 0) {
 			const int scale = getenv("VF2_PREVIEW_SCALE") ? std::clamp(atoi(getenv("VF2_PREVIEW_SCALE")), 1, 6) : 2;
 			preview->shape(std::clamp(float(ow) / float(oh), 4.0f / 3, 21.0f / 9), scale);
-			preview->across(std::clamp((fx - whole.w / 2) / (whole.w / 2), -0.9f, 0.9f), std::clamp((whole.h / 2 - fy) / (whole.h / 2), -0.9f, 0.9f));
+			const float ay = std::clamp((whole.h / 2 - fy) / (whole.h / 2), -0.9f, 0.9f);
+			preview->across(std::clamp((fx - whole.w / 2) / (whole.w / 2), -0.9f, 0.9f), ay);
+			preview_shown = box.h / whole.h, preview_middle = (1 - ay) / 2;   // (Customize's views: the box's share of the picture, the fighter's middle in it)
 		}
 		int w = 0, h = 0;
 		if (preview->picture(preview_px, w, h, preview_seq)) {
@@ -3903,7 +3910,15 @@ int main(int argc, char **argv)
 			return;
 		}
 		const float z = preview_zoom, dw = whole.w * z, dh = whole.h * z;
-		float dx = fx - fx * z, dy = fy - fy * z + preview_pan * (dh - whole.h) / 2;
+		float dx = fx - fx * z, dy = fy - preview_mid * dh;
+		if (static const bool tl = getenv("VF2_TEST_LOG") != nullptr; tl) {   // (tests: Customize's views as drawn)
+			static float said = -1, said_z = -1;
+			if (said != preview_mid || said_z != preview_zoom) {
+				said = preview_mid, said_z = preview_zoom;
+				fprintf(stderr, "(test) picture: box %.0f,%.0f %.0fx%.0f zoom %.2f mid %.3f shown %.3f middle %.3f dh %.0f dy %.0f\n", box.x, box.y, box.w, box.h,
+				        preview_zoom, preview_mid, preview_shown, preview_middle, dh, std::clamp(dy, whole.h - dh, 0.0f));
+			}
+		}
 		dx = std::clamp(dx, whole.w - dw, 0.0f);
 		dy = std::clamp(dy, whole.h - dh, 0.0f);
 		const SDL_FRect dst{ dx, dy, dw, dh };
@@ -3949,7 +3964,6 @@ int main(int argc, char **argv)
 		menu.push(customise::page(cu));
 	};
 	auto game_page = [&] {
-		if (!g_match_board) start_preview();   // (its boot under way, so it's ready, or nearly, by the time Customize opens)
 		menu_page p{ tr::P_GAME, "", {} };
 		p.items.push_back({ tr::G_LANGUAGE, tr::G_LANGUAGE_HELP,
 			[&] {
@@ -3964,7 +3978,6 @@ int main(int argc, char **argv)
 				apply_play_style();
 				reset_game();   // (boot gives the coin setting to the style now in use)
 			} });
-		p.items.push_back({ tr::G_CUSTOMISE, tr::G_CUSTOMISE_HELP, {}, {}, [&] { open_customise(); } });
 		for (int pl = 0; pl < 2; pl++)   // (whose saved looks each player wears)
 			p.items.push_back({ pl ? tr::G_LOOKS_P2 : tr::G_LOOKS_P1, tr::G_LOOKS_HELP,
 				[&, pl] { return look_book.profiles[size_t(look_book.player[size_t(pl)])].name; },
@@ -4764,6 +4777,10 @@ int main(int argc, char **argv)
 		p.items.push_back({ tr::P_DISPLAY, tr::M_DISPLAY_HELP, {}, {}, [&] { menu.push(display_page()); } });
 		p.items.push_back({ tr::P_SOUND, tr::M_SOUND_HELP, {}, {}, [&] { menu.push(sound_page()); } });
 		p.items.push_back({ tr::P_GAME, tr::M_GAME_HELP, {}, {}, [&] { menu.push(game_page()); } });
+		// (Customize a row of its own after Game, VF4 Recomp's; its fighter booted unseen while the menu's open, offline,
+		// so it's ready, or nearly, when it's chosen)
+		if (online.phase() == Online::Phase::off && !g_match_board) start_preview();
+		p.items.push_back({ tr::G_CUSTOMISE, tr::G_CUSTOMISE_HELP, {}, {}, [&] { open_customise(); } });
 		p.items.push_back({ tr::M_ARCADE, tr::M_ARCADE_HELP, {}, {}, [&] { menu.push(arcade_page()); } });
 		online_at = int(p.items.size());
 		p.items.push_back({ tr::P_ONLINE, tr::M_ONLINE_HELP, {}, {}, [&] { menu.push(online_page()); } });
@@ -5659,8 +5676,7 @@ int main(int argc, char **argv)
 			if (const char *q = strchr(tc, ':')) sscanf(q + 1, "%d:%d:%d:%d", &f, &c, &t, &k);
 			customise::test_show(f, c, t, k);
 			if (!menu.is_open()) open_menu();
-			menu.push(game_page());
-			open_customise();
+			open_customise();   // (from the main page, its row after Game)
 		}
 		if (static const char *tk = getenv("VF2_TEST_KEYS"); tk)
 			for (std::string all = std::string(tk) + ","; !all.empty(); all.erase(0, all.find(',') + 1)) {
@@ -5783,9 +5799,11 @@ int main(int argc, char **argv)
 				// a page up at a time, like Esc (and the on-screen controls' Menu button opens it)
 				if (menu.is_open()) menu.pop(); else open_menu();
 			}
-			// (F11 and Alt+Enter with the menu open too, unless it's waiting for a key: Alt+Enter was its Enter)
+			// (F11 and Alt+Enter with the menu open too, unless it's waiting for a key: Alt+Enter was its Enter; and F, as VF4
+			// Recomp's, Customize's screen too, unless a name or a colour's being typed)
 			else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && menu.is_open() && !menu.capturing()
-					 && (e.key.scancode == SDL_SCANCODE_F11 || (e.key.scancode == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT))))
+					 && (e.key.scancode == SDL_SCANCODE_F11 || (e.key.scancode == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT))
+					     || (e.key.scancode == SDL_SCANCODE_F && !(e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) && !menu.typing())))
 				set_fullscreen(!is_fullscreen());
 			else if (menu.handle_event(e)) continue;
 			else if (e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_FINGER_MOTION ||
