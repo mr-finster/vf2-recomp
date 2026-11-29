@@ -362,10 +362,15 @@ Open the menu (Esc, or View / Select on a controller) and choose **Online**. The
 - **Match found chime** (Online > Settings): On (the default) plays a chime when an online match is found, and the game's window flashes in the taskbar or the Dock if it isn't the one in front, so you can wait for an opponent in another window.
 - **Your fighter** (Online > Settings): Normal (you pick at the select), Random (a new [random fighter](#random-fighters) at every select) or Seed (one random fighter by its name), in any match, whichever side you're on. Your opponent sees it as the match starts. It doesn't split players: you meet everyone (against an older version on Normal, the match plays Normal fighters), v0.1.16 included. It can't change while hosting, joining or playing.
 
-**HOST / JOIN: play a friend**
-1. One player picks **HOST**. It shows a 6-letter room code like `FR7-W25`. **Copy code** puts it on the clipboard: send it to your friend.
-2. The other picks **JOIN** and types or pastes the code. It joins by itself at the 6th letter, and the steps on screen show how far it's got.
-3. Once you're both in, the game starts at its title screen: both press Start.
+**ROOMS: play friends, the winner stays on**
+1. One player picks **Create room**: a name, **Listed in Rooms** (On: anyone can see it in the Rooms list and join; Off: only players with its code) and the room's rules (it starts with the ones you used last). The room's page shows its code, like `FR7-W25`: **Copy code** puts it on the clipboard, send it to your friends.
+2. The others pick **Enter code** and type or paste it (it joins by itself at the 6th letter), or **JOIN** on the room's row in the Rooms list.
+3. The first one in plays the room's creator at once. Everyone after waits in **the line**: **WATCH** on the room's page shows the match on. The room's page (Online, while you're in the room) shows the table, the winner's wins in a row, the room's rules and the line in order, the same for everyone, with READY or AWAY by each name. Alone in the room, it says Waiting for a challenger.
+- **The winner stays on**, their wins in a row shown over their energy bar ("2 WINS"); the winner's ending (KO, replay, win pose) plays out, then the loser goes to the back of the line. While a match is on, the next one sees **YOU PLAY AFTER THIS MATCH**; when it ends, **GET READY** counts 3 and seats them by itself. **READY NOW** sits down at once; **SKIP THIS TURN** (the menu) lets this turn go to the next one, keeping your place (AWAY). Two who couldn't connect twice in a row aren't seated together again for a few minutes.
+- **READY: ON / OFF** on the room's page: Off (AWAY) keeps your place while the others play; On again and you play next. If nobody in the line is READY, the two at the table play on (the loser presses Start for a rematch).
+- **LEAVE LINE** keeps you in the room, watching; **JOIN THE LINE** puts you back at the end. **LEAVE ROOM** leaves it: the room carries on without you, its creator too. The creator has **ROOM SETTINGS**: Listed in Rooms, Winner may change side, Winner may change character, Random fighters, Players in the room, and **Close the room**. A change counts from the next pair seated.
+- **Rooms hold on.** If the online service restarts, the room and everyone's place in it are still there a moment later. If your game crashes, start it again within 30 seconds and enter the same code: you get your place back.
+- A room needs v0.1.24 or later on both sides: a friend on an older version who's given its code is told to get the newest. **RANDOM** (Quick match) plays everyone.
 
 On a controller, the code and name screens show letters to pick with A (X deletes, Y pastes). On a keyboard, just type.
 
