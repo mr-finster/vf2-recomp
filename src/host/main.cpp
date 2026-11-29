@@ -1473,7 +1473,7 @@ int main(int argc, char **argv)
 		if (freopen((data + "/log.txt").c_str(), "w", stderr)) setvbuf(stderr, nullptr, _IONBF, 0);
 	}
 	sysinfo::tune();
-	fprintf(stderr, "Virtua Fighter 2 Recomp %s (%s) (%s, online %s) on %s\n", VF2_VERSION, BUILD_MARK, VF2_DATE, vf2net::online_version(VF2_VERSION).c_str(), sysinfo::describe().c_str());
+	fprintf(stderr, "Virtua Fighter 2 Recomp %s%s%s%s (%s, online %s) on %s\n", VF2_VERSION, *BUILD_MARK ? " (" : "", BUILD_MARK, *BUILD_MARK ? ")" : "", VF2_DATE, vf2net::online_version(VF2_VERSION).c_str(), sysinfo::describe().c_str());
 	if (portable) fprintf(stderr, "portable (%s): everything in %s\n", portable, data.c_str());
 	else if (home.find("/AppTranslocation/") != std::string::npos)   // (macOS runs a downloaded app from a hidden copy until it's moved)
 		fprintf(stderr, "run from macOS's hidden copy of the app (App Translocation): a portable.txt beside it isn't seen until the app is moved with the Finder\n");
@@ -3162,7 +3162,7 @@ int main(int argc, char **argv)
 	};
 	if (!menu.init(win, ren, find_assets(data)))
 		fprintf(stderr, "menu: couldn't load assets/ui (the game runs without it)\n");
-	menu.set_footer(std::string("Virtua Fighter 2 Recomp ") + VF2_VERSION + " (" + BUILD_MARK + ")" + (*VF2_DATE ? std::string(" · ") + VF2_DATE : ""));
+	menu.set_footer(std::string("Virtua Fighter 2 Recomp ") + VF2_VERSION + (*BUILD_MARK ? std::string(" (") + BUILD_MARK + ")" : std::string()) + (*VF2_DATE ? std::string(" · ") + VF2_DATE : ""));
 	// The render state in use, to the log: at the start, at each change of scale, shape or
 	// antialiasing (the player's or the governor's), each step the governor takes, and as the menu
 	// closes (a fresh start and a run after a change can be told apart from the log alone)
