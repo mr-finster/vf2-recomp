@@ -2,6 +2,7 @@
 #include "customise_preview.h"
 #include "look_preview.h"
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -22,7 +23,9 @@ struct Preview::Impl
 	int fighter = 0, costume = 0, stage = 0;
 	looks::Look look;
 	float yaw = look_preview::YAW, distance = look_preview::DISTANCE, height = 0, ax = 0, ay = 0, aspect = 16.0f / 9;
-	int scale = 2;
+	float zoom = 1, zx = 0.5f, zy = 0.5f;
+	int scale = 2, average = 1;
+	bool edge_aa = false, backdrop_filter = false;
 	bool shape_new = true;
 	std::string demo;
 	bool demo_opponent = false;
@@ -87,18 +90,26 @@ void Preview::across(float x, float y)
 	d->ax = x, d->ay = y;
 }
 
-void Preview::shape(float aspect, int scale)
+void Preview::shape(float aspect, int scale, int average, bool edge_aa, bool backdrop_filter)
 {
 	std::lock_guard<std::mutex> lk(d->mx);
-	if (aspect == d->aspect && scale == d->scale) return;
-	d->aspect = aspect, d->scale = scale, d->shape_new = true;
+	scale = std::clamp(scale, 1, 8), average = std::clamp(average, 1, 8 / scale);
+	if (aspect == d->aspect && scale == d->scale && average == d->average && edge_aa == d->edge_aa && backdrop_filter == d->backdrop_filter) return;
+	d->aspect = aspect, d->scale = scale, d->average = average, d->edge_aa = edge_aa, d->backdrop_filter = backdrop_filter, d->shape_new = true;
+}
+
+void Preview::zoom(float z, float x, float y)
+{
+	std::lock_guard<std::mutex> lk(d->mx);
+	d->zoom = std::max(z, 1.0f), d->zx = x, d->zy = y;
 }
 
 bool Preview::picture(std::vector<uint32_t> &px, int &w, int &h, uint64_t &seq)
 {
 	std::lock_guard<std::mutex> lk(d->mx);
 	if (d->seq == seq || d->px.empty()) return false;
-	px = d->px;
+	px.swap(d->px);   // (handed over, not copied: the next picture is made anew)
+	d->px.clear();
 	w = d->w, h = d->h, seq = d->seq;
 	return true;
 }
@@ -141,11 +152,27 @@ void Preview::run()
 	auto pv = std::make_unique<look_preview>(romset::result(*d->roms));
 	if (!pv->ok()) { state_ = State::failed; return; }
 	pv->stop_if([this] { std::lock_guard<std::mutex> lk(d->mx); return d->quit; });   // (its boot and replays end at once when asked to quit)
+	int average = 1;   // (antialiasing 2x, 3x: the picture drawn that much larger, averaged down here as the match's is)
+	std::vector<uint32_t> made;
 	auto publish = [&](const bitmap_rgb32 &b) {
+		const int a = average, w = b.width() / a, h = b.height() / a;
+		made.resize(size_t(w) * size_t(h));
+		if (a == 1)
+			for (size_t i = 0; i < made.size(); i++) made[i] = b.data()[i] & 0x00ffffff;
+		else
+			for (int y = 0; y < h; y++)
+				for (int x = 0; x < w; x++) {
+					uint32_t r = 0, g = 0, bl = 0;
+					for (int j = 0; j < a; j++) {
+						const uint32_t *s = &b.pix(y * a + j, x * a);
+						for (int i = 0; i < a; i++) r += s[i] >> 16 & 255, g += s[i] >> 8 & 255, bl += s[i] & 255;
+					}
+					const uint32_t n = uint32_t(a * a);
+					made[size_t(y) * size_t(w) + size_t(x)] = (r + n / 2) / n << 16 | (g + n / 2) / n << 8 | (bl + n / 2) / n;
+				}
 		std::lock_guard<std::mutex> lk(d->mx);
-		d->w = b.width(), d->h = b.height();
-		d->px.assign(b.data(), b.data() + size_t(d->w) * size_t(d->h));
-		for (uint32_t &p : d->px) p &= 0x00ffffff;
+		d->w = w, d->h = h;
+		d->px.swap(made);
 		d->seq++;
 	};
 	bool started = false;
@@ -154,8 +181,9 @@ void Preview::run()
 		uint64_t g;
 		int f, c, st;
 		looks::Look l;
-		float yaw, dist, height, ax, ay, aspect;
-		int scale;
+		float yaw, dist, height, ax, ay, aspect, zoom, zx, zy;
+		int scale, avg;
+		bool edge_aa, bd_filter;
 		uint64_t shown;
 		bool reshape, demo_opponent;
 		std::string demo;
@@ -166,14 +194,20 @@ void Preview::run()
 			g = d->gen, f = d->fighter, c = d->costume, st = d->stage, l = d->look;
 			yaw = d->yaw, dist = d->distance, height = d->height, ax = d->ax, ay = d->ay;
 			aspect = d->aspect, scale = d->scale, shown = d->shown;
+			avg = d->average, edge_aa = d->edge_aa, bd_filter = d->backdrop_filter;
+			zoom = d->zoom, zx = d->zx, zy = d->zy;
 			reshape = d->shape_new;
 			d->shape_new = false;
 			demo = d->demo, demo_opponent = d->demo_opponent;
 		}
-		if (reshape) {   // (the window's shape: the board's widescreen; its scale)
+		if (reshape) {   // (the window's shape: the board's widescreen; the match's render settings)
 			pv->board().set_aspect(aspect);
-			pv->board().set_render_scale(scale);
+			pv->board().set_render_scale(scale * avg);
+			pv->board().set_edge_aa(edge_aa);
+			pv->board().set_backdrop_filter(bd_filter);
+			average = avg;
 		}
+		pv->board().set_view_zoom(zoom, zx * float(pv->board().width()), zy * float(model2a::HEIGHT));
 		pv->camera(yaw, dist, height);
 		pv->across(ax, ay);
 		pv->set_stage(st);

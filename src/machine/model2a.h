@@ -418,6 +418,11 @@ public:
 	// camera sweep, stage 5, cut short); random fighters' path on
 	// with nothing else (apply_random_fighters, then reset)
 	void set_preview(int hide_side, bool hold_ready);
+	// The picture's own zoom (Customize's preview: its close views drawn sharp, not a picture enlarged): the 3D projected
+	// z times larger about the point (x, y) of the picture (arcade pixels, its left and top 0), the backdrop and the 2D
+	// enlarged as much about it, the textures' levels as from z times nearer. 1: as ever. Drawing only
+	void set_view_zoom(float z, float x, float y);
+	float view_zoom() const { return m_view_zoom; }
 	// A look worn now by player pl: their carrier made from it (the match's path) and their block given what the game's
 	// loader gives it from the record (parts, skeleton, basic moves, hands' poses, colour entry, texture set), its
 	// textures and colours asked for again (the select's way). The preview's (a fight's board as it goes: a change of
@@ -734,6 +739,10 @@ private:
 	std::vector<std::pair<u32, std::vector<u8>>> m_free_play_text;   // the data hide_free_play_text replaced
 	std::vector<std::vector<std::pair<uint32_t, uint32_t>>> m_aa_changes;   // each band's blends (pixel, colour)
 	u32 below_3d(int X, int Y, bool smooth, u32 pen0, int bdx, int bdy) const;
+	u32 below_3d_at(int X, int Y, bool smooth, u32 pen0, int bdx, int bdy) const;   // (unzoomed)
+	float m_view_zoom = 1, m_view_at[2] = { 0, 0 };   // (set_view_zoom)
+	void view_unzoom(int X, int Y, int &x, int &y) const;   // (a pixel of the render scale's to the one the zoom enlarged there)
+	void compose_zoomed(u32 *out, size_t stride, const bitmap_rgb32 *layer3d, int x0, int x1, bool smooth, u32 pen0, int bdx, int bdy);
 	void edge_smooth(u32 *px, size_t stride, const bitmap_rgb32 *layer3d, int x0, int x1, int r0, int r1, bool smooth, u32 pen0, int bdx, int bdy);
 	// smooth motion: the backdrop's scroll each frame, and how far to move it for a moment
 	struct scroll_sample { int64_t frame = -1; u16 h = 0, v = 0; };

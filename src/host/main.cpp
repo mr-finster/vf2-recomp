@@ -3813,13 +3813,19 @@ int main(int argc, char **argv)
 	std::vector<uint32_t> preview_px;
 	float preview_zoom = 1, preview_mid = 0.5f;
 	float preview_shown = 1, preview_middle = 0.5f;   // (Customize's: the part of the picture the box shows, the fighter's middle in it)
+	// (the preview's picture drawn with the match's own render settings, as in use now: the render scale, antialiasing
+	// (drawn larger and averaged down), Low's edges, the background filter; VF2_PREVIEW_SCALE a scale of its own (tests))
+	auto preview_shape = [&](float aspect) {
+		const int fixed = getenv("VF2_PREVIEW_SCALE") ? std::clamp(atoi(getenv("VF2_PREVIEW_SCALE")), 1, 6) : 0;
+		const int avg = fixed ? 1 : aa_now(), sc = fixed ? fixed : std::max(1, m.render_scale() / avg);
+		preview->shape(aspect, sc, avg, !fixed && m.edge_aa(), m.backdrop_filter());
+	};
 	auto start_preview = [&] {
 		if (preview || getenv("VF2_TEST_NO_PREVIEW")) return;   // (tests: the screen without its picture)
 		preview = std::make_unique<customise_preview::Preview>();
 		int ww = 0, wh = 0;
 		SDL_GetWindowSizeInPixels(win, &ww, &wh);
-		const int scale = getenv("VF2_PREVIEW_SCALE") ? std::clamp(atoi(getenv("VF2_PREVIEW_SCALE")), 1, 6) : 2;
-		preview->shape(ww > 0 && wh > 0 ? std::clamp(float(ww) / float(wh), 4.0f / 3, 21.0f / 9) : 16.0f / 9, scale);
+		preview_shape(ww > 0 && wh > 0 ? std::clamp(float(ww) / float(wh), 4.0f / 3, 21.0f / 9) : 16.0f / 9);
 		preview->stage(cfg.customize_stage);
 		preview->open(sound_roms);   // (the game's own set, however the player gave it: never a zip path, the player's own game has none)
 		preview->hold(true);
@@ -3883,8 +3889,7 @@ int main(int argc, char **argv)
 		const SDL_FRect whole{ 0, 0, float(ow), float(oh) };
 		const float fx = box.x + box.w / 2, fy = box.y + box.h / 2;   // (where the fighter's shown)
 		if (ow > 0 && oh > 0) {
-			const int scale = getenv("VF2_PREVIEW_SCALE") ? std::clamp(atoi(getenv("VF2_PREVIEW_SCALE")), 1, 6) : 2;
-			preview->shape(std::clamp(float(ow) / float(oh), 4.0f / 3, 21.0f / 9), scale);
+			preview_shape(std::clamp(float(ow) / float(oh), 4.0f / 3, 21.0f / 9));
 			const float ay = std::clamp((whole.h / 2 - fy) / (whole.h / 2), -0.9f, 0.9f);
 			preview->across(std::clamp((fx - whole.w / 2) / (whole.w / 2), -0.9f, 0.9f), ay);
 			preview_shown = box.h / whole.h, preview_middle = (1 - ay) / 2;   // (Customize's views: the box's share of the picture, the fighter's middle in it)
@@ -3909,6 +3914,9 @@ int main(int argc, char **argv)
 			if (st < 2) draw_spinner(r, fx, box.y + box.h * 0.43f, spin_r, spin_w);
 			return;
 		}
+		// (nearer than PICTURE_AT: the picture enlarged z times, its point at the box's middle at the height asked for, never
+		// a gap at an edge; drawn so by the preview's board at the render scale (Preview::zoom: as sharp as a fight's), the
+		// picture shown as it comes, the window's size)
 		const float z = preview_zoom, dw = whole.w * z, dh = whole.h * z;
 		float dx = fx - fx * z, dy = fy - preview_mid * dh;
 		if (static const bool tl = getenv("VF2_TEST_LOG") != nullptr; tl) {   // (tests: Customize's views as drawn)
@@ -3921,8 +3929,10 @@ int main(int argc, char **argv)
 		}
 		dx = std::clamp(dx, whole.w - dw, 0.0f);
 		dy = std::clamp(dy, whole.h - dh, 0.0f);
-		const SDL_FRect dst{ dx, dy, dw, dh };
-		SDL_RenderTexture(r, preview_tex, nullptr, &dst);
+		// (the point the enlargement holds still: dx + z p = p, a share of the picture's width and height)
+		if (z > 1.0001f) preview->zoom(z, dx / (1 - z) / whole.w, dy / (1 - z) / whole.h);
+		else preview->zoom(1, 0.5f, 0.5f);
+		SDL_RenderTexture(r, preview_tex, nullptr, &whole);
 		// the panel's dark over the picture's left (VF1's fade: #070b1c at 0.8 to 400dp, then out over 700dp on a smoothstep,
 		// no line where it starts or stops) and the footer's shade (150dp, clear to 0.94), drawn here as vertex colours:
 		// every renderer draws those alike (SDL's software one drew neither as an RML image or gradient)

@@ -283,6 +283,10 @@ public:
 		double arm[2][2][3] = {}; bool arms_ok[2] = {}; // each side's upper arms' places (record slots 3 and 6: the shoulders)
 	};
 	std::function<void(freecam_pilot_state &)> m_fc_pilot;
+	// The picture's own zoom (model2a::set_view_zoom: Customize's preview only): the 3D projected z times larger about the
+	// point (arcade pixels of the picture), its textures' levels as from z times nearer; 1 as ever
+	float m_view_zoom = 1, m_view_at[2] = { 0, 0 };
+	s32 m_view_lod = 0;
 	std::vector<u32> m_fc_fighters[2];   // (each side's fighter's models, their polygon ROM addresses: the board's freecam_fighters)
 	std::vector<u32> m_fc_arms[2][2];    // (each side's upper arms' models, slot 3's and slot 6's at every distance: the same)
 	// TESTONLY (vf2looks' stage check): what the polygons of objects not the fighters' (m_fc_fighters) use: texture RAM's

@@ -2513,6 +2513,7 @@ void model2a::draw_2d(bool polygons, bool parts)
 // transparent.
 void model2a::compose(u32 *out, size_t stride, const bitmap_rgb32 *layer3d, int x0, int x1, bool smooth, u32 pen0, int bdx, int bdy)
 {
+	if (m_view_zoom != 1) { compose_zoomed(out, stride, layer3d, x0, x1, smooth, pen0, bdx, bdy); return; }
 	const int s = m_scale, w = WIDTH + 2 * m_ext, W = w * s, H = HEIGHT * s;
 	const bool aa = m_edge_aa && layer3d && !x0;   // (Low: the layers over the 3D put on after its edges are smoothed; not a 4:3 screen in a wide picture)
 	const bool moved = bdx || bdy;
@@ -2585,7 +2586,68 @@ void model2a::compose(u32 *out, size_t stride, const bitmap_rgb32 *layer3d, int 
 
 // The picture beneath the 3D at a pixel of the render scale (the backdrop and the layers over it
 // under the 3D), as compose() puts it there
+// The picture's own zoom (set_view_zoom): the 3D's projection enlarged in model2_video, the 2D here as it's put together
+void model2a::set_view_zoom(float z, float x, float y)
+{
+	if (!(z > 0)) z = 1;
+	if (z == m_view_zoom && x == m_view_at[0] && y == m_view_at[1]) return;
+	render_wait();
+	m_view_zoom = z, m_view_at[0] = x, m_view_at[1] = y;
+	m_video->m_view_zoom = z, m_video->m_view_at[0] = x, m_video->m_view_at[1] = y;
+	m_video->m_view_lod = z == 1 ? 0 : s32(std::lround(256 * std::log2(double(z))));   // (fast_log2's units: as from z times nearer)
+}
+
+void model2a::view_unzoom(int X, int Y, int &x, int &y) const
+{
+	const float s = float(m_scale);
+	x = int(std::floor((m_view_at[0] + ((float(X) + 0.5f) / s - m_view_at[0]) / m_view_zoom) * s));
+	y = int(std::floor((m_view_at[1] + ((float(Y) + 0.5f) / s - m_view_at[1]) / m_view_zoom) * s));
+}
+
+// compose() with the zoom: each pixel of the picture beneath the 3D (the backdrop, the layers under the 3D) and over it
+// taken from where the zoom enlarged it from; the 3D (drawn zoomed) as it is
+void model2a::compose_zoomed(u32 *out, size_t stride, const bitmap_rgb32 *layer3d, int x0, int x1, bool smooth, u32 pen0, int bdx, int bdy)
+{
+	const int s = m_scale, w = WIDTH + 2 * m_ext, W = w * s, H = HEIGHT * s;
+	const bool aa = m_edge_aa && layer3d && !x0;
+	auto over_at = [&](int X, int Y) {
+		int sx, sy;
+		view_unzoom(X, Y, sx, sy);
+		if (sx < 0 || sy < 0 || sx >= W || sy >= H) return u32(0);
+		return m_sys24_top.pix(sy / s, sx / s);
+	};
+	parallel_rows(H, [&](int y0, int y1) {
+		for (int Y = y0; Y < y1; Y++) {
+			u32 *d = out + size_t(Y) * stride;
+			const u32 *t = layer3d ? &layer3d->pix(Y) : nullptr;
+			for (int X = x0 * s; X < x1 * s; X++) {
+				d[X] = t && t[X] != 0x00000000 ? t[X] : below_3d(X, Y, smooth, pen0, bdx, bdy);
+				if (!aa)
+					if (const u32 p = over_at(X, Y)) d[X] = p;
+			}
+		}
+	});
+	if (!aa) return;
+	edge_smooth(out, stride, layer3d, x0, x1, 0, H, smooth, pen0, bdx, bdy);
+	parallel_rows(H, [&](int y0, int y1) {
+		for (int Y = y0; Y < y1; Y++) {
+			u32 *d = out + size_t(Y) * stride;
+			for (int X = x0 * s; X < x1 * s; X++)
+				if (const u32 p = over_at(X, Y)) d[X] = p;
+		}
+	});
+}
+
 u32 model2a::below_3d(int X, int Y, bool smooth, u32 pen0, int bdx, int bdy) const
+{
+	if (m_view_zoom == 1) return below_3d_at(X, Y, smooth, pen0, bdx, bdy);
+	const int W = (WIDTH + 2 * m_ext) * m_scale, H = HEIGHT * m_scale;
+	int x, y;
+	view_unzoom(X, Y, x, y);
+	return below_3d_at(std::clamp(x, 0, W - 1), std::clamp(y, 0, H - 1), smooth, pen0, bdx, bdy);
+}
+
+u32 model2a::below_3d_at(int X, int Y, bool smooth, u32 pen0, int bdx, int bdy) const
 {
 	const int s = m_scale, w = WIDTH + 2 * m_ext, W = w * s, H = HEIGHT * s;
 	const int x = X / s, y = Y / s;

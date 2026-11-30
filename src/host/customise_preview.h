@@ -35,8 +35,13 @@ public:
 	// fighter's middle is drawn (look_preview::across: the screen's #picture box's middle)
 	void camera(float yaw, float distance, float height);
 	void across(float x, float y);
-	// The picture's shape (the window's: width / height), its 3D at scale times the arcade's
-	void shape(float aspect, int scale);
+	// The picture's shape (the window's: width / height) and the match's own render settings (Display's: the render
+	// scale in use, its antialiasing drawn `average` times larger each way and averaged down, Low's edges, the
+	// background filter), so the preview's picture is as sharp as a fight's on the same screen
+	void shape(float aspect, int scale, int average = 1, bool edge_aa = false, bool backdrop_filter = false);
+	// The picture enlarged z times about a point of it (x, y: 0 its left / top, 1 its right / bottom), drawn so by the
+	// board at the render scale (model2a::set_view_zoom: sharp, not a picture enlarged); 1 none
+	void zoom(float z, float x, float y);
 	// The newest picture, if newer than seq (which it updates): 0x00RRGGBB, w x h pixels, drawn to fill a window of the
 	// shape given (its pixels a little wide: the arcade's)
 	bool picture(std::vector<uint32_t> &px, int &w, int &h, uint64_t &seq);

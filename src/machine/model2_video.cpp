@@ -747,6 +747,7 @@ void model2_video::model2_3d_process_polygon(raster_state *raster, u32 attr)
 	/* set the texture LOD of this polygon */
 	object.texlod = ((raster->command_buffer[10] >> 8) & 0x7f80) - 0x3f80;
 	object.texlod += raster->log_ram[raster->command_buffer[10] & 0x7fff];
+	object.texlod += m_view_lod;   // (the preview's zoom: its levels as from nearer; 0 as ever)
 
 	/* determine whether we can cull this polygon */
 	cull = check_culling(raster,attr,min_z,max_z) || raster->build_tint == 1;   // (the build's: not on yet)
@@ -1280,6 +1281,11 @@ inline void model2_video::model2_3d_project(polygon *poly)
 		poly->v[i].x = m_crtc_xoffset + m_ext + poly->center[0] + (poly->v[i].x / (poly->v[i].pz + std::numeric_limits<float>::min()));
 		poly->v[i].y = ((384 - poly->center[1])+m_crtc_yoffset) - (poly->v[i].y / (poly->v[i].pz + std::numeric_limits<float>::min()));
 	}
+	if (m_view_zoom != 1)   // (the preview's zoom: model2a::set_view_zoom)
+		for (int i = 0; i < poly->num_vertices; i++) {
+			poly->v[i].x = m_view_at[0] + m_view_zoom * (poly->v[i].x - m_view_at[0]);
+			poly->v[i].y = m_view_at[1] + m_view_zoom * (poly->v[i].y - m_view_at[1]);
+		}
 }
 
 /* 3D Rasterizer frame start: Resets frame variables */
