@@ -265,3 +265,13 @@
 .cu-ptag.on { color: #121628; background-color: #f2d14b; border-color: #f2d14b; }
 .cu-ptag.comes { color: #c8b76a; border-color: #00000000; }
 .cu-fillab { display: block; margin-right: 6dp; font-size: 14dp; font-weight: 700; color: #7f89b8; white-space: nowrap; }
+/* the mouse (the owner, 30 Nov: "Mouse needs to do anything a keyboard or pad can"): what a click acts on that isn't a row
+   (customise.cpp's data-key and data-act: a key's box, clicked as that key; a pill, its group; an arrow) lit under it */
+.cu .key .click:hover { color: #8a6d00; }
+.cu-pillkey { display: inline-block; vertical-align: middle; margin: 0 8dp 0 0; font-size: 12dp; color: #121628; }
+.cu-pill.click:hover { color: #e8ebf8; background-color: #2c3561; }
+.cu-pill.on.click:hover { color: #121628; background-color: #ffe27a; }
+.cu-pillmore.click:hover { image-color: #ffffff; }
+.cu-mlwho .bigtri.click:hover { image-color: #ffffff; }
+.cu-mlchip.click:hover { border-color: #9aa4cf; }
+.cu-sline.click:hover { background-color: #ffffff14; }

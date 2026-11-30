@@ -82,7 +82,7 @@ int filled_from(const Look &l, int f)
 	for (int8_t r : l.row) if (r != l.row[0]) return -1;
 	return l.row[0] == OWN ? f : l.row[0];
 }
-std::string hint_s(const char *key, const std::string &what) { return "<div class=\"hint\"><div class=\"key\">" + E(key) + "</div><div>" + E(what) + "</div></div>"; }
+std::string hint_s(const char *key, const std::string &what) { return "<div class=\"hint\">" + key_box(key) + "<div>" + E(what) + "</div></div>"; }
 // A move's name on the slots and the picker: its published one (customise_names.inc), else its kind
 std::string label(const row_move &m) { return move_name(m); }
 bool has_real(const row_move &m) { return *known_name(m) != 0; }

@@ -81,6 +81,20 @@ struct menu_listener : Rml::EventListener
 	game_menu *menu = nullptr;
 	void ProcessEvent(Rml::Event &ev) override
 	{
+		// (an element that acts on a click (data-key, data-act: Customize's key hints, arrows and pills): nothing on hover
+		// but the row it's in, as ever; a click is that key, or the page's action, once the click is over)
+		if (ev.GetId() == Rml::EventId::Click && !menu->capturing())
+			for (Rml::Element *a = ev.GetTargetElement(); a && !a->IsClassSet("row"); a = a->GetParentNode()) {
+				const Rml::String k = a->GetAttribute<Rml::String>("data-key", ""), act = a->GetAttribute<Rml::String>("data-act", "");
+				if (k.empty() && act.empty()) continue;
+				Rml::Element *r = a;
+				while (r && !r->IsClassSet("row")) r = r->GetParentNode();
+				if (r && !r->IsClassSet("info"))
+					if (const int i = menu->row_now(atoi(r->GetId().c_str() + 1)); i >= 0) menu->select(i);
+				if (!k.empty()) menu->m_clicked_keys.push_back(k);
+				else menu->m_clicked_act = act;
+				return;
+			}
 		Rml::Element *e = ev.GetTargetElement();
 		while (e && !e->IsClassSet("row")) e = e->GetParentNode();
 		if (!e || e->IsClassSet("info") || menu->capturing()) return;   // (typing into a row: the pointer doesn't move off it)
@@ -1092,8 +1106,36 @@ void game_menu::activate()
 		auto f = it.activate;                     // a copy: it may push, pop or close
 		f();
 		if (m_open) refresh();
+		if (!m_in_click) clicked_run();           // (a key it asked for: press_after_click)
 	} else if (it.change)
 		change(+1);
+}
+
+// A click's key or action (menu_listener: data-key, data-act), run once the click's events are over: the keys as pressed
+// and let go (the page's on_event first, as any key), the action the page's
+void game_menu::clicked_run()
+{
+	std::vector<std::string> keys;
+	keys.swap(m_clicked_keys);
+	const std::string act = std::exchange(m_clicked_act, std::string());
+	for (const std::string &k : keys) {
+		const SDL_Keycode kc = SDL_GetKeyFromName(k.c_str());
+		if (kc == SDLK_UNKNOWN || !m_open) continue;
+		SDL_Event ev{};
+		ev.type = SDL_EVENT_KEY_DOWN;
+		ev.key.key = kc;
+		ev.key.scancode = SDL_GetScancodeFromKey(kc, nullptr);
+		ev.key.down = true;
+		handle_event(ev);
+		ev.type = SDL_EVENT_KEY_UP;
+		ev.key.down = false;
+		if (m_open) handle_event(ev);
+	}
+	if (!act.empty() && m_open && !m_stack.empty() && m_stack.back().on_action) {
+		auto f = m_stack.back().on_action;   // (a copy: it may push, pop or close)
+		f(act);
+		if (m_open) refresh();
+	}
 }
 
 bool game_menu::handle_event(const SDL_Event &e)
@@ -1207,8 +1249,11 @@ bool game_menu::handle_event(const SDL_Event &e)
 	case SDL_EVENT_MOUSE_BUTTON_UP:
 		if (e.button.button == SDL_BUTTON_LEFT) {
 			m_mouse_down = false;
+			m_in_click = true;
 			m->ctx->ProcessMouseButtonUp(0, 0);
+			m_in_click = false;
 			if (m_build_pending && !m_stack.empty() && m_open) build();   // (held back while it was down)
+			clicked_run();
 		}
 		return true;
 	case SDL_EVENT_MOUSE_WHEEL:

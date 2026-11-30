@@ -2236,6 +2236,118 @@ int main(int argc, char **argv)
 			for (const auto &b : sel) back = back || (!cats.empty() && b.y0 == cats.back().y0 && b.x0 == cats.back().x0);
 			check(back, "Esc from the slots: back to the category, Moves");
 		}
+		// The mouse in the Moves (the owner, 30 Nov: "I can't select tabs with mouse or otherwise ... Mouse needs to do anything a
+		// keyboard or pad can"): a pill goes to its group, the Z / C key boxes beside them step it, the Fill chip's arrows,
+		// a slot clicked opens its picker, the picker's fighter arrows, a fitting move clicked goes in, the right button
+		// out of the picker, the wheel down the slots, a hint's key box clicked as that key
+		{
+			auto mid = [](const game_menu::box &b) { return std::make_pair((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2); };
+			auto click = [&](float x, float y) { button(true, x, y); button(false, x, y); };
+			auto group_of = [](int s) { return s >= 0 && s < fighter_look::SLOTS ? int(fighter_look::SLOT_DEFS[s].group) : -1; };
+			book.profiles[0].worn(0) = looks::Look{};
+			key(SDL_SCANCODE_RIGHT);   // (into the slots)
+			auto pills = gm.boxes("cu-pill");
+			check(pills.size() >= 3 && gm.boxes("cu-pillkey").size() == 2, ("the slots' pills (" + std::to_string(pills.size()) + ") and their Z / C keys").c_str());
+			if (pills.size() >= 3) {
+				const int g0 = fighter_look::ROW_PUNCHES;
+				{ auto [x, y] = mid(pills[1]); click(x, y); }
+				check(group_of(customise::test_slot()) == fighter_look::ROW_KICKS && customise::test_slot() > 0, ("a click on the Kicks pill: the first kick's slot (" + std::to_string(customise::test_slot()) + ")").c_str());
+				auto keys = gm.boxes("cu-pillkey");
+				if (keys.size() == 2) { auto [x, y] = mid(keys[0]); click(x, y); }
+				check(group_of(customise::test_slot()) == g0, "a click on Z beside the pills: the group before");
+				if (keys.size() == 2) { auto [x, y] = mid(keys[1]); click(x, y); }
+				check(group_of(customise::test_slot()) == fighter_look::ROW_KICKS, "a click on C: the next group");
+				auto more = gm.boxes("cu-pillmore");
+				check(!more.empty(), "a pill arrow past those shown");
+				if (!more.empty()) { auto [x, y] = mid(more.back()); click(x, y); }
+				check(group_of(customise::test_slot()) > fighter_look::ROW_KICKS, ("a click on the arrow past the pills: a group not shown (" + std::to_string(group_of(customise::test_slot())) + ")").c_str());
+			}
+			auto chip = gm.boxes("preset");
+			std::vector<game_menu::box> arrows;   // (the chip's two arrows)
+			if (chip.size() == 1)
+				for (const auto &b : gm.boxes("tri"))
+					if (b.x0 >= chip[0].x0 && b.x1 <= chip[0].x1 && b.y0 >= chip[0].y0 && b.y1 <= chip[0].y1) arrows.push_back(b);
+			if (chip.size() == 1 && arrows.size() == 2) {
+				auto [x, y] = mid(chip[0]);
+				{ auto [ax, ay] = mid(arrows[1]); click(ax, ay); }
+				bool jacky = true;
+				for (int8_t r : ak.row) jacky = jacky && r == 1;
+				check(jacky && !ak.slots_set(), "a click on Fill from's right arrow: Jacky's moveset");
+				auto arrows_now = [&] {   // (the chip's width follows its words: its arrows where they are now)
+					chip = gm.boxes("preset");
+					arrows.clear();
+					for (const auto &b : gm.boxes("tri"))
+						if (!chip.empty() && b.x0 >= chip[0].x0 && b.x1 <= chip[0].x1 && b.y0 >= chip[0].y0 && b.y1 <= chip[0].y1) arrows.push_back(b);
+					return arrows.size() == 2;
+				};
+				if (arrows_now()) { auto [ax, ay] = mid(arrows[0]); click(ax, ay); }
+				check(ak.made(), "a click on its left arrow: Akira's own again");
+				if (!chip.empty()) { auto [cx, cy] = mid(chip[0]); click(cx, cy); }
+				jacky = true;
+				for (int8_t r : ak.row) jacky = jacky && r == 1;
+				check(jacky, "a click on the chip itself: a step on, as Right");
+				if (arrows_now()) { auto [ax, ay] = mid(arrows[0]); click(ax, ay); }
+				check(ak.made(), "its left arrow again: Akira's own");
+			} else check(false, ("the Fill chip and its two arrows (" + std::to_string(arrows.size()) + ")").c_str());
+			pills = gm.boxes("cu-pill");   // (the first group's pill: the slots from their top)
+			if (!pills.empty()) { auto [x, y] = mid(pills[0]); click(x, y); }
+			auto lines = gm.boxes("cu-sline");
+			if (lines.size() >= 4) {
+				const int before = customise::test_slot();
+				auto [x, y] = mid(lines[2]);
+				mouse(x, y + 1);
+				const int s2 = customise::test_slot();
+				check(s2 == before + 2, ("the pointer on the slot two under the one selected: the slot the panel follows (" + std::to_string(s2) + ", was " + std::to_string(before) + ")").c_str());
+				click(x, y);
+				check(customise::test_picking() == s2, "a click on that slot: its picker");
+				const int who = customise::test_pick_who();
+				auto tri = gm.boxes("bigtri");
+				if (tri.size() == 2) { auto [tx, ty] = mid(tri[1]); click(tx, ty); }
+				check(customise::test_pick_who() != who, "a click on the picker's right arrow: another fighter's moves");
+				auto fits = gm.boxes("fits");
+				const int whom = customise::test_pick_who();
+				if (!fits.empty()) { auto [fx, fy] = mid(fits[0]); click(fx, fy); }
+				check(!fits.empty() && customise::test_picking() == -1 && (ak.slot[s2] == whom || (whom == 0 && ak.slot[s2] == fighter_look::OWN)), "a click on a move that fits: in the slot, the slots again");
+				lines = gm.boxes("cu-sline");
+				if (lines.size() >= 4) { auto [sx, sy] = mid(lines[3]); click(sx, sy); }
+				check(customise::test_picking() == s2 + 1, "a click on the next slot: its picker");
+				{
+					SDL_Event e{};
+					e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+					e.button.button = SDL_BUTTON_RIGHT;
+					e.button.down = true;
+					menu->handle_event(e);
+				}
+				check(customise::test_picking() == -1 && !gm.boxes("cu-cat").empty(), "the right button in a picker: the slots again, still Customize");
+				book.profiles[0].worn(0) = looks::Look{};
+				gm.refresh();
+				lines = gm.boxes("cu-sline");
+				if (!lines.empty()) { auto [sx, sy] = mid(lines[0]); mouse(sx, sy); }
+				const int at = customise::test_slot();
+				{
+					SDL_Event e{};
+					e.type = SDL_EVENT_MOUSE_WHEEL;
+					e.wheel.y = -1;
+					menu->handle_event(e);
+				}
+				check(customise::test_slot() == at + 1, "the wheel down over the slots: the next slot");
+			} else check(false, "the slots' lines");
+			// a hint's key box clicked as its key: Del on a slot set (the slot its own again); the fighter's E (the next)
+			{
+				const int s0 = customise::test_slot();
+				book.profiles[0].worn(0).slot[s0] = 6;
+				gm.refresh();
+				auto del = gm.boxes("k-Delete");
+				if (!del.empty()) { auto [x, y] = mid(del.back()); click(x, y); }
+				check(!del.empty() && ak.slot[s0] == fighter_look::OWN, "a click on the Del hint: the slot Akira's own again");
+				auto e = gm.boxes("k-E");
+				if (!e.empty()) { auto [x, y] = mid(e[0]); click(x, y); }
+				check(!e.empty() && customise::test_fighter() == 1, "a click on E by the fighter's name: the next fighter, Jacky");
+				auto q = gm.boxes("k-Q");
+				if (!q.empty()) { auto [x, y] = mid(q[0]); click(x, y); }
+				check(!q.empty() && customise::test_fighter() == 0, "a click on Q: Akira again");
+			}
+		}
 		// (VF4's spec: a pasted code that isn't one: its message, nothing changed; Copy then Paste: the look worn again)
 		{
 			auto ctrl = [](SDL_Scancode sc) {

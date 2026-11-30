@@ -72,5 +72,9 @@ std::string test_clipboard();
 int test_listing();
 // Tests: the Moves slot whose picker is open (fighter_look's slot), -1 none
 int test_picking();
+// Tests: the Moves slot selected (its line), and the fighter whose moves the open picker lists
+int test_slot();
+int test_pick_who();
+int test_fighter();   // (tests: the fighter shown)
 
 } // namespace customise

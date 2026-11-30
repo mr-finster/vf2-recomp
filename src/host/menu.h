@@ -38,6 +38,10 @@ struct menu_page
 	std::function<std::string(int sel, bool pad)> screen;
 	std::function<bool(const SDL_Event &)> on_event;   // (a screen's) the input first: true if it used it (typing)
 	std::function<void(int)> on_select;   // (a screen's) another item selected (a panel that follows the selection)
+	// (a screen's) a click on an element that isn't a row: one with data-act="..." (that string here: Customize's pills),
+	// or one with data-key="Name" (an SDL key name: a key's hint, an arrow), which is that key pressed, the row it's in
+	// selected first; neither selects anything on hover. Run once the click is over (the page may be made again)
+	std::function<void(const std::string &)> on_action;
 	// (a screen's) a picture of the host's, drawn before the RML (under it), given the box of the element with id
 	// "picture" (window pixels): it may fill more than the box (Customize's fills the window)
 	std::function<void(SDL_Renderer *, const SDL_FRect &)> picture;
@@ -120,6 +124,9 @@ public:
 	bool capturing() const { return bool(m_capture); }   // (a key or a name being typed: every key its)
 	bool typing() const;                  // (or a screen with a text field: its letters typed, not keys)
 	bool over_row() const;                // the pointer is over a row (a screen's on_event: a click there is the row's)
+	// A key pressed once the click being handled is over (a screen's row activated by a click doing what that key does
+	// there: Customize's Moves); outside a click (Space's activate), once the row's activate is over
+	void press_after_click(const std::string &key) { m_clicked_keys.push_back(key); }
 	void open(menu_page root);            // opens at this page
 	void close();
 	void push(menu_page p);               // a sub-page
@@ -181,6 +188,10 @@ private:
 	size_t m_built_depth = 0;
 	std::string m_built_name;
 	int m_dropped = 0;                   // (clicks on a row gone since it was drawn: dropped_clicks)
+	std::vector<std::string> m_clicked_keys;   // (data-key clicks: the keys pressed once the click is over)
+	std::string m_clicked_act;           // (a data-act click: the page's on_action once the click is over)
+	void clicked_run();
+	bool m_in_click = false;             // (a click's events being handled: clicked_run waits for their end)
 	bool m_redraw_soon = false;          // (a screen with by_select: made again at the next render)
 	uint64_t m_redraw_at = 0;            // (redraw_at's, 0 none)
 	std::string m_scroll_page;           // (a screen's list that scrolls: the page it's of, and where it was)
