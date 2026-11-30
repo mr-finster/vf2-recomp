@@ -1402,20 +1402,20 @@ menu_page page(Host &h)
 			// (the groups as pills, the open one lit, as many as fit round it (VF1's 0022): each clicked goes to its group, the
 			// arrows past them to the next group not shown; Z and C (LT and RT) either side, the keys that step them, each
 			// clicked as that key)
-			auto pills = [&](int lit, const std::vector<int> &groups) {
+			auto pills = [&](int lit, const std::vector<int> &groups, float room) {
 				auto pill_w = [](const std::string &t) {
 					float w = 24;
 					for (size_t i = 0; i < t.size(); i++) {
 						const uint8_t ch = uint8_t(t[i]);
 						if ((ch & 0xc0) == 0x80) continue;
-						w += ch >= 0xe3 ? 13.5f : 6.2f;
+						w += ch >= 0xe3 ? 15.0f : 6.2f;   // (a CJK letter: 13.5 cut the picker's C key in Japanese)
 					}
 					return w;
 				};
 				const int ng = int(groups.size());
 				const int at = std::max(0, int(std::find(groups.begin(), groups.end(), lit) - groups.begin()));
 				auto gw = [&](int k) { return pill_w(MV_NAME[MV_MOVE + groups[size_t(k)]]); };
-				constexpr float ROOM = 270;   // (the strip's 340dp less the two keys' boxes and the arrows)
+				const float ROOM = room;   // (the strip's width less the two keys' boxes and the arrows)
 				int from = std::min(at, ng), to = std::min(at + 1, ng);
 				float used = ng ? gw(at) : 0;
 				if (from > 0 && used + gw(from - 1) <= ROOM) used += gw(--from);
@@ -1439,7 +1439,7 @@ menu_page page(Host &h)
 				r += "<div class=\"cu-headtabs\"><span class=\"cu-fillab\">" + E(tr::CU_SL_FILL) + "</span><div " + menu_row(TILE, sel, "cu-tab mvval preset") +
 				     "><span class=\"tri back\" data-key=\"Left\"></span>" + E(fw < 0 ? std::string(tr::CU_MV_MIX) : fw == f ? tr::fill(tr::CU_MV_OWN_OF, { { "fighter", SHORT[f] } }) : std::string(SHORT[fw])) +
 				     "<span class=\"tri\" data-key=\"Right\"></span></div></div></div>";
-				r += pills(defs[size_t(sl_line)].group, sgroups) + "<div class=\"cu-mv\">";
+				r += pills(defs[size_t(sl_line)].group, sgroups, 270) + "<div class=\"cu-mv\">";   // (the slots' panel: 384dp, its strip 340dp)
 				for (int i = sl_top; i < n && i < sl_top + SLOT_LINES; i++) {
 					const auto [c, in] = slot_line(i, false);
 					r += "<div " + menu_row(TILE + 1 + i, sel, c) + ">" + in + "</div>";
@@ -1463,7 +1463,7 @@ menu_page page(Host &h)
 				     (d.sit ? "<span class=\"cu-forsit\">" + E(sit_words(d.sit)) + "</span>" : std::string()) + "</div></div>";
 				std::vector<int> pgroups;
 				for (const row_move *m : list) if (std::find(pgroups.begin(), pgroups.end(), int(m->row)) == pgroups.end()) pgroups.push_back(m->row);
-				r += pills(list.empty() ? 0 : int(list[size_t(std::min(pk_line, int(list.size()) - 1))]->row), pgroups);
+				r += pills(list.empty() ? 0 : int(list[size_t(std::min(pk_line, int(list.size()) - 1))]->row), pgroups, 215);   // (the picker's: 84dp narrower; its C key was cut in Spanish and Japanese at 270)
 				r += "<div class=\"cu-mlwho\"><span class=\"cu-mllab\">" + E(tr::CU_SL_MOVES_OF) + "</span><span class=\"bigtri back click\" data-key=\"Left\"></span><span class=\"cu-mlchip click" +
 				     std::string(pk_who != f ? " set" : "") + "\" data-key=\"Right\">" + E(SHORT[pk_who]) + "<span class=\"drop\"></span></span><span class=\"bigtri click\" data-key=\"Right\"></span>" +
 				     "<span class=\"cu-fits" + std::string(fits ? "" : " none") + "\">" + E(fits > 1 ? tr::fill(tr::CU_SL_FITS_N, { { "n", std::to_string(fits) } }) : std::string(fits ? tr::CU_SL_FITS_ONE : tr::CU_SL_NONE_FIT)) + "</span></div>";

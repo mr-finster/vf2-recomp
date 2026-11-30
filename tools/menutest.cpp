@@ -2247,8 +2247,9 @@ int main(int argc, char **argv)
 			book.profiles[0].worn(0) = looks::Look{};
 			key(SDL_SCANCODE_RIGHT);   // (into the slots)
 			auto pills = gm.boxes("cu-pill");
-			check(pills.size() >= 3 && gm.boxes("cu-pillkey").size() == 2, ("the slots' pills (" + std::to_string(pills.size()) + ") and their Z / C keys").c_str());
-			if (pills.size() >= 3) {
+			// (as many pills as fit: two in French, Russian and Turkish, the slots from the first group's, Punches then Kicks)
+			check(pills.size() >= 2 && gm.boxes("cu-pillkey").size() == 2, ("the slots' pills (" + std::to_string(pills.size()) + ") and their Z / C keys").c_str());
+			if (pills.size() >= 2) {
 				const int g0 = fighter_look::ROW_PUNCHES;
 				{ auto [x, y] = mid(pills[1]); click(x, y); }
 				check(group_of(customise::test_slot()) == fighter_look::ROW_KICKS && customise::test_slot() > 0, ("a click on the Kicks pill: the first kick's slot (" + std::to_string(customise::test_slot()) + ")").c_str());
@@ -2305,6 +2306,15 @@ int main(int argc, char **argv)
 				if (tri.size() == 2) { auto [tx, ty] = mid(tri[1]); click(tx, ty); }
 				check(customise::test_pick_who() != who, "a click on the picker's right arrow: another fighter's moves");
 				auto fits = gm.boxes("fits");
+				// (the slot two under depends on how many pills fit the language's words: its fighter turned on till one of
+				// the moves shown fits it)
+				for (int k = 0; k < 10 && fits.empty(); k++) {
+					tri = gm.boxes("bigtri");
+					if (tri.size() != 2) break;
+					auto [tx, ty] = mid(tri[1]);
+					click(tx, ty);
+					fits = gm.boxes("fits");
+				}
 				const int whom = customise::test_pick_who();
 				if (!fits.empty()) { auto [fx, fy] = mid(fits[0]); click(fx, fy); }
 				check(!fits.empty() && customise::test_picking() == -1 && (ak.slot[s2] == whom || (whom == 0 && ak.slot[s2] == fighter_look::OWN)), "a click on a move that fits: in the slot, the slots again");

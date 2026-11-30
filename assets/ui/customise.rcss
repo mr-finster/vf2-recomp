@@ -149,9 +149,12 @@
 .cu-where { position: absolute; right: 0; top: 0; line-height: 40dp; font-size: 16dp; font-weight: 600; color: #7f89b8; }
 
 /* along the bottom: what it is, and the keys */
-.cu-foot { position: absolute; left: 0; right: 0; bottom: 0; height: 48dp; decorator: vertical-gradient(#070b1c00 #070b1ce0); }
-.cu-help { position: absolute; left: 36dp; top: 0; right: 560dp; line-height: 48dp; font-size: 15dp; font-weight: 500; color: #9aa4cf; white-space: nowrap; overflow: hidden; }
-.cu-hints { position: absolute; right: 28dp; top: 0; height: 48dp; display: flex; align-items: center; gap: 20dp; font-size: 16dp; font-weight: 500; color: #c8cff0; }
+/* (side by side: the words cut where the keys begin, however many keys and however long their words: the Moves' five
+   keys in French, Japanese and Russian ran over the words when they had a fixed 560dp) */
+.cu-foot { box-sizing: border-box; position: absolute; left: 0; right: 0; bottom: 0; height: 48dp; padding: 0 28dp 0 36dp; display: flex; align-items: center;
+	decorator: vertical-gradient(#070b1c00 #070b1ce0); }
+.cu-help { flex: 1 1 0; min-width: 0; margin-right: 24dp; line-height: 48dp; font-size: 15dp; font-weight: 500; color: #9aa4cf; white-space: nowrap; overflow: hidden; }
+.cu-hints { flex: 0 0 auto; height: 48dp; display: flex; align-items: center; gap: 20dp; font-size: 16dp; font-weight: 500; color: #c8cff0; }
 
 /* Game > Items earned by playing: the fighter's rank beside their name; what's not earned yet dim, a locked item's
    name kept back ("???"), a locked option's rank where On would be */
