@@ -732,7 +732,7 @@ private:
 	int m_fc_fx = 0, m_fc_fy = 0;   // (and the rest of it in the render scale's pixels)
 	void freecam_sky_move();
 	uint64_t m_2d_version = 0;
-	uint64_t m_2d_key[5] = { ~0ull };              // smooth motion: the frame, scale, width, filter and parts it was drawn for
+	uint64_t m_2d_key[6] = { ~0ull };              // smooth motion: the frame, scale, width, filter, parts and free camera's move it was drawn for
 	void compose(u32 *out, size_t stride, const bitmap_rgb32 *layer3d, int x0, int x1, bool smooth, u32 pen0, int bdx = 0, int bdy = 0);
 	// Antialiasing's Low (set_edge_aa): the 3D's edges smoothed once it's on the picture beneath it
 	bool m_edge_aa = false;

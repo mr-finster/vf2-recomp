@@ -2189,6 +2189,7 @@ void model2a::draw_picture(u32 *out, size_t stride, bool polygons, bool async, f
 	freecam_sky_move();
 	const uint64_t key[] = { m_frame_number, uint64_t(s), uint64_t(e), uint64_t(m_backdrop_smooth), uint64_t(parts != nullptr),
 		uint64_t(uint32_t(m_fc_dx)) << 32 | uint32_t(m_fc_dy) | uint64_t(m_video->freecam_on()) << 31 };
+	static_assert(sizeof key == sizeof m_2d_key, "the 2D's key: its words all kept (one more went over m_edge_aa)");
 	if (!smoothly || memcmp(key, m_2d_key, sizeof key)) {
 		draw_2d(polygons, parts != nullptr);
 		memcpy(m_2d_key, key, sizeof key);
