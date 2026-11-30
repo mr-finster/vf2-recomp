@@ -3817,7 +3817,14 @@ int main(int argc, char **argv)
 	// (drawn larger and averaged down), Low's edges, the background filter; VF2_PREVIEW_SCALE a scale of its own (tests))
 	auto preview_shape = [&](float aspect) {
 		const int fixed = getenv("VF2_PREVIEW_SCALE") ? std::clamp(atoi(getenv("VF2_PREVIEW_SCALE")), 1, 6) : 0;
-		const int avg = fixed ? 1 : aa_now(), sc = fixed ? fixed : std::max(1, m.render_scale() / avg);
+		int avg = fixed ? 1 : aa_now(), sc = fixed ? fixed : std::max(1, m.render_scale() / avg);
+		// (the preview's 3D is drawn on the CPU on its own thread, whatever the match's is on: at most about 8 million pixels
+		// (VF3 Recomp's cap), the antialiasing lowered first, then the scale. Uncapped, a GPU player's 6x or 4x with 2x
+		// antialiasing had every core drawing 9-16 million pixels a frame for a picture a few times a second)
+		const double wide = std::max(double(model2a::WIDTH), double(aspect) * model2a::WIDTH * 0.75);   // (the board's width in arcade pixels: set_aspect's)
+		auto drawn = [&] { const double s = double(sc) * double(avg); return wide * s * model2a::HEIGHT * s; };
+		while (!fixed && avg > 1 && drawn() > 8e6) avg--;
+		while (!fixed && sc > 1 && drawn() > 8e6) sc--;
 		preview->shape(aspect, sc, avg, !fixed && m.edge_aa(), m.backdrop_filter());
 	};
 	auto start_preview = [&] {
