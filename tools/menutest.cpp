@@ -2348,6 +2348,41 @@ int main(int argc, char **argv)
 				check(!q.empty() && customise::test_fighter() == 0, "a click on Q: Akira again");
 			}
 		}
+		// The mouse over the whole screen, quickly (VF3's port crashed on a click that made the page again inside RmlUi's
+		// handling of that click's own events, its rows freed under them: AddressSanitizer's heap-use-after-free): each
+		// category clicked, then its tabs, list items, chips, the fighter's arrows, the looks and the stage, the pointer
+		// moved over each first as a hand does. Still Customize at the end, the category clicked last shown
+		{
+			auto mid = [](const game_menu::box &b) { return std::make_pair((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2); };
+			auto click = [&](const game_menu::box &b) { auto [x, y] = mid(b); mouse(x + 1, y); button(true, x, y); button(false, x, y); };
+			const looks::Profile kept = book.profiles[0];
+			const size_t base = gm.depth();
+			bool all = true;
+			for (int round = 0; round < 2; round++)
+				for (int c = 0; c < 5; c++) {
+					auto cats = gm.boxes("cu-cat");
+					if (cats.size() != 5) { all = false; break; }
+					click(cats[size_t(c)]);
+					cats = gm.boxes("cu-cat");
+					if (cats.size() != 5) { all = false; break; }
+					for (const char *cls : { "ptab", "cu-item", "cu-chip", "cu-arrow", "cu-slot", "stage", "cu-mrow" }) {
+						const auto b = gm.boxes(cls);
+						for (size_t i = 0; i < b.size() && i < 4; i++) {
+							if (gm.depth() != base || gm.boxes("cu-cat").size() != 5) { all = false; break; }
+							click(b[i]);
+							while (gm.depth() > base) gm.pop();   // (a page pushed: Custom's colour)
+							if (customise::test_picking() >= 0) key(SDL_SCANCODE_ESCAPE);   // (a slot's picker: the categories hidden)
+						}
+					}
+					cats = gm.boxes("cu-cat");
+					if (cats.size() != 5) { all = false; break; }
+					click(cats[size_t(c)]);
+				}
+			check(all && gm.boxes("cu-cat").size() == 5, "the mouse over every category's tabs, items, chips, arrows, looks and stage: still Customize");
+			book.profiles[0] = kept;
+			customise::test_show(0, 4, 0);
+			gm.refresh();
+		}
 		// (VF4's spec: a pasted code that isn't one: its message, nothing changed; Copy then Paste: the look worn again)
 		{
 			auto ctrl = [](SDL_Scancode sc) {

@@ -193,6 +193,9 @@ private:
 	void clicked_run();
 	bool m_in_click = false;             // (a click's events being handled: clicked_run waits for their end)
 	bool m_redraw_soon = false;          // (a screen with by_select: made again at the next render)
+	int m_dispatching = 0;               // (inside RmlUi's handling of the pointer: its events going out to the rows)
+	bool m_build_deferred = false;       // (a page's making held back meanwhile: build, dispatched_build)
+	void dispatched_build();
 	uint64_t m_redraw_at = 0;            // (redraw_at's, 0 none)
 	std::string m_scroll_page;           // (a screen's list that scrolls: the page it's of, and where it was)
 	float m_scroll_top = 0;
