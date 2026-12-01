@@ -30,6 +30,7 @@
 // the real one (smooth motion's in-betweens), the window's whole picture to dir/video.mp4 (by ffmpeg) and the sound, as
 // heard, to dir/sound.wav, in step (through a pause too: a picture each pass, silence for its time). Use with VF2_HIDDEN
 // and VF2_WINDOW; the machine's frames by the recording's clock meanwhile. VF2_RECORD_HZ=n: n pictures a second instead
+#include "../stv/machine/romset.h"
 #include "kids.h"
 #include "board.h"
 #include "host_common.h"
@@ -74,39 +75,48 @@ std::string copy_to(const start &s) { return s.roms.empty() ? (fs::path(s.data) 
 
 std::string add_files(const start &s, const std::vector<std::string> &picked)
 {
-	// which is which: the BIOS by its name, MAME's stvbios.zip; the game the other, whatever it's called
-	std::string bios, game;
+	// which is which by what's inside (the ROMs' CRCs), whatever the files are called ("stvbios (1).zip", a set
+	// named after the game); the name only for a file that holds neither, so the reason names the right zip
+	using stv::romset::holds;
+	auto what = [](const std::string &f) { return stv::romset::identify(f, stv::romset::game::vfkids); };
+	std::string bios, game, other;
 	std::error_code ec;
 	for (const std::string &f : picked) {
-		std::string n = fs::path(f).filename().string();
-		for (char &c : n) c = char(tolower(uint8_t(c)));
-		if (n == KIDS_ZIPS[0]) bios = f;
-		else if (game.empty()) game = f;
+		const holds h = what(f);
+		if (h == holds::cart && game.empty()) game = f;
+		else if (h == holds::bios && bios.empty()) bios = f;
+		else if (h == holds::neither && other.empty()) other = f;
 	}
-	if (game.empty() && !bios.empty() && fs::is_regular_file(fs::path(bios).parent_path() / KIDS_ZIPS[1], ec)) game = (fs::path(bios).parent_path() / KIDS_ZIPS[1]).string();
-	if (bios.empty() && !game.empty() && fs::is_regular_file(fs::path(game).parent_path() / KIDS_ZIPS[0], ec)) bios = (fs::path(game).parent_path() / KIDS_ZIPS[0]).string();
+	// the other one beside a chosen one, by its MAME name
+	if (game.empty() && !bios.empty()) { const fs::path g = fs::path(bios).parent_path() / KIDS_ZIPS[1]; if (fs::is_regular_file(g, ec) && what(g.string()) == holds::cart) game = g.string(); }
+	if (bios.empty() && !game.empty()) { const fs::path b = fs::path(game).parent_path() / KIDS_ZIPS[0]; if (fs::is_regular_file(b, ec) && what(b.string()) == holds::bios) bios = b.string(); }
+	if (game.empty() && bios.empty())
+		return tr::fill(tr::G_ADD_NOT_KIDS, { { "why", other.empty() ? std::string("no zip chosen")
+			: fs::path(other).filename().string() + " is neither Virtua Fighter Kids (MAME's vfkids.zip) nor the ST-V BIOS (stvbios.zip)" } });
 	const fs::path dest = copy_to(s);
-	if (game.empty() && !fs::exists(dest / KIDS_ZIPS[1], ec)) return tr::fill(tr::G_ADD_NOT_KIDS, { { "why", "vfkids.zip wasn't chosen" } });
-	if (bios.empty() && !fs::exists(dest / KIDS_ZIPS[0], ec)) return tr::fill(tr::G_ADD_NOT_KIDS, { { "why", "stvbios.zip wasn't chosen, nor is it beside the game's zip" } });
 	fs::create_directories(dest, ec);
-	// copied in where there's none of that name: a file of the player's own there is never copied over
-	std::vector<fs::path> made;
+	// copied in under MAME's names; one there already kept when it's the right one (a file of the player's own is
+	// never copied over), replaced when it isn't (it could never start the game)
 	const std::pair<std::string, const char *> both[] = { { bios, KIDS_ZIPS[0] }, { game, KIDS_ZIPS[1] } };
-	for (const auto &[from, name] : both) {
+	const holds want[] = { holds::bios, holds::cart };
+	for (int k = 0; k < 2; k++) {
+		const auto &[from, name] = both[k];
 		if (from.empty()) continue;
 		const fs::path to = dest / name;
-		if (fs::exists(to, ec)) continue;
-		std::string why;
-		if (!copy_whole(from, to, why)) {
-			for (const fs::path &m : made) fs::remove(m, ec);
-			return tr::fill(tr::G_ADD_NO_COPY, { { "why", why } });
+		if (fs::exists(to, ec)) {
+			if (fs::equivalent(from, to, ec) || what(to.string()) == want[k]) continue;
+			fs::remove(to, ec);
 		}
-		made.push_back(to);
+		std::string why;
+		if (!copy_whole(from, to, why)) return tr::fill(tr::G_ADD_NO_COPY, { { "why", why } });
 	}
+	// one chosen and the other not there yet: the one chosen is kept (it's checked), and the next Add needs only the other
+	const bool have_game = fs::exists(dest / KIDS_ZIPS[1], ec) && what((dest / KIDS_ZIPS[1]).string()) == holds::cart;
+	if (!have_game) return tr::fill(tr::G_ADD_NOT_KIDS, { { "why", "stvbios.zip is in; now add vfkids.zip (Virtua Fighter Kids, MAME's set)" } });
 	const std::string why = check_vf_kids(dest.string());
 	if (!why.empty()) {
-		for (const fs::path &m : made) fs::remove(m, ec);   // (only the copies just made)
-		return tr::fill(tr::G_ADD_NOT_KIDS, { { "why", why } });
+		const bool no_bios = !fs::exists(dest / KIDS_ZIPS[0], ec) || what((dest / KIDS_ZIPS[0]).string()) != holds::bios;
+		return tr::fill(tr::G_ADD_NOT_KIDS, { { "why", no_bios ? std::string("vfkids.zip is in; now add stvbios.zip (the ST-V BIOS, MAME's set)") : why } });
 	}
 	return {};
 }

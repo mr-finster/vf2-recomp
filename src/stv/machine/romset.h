@@ -24,4 +24,9 @@ struct result
 // BIOS every reference run used), or empty for that default.
 result load(const std::string &folder, game g, const std::string &bios = "");
 
+// What a zip holds, by its ROMs' CRCs, whatever the file is called: the game's cart (all its chips, or a set that
+// carries the BIOS too), an ST-V BIOS, or neither (not a zip, another game's)
+enum class holds { neither, bios, cart };
+holds identify(const std::string &zip, game g);
+
 } // namespace stv::romset
