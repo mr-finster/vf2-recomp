@@ -144,6 +144,10 @@ public:
 	// and tests
 	virtual std::vector<uint32_t> read_picture(int &w, int &h) = 0;
 	virtual size_t frames_waiting() const = 0;   // run but not drawn yet
+	// The newest picture drawn is "TRY NEXT STAGE" (its wall of riveted plates, recognised by its map): in a wide
+	// picture the host carries the wall on into the sides (kids.cpp's wall_sides, as VF2's model2a::wall_sides)
+	// rather than show what the game's layer has past the 4:3 edges. The window's thread.
+	virtual bool wall_screen() const = 0;
 };
 
 // The ST-V board running Virtua Fighter Kids (stv_board.cpp), from the player's stvbios.zip and vfkids.zip in

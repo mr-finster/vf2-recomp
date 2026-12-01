@@ -14,7 +14,7 @@
 // Testing: VF2_HIDDEN, VF2_QUIT_AFTER=n (game frames), VF2_SCRIPT (main.cpp's input scripts: input_script.h, its
 // frames the ST-V's, its shots to build/kids_<name>.png), VF2_MENU_KEYS (keys pressed 6 passes apart from pass 30, as
 // VF2's), VF2_KIDS_SHOT_AT=f:file.png,... (the picture at frame f), VF2_WINDOW_SHOT_AT=pass:file.png,... (the window at
-// that pass of the loop, menu and all), VF2_TEST_WAV=file (the sound, as heard, to a
+// that pass of the loop, menu and all; fN:file.png at game frame N), VF2_TEST_WAV=file (the sound, as heard, to a
 // .wav), VF2_TEST_PAD="a@f,start@f,..." (a virtual pad's button by SDL's name, a b x y start dpright..., held 8
 // frames from frame f; "a@pN": 4 passes of the loop from pass N, for the menu, which stops the frames), VF2_KIDS_FPS=1 (the frame rate to the log every second), VF2_TEST_INPUTS=1 (the inputs to the
 // log as they change), VF2_TEST_FAST=1 (flat out, the sound only to VF2_TEST_WAV), VF2_INTERP=1 (as --interp: the SH-2s on the interpreter), VF2_TEST_RESET_AT=f (F3 at frame
@@ -896,7 +896,52 @@ int run(const start &s)
 	crt::Colours crt_paint;
 	bool crt_on = false;   // (any of the colours set: the menu says when this renderer can't)
 	screen_glass glass;
+	// "TRY NEXT STAGE" in a wide picture (board::wall_screen): its wall of riveted plates carried on into the sides, as
+	// VF2's model2a::wall_sides carries on its own: each side column takes the picture's column of the plate in the
+	// wall's top row (its first, plain: 4:3 x 0-135 of the screen's 704 x 448) at its place in the row's run of plates,
+	// every row's lines from the top row's same lines; the rows 112 lines high, the second offset by half a plate, as
+	// the middle has them. What the game's
+	// layer has past the 4:3 edges (other tiles of its map) isn't shown. The copy is made on the renderer from the
+	// picture as drawn, so fades and the colours' changes carry on with it.
+	SDL_Texture *wall_tex = nullptr;
+	int wall_w = 0, wall_h = 0;
+	auto wall_sides = [&](SDL_Texture *src) -> SDL_Texture * {
+		constexpr int NATIVE_W = 704, NATIVE_H = 448, PLATE = 136, ROW = 112, PLATE_X = 0;
+		float fw = 0, fh = 0;
+		if (!SDL_GetTextureSize(src, &fw, &fh)) return src;
+		const int w = int(fw), h = int(fh), s = h / NATIVE_H;
+		if (s < 1 || h != NATIVE_H * s || w % s) return src;
+		const int extra = w / s - NATIVE_W, ml = extra / 2, mr = extra - ml;   // (the sides, as vdp2_draw splits them)
+		if (ml <= 0) return src;
+		if (!wall_tex || wall_w != w || wall_h != h) {
+			if (wall_tex) SDL_DestroyTexture(wall_tex);
+			wall_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_TARGET, w, h);
+			if (!wall_tex) return src;
+			SDL_SetTextureScaleMode(wall_tex, SDL_SCALEMODE_LINEAR);
+			SDL_SetTextureBlendMode(wall_tex, SDL_BLENDMODE_NONE);
+			wall_w = w; wall_h = h;
+		}
+		SDL_Texture *was = SDL_GetRenderTarget(ren);
+		SDL_SetRenderTarget(ren, wall_tex);
+		SDL_RenderTexture(ren, src, nullptr, nullptr);
+		for (int r = 0; r * ROW < NATIVE_H; r++) {
+			const int start = r == 1 ? PLATE / 2 : 0;
+			for (int side = 0; side < 2; side++) {
+				const int a = side ? NATIVE_W : -ml, b = side ? NATIVE_W + mr : 0;   // (x from the 4:3's left edge)
+				for (int x = a; x < b;) {
+					const int ph = ((x - PLATE_X - start) % PLATE + PLATE) % PLATE, len = std::min(PLATE - ph, b - x);
+					const SDL_FRect from{ float((ml + PLATE_X + ph) * s), 0.0f, float(len * s), float(ROW * s) };
+					const SDL_FRect to{ float((ml + x) * s), float(r * ROW * s), float(len * s), float(ROW * s) };
+					SDL_RenderTexture(ren, src, &from, &to);
+					x += len;
+				}
+			}
+		}
+		SDL_SetRenderTarget(ren, was);
+		return wall_tex;
+	};
 	auto drop_textures = [&] {
+		if (wall_tex) { SDL_DestroyTexture(wall_tex); wall_tex = nullptr; }
 		for (auto &w : wrapped) SDL_DestroyTexture(w.second);
 		wrapped.clear();
 		if (cpu_tex) { SDL_DestroyTexture(cpu_tex); cpu_tex = nullptr; }
@@ -935,6 +980,7 @@ int run(const start &s)
 			if (cpu_tex) SDL_UpdateTexture(cpu_tex, nullptr, px->data(), w * 4);
 			shown = cpu_tex;
 		}
+		if (shown && pic.aspect > 4.0 / 3.0 + 1e-3 && b->wall_screen()) shown = wall_sides(shown);
 	};
 
 	// ---- the window's state ----
@@ -1611,7 +1657,8 @@ int run(const start &s)
 	if (const char *sa = getenv("VF2_WINDOW_SHOT_AT"))
 		for (std::string all = std::string(sa) + ","; !all.empty(); all.erase(0, all.find(',') + 1)) {
 			const std::string t = all.substr(0, all.find(','));
-			if (const size_t c = t.find(':'); c != std::string::npos) window_shots.push_back({ strtoll(t.c_str(), nullptr, 10), t.substr(c + 1) });
+			if (const size_t c = t.find(':'); c != std::string::npos)   // ("fN:file.png": at game frame N instead, kept as -N)
+				window_shots.push_back({ t[0] == 'f' ? -strtoll(t.c_str() + 1, nullptr, 10) : strtoll(t.c_str(), nullptr, 10), t.substr(c + 1) });
 		}
 	static const bool fps_log = getenv("VF2_KIDS_FPS") != nullptr || getenv("VF2_PACE_LOG") != nullptr;   // (VF2's name too)
 	FILE *trace = getenv("VF2_KIDS_TRACE") ? fopen(getenv("VF2_KIDS_TRACE"), "w") : nullptr;
@@ -1883,7 +1930,8 @@ int run(const start &s)
 			title_t = t; title_pictures = pictures;
 		}
 		menu.render(true);
-		if (!window_shots.empty() && pass >= window_shots.front().first) {   // (tests: the window, menu and all)
+		if (!window_shots.empty() && (window_shots.front().first >= 0 ? pass >= window_shots.front().first
+		                                                              : int64_t(frames_done.load()) >= -window_shots.front().first)) {   // (tests: the window, menu and all)
 			if (SDL_Surface *shot = SDL_RenderReadPixels(ren, nullptr)) {
 				if (SDL_Surface *x = SDL_ConvertSurface(shot, SDL_PIXELFORMAT_XRGB8888)) {
 					std::vector<uint32_t> px(size_t(x->w) * x->h);

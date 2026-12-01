@@ -264,6 +264,7 @@ public:
 			if (m_gpu) m_gpu->apply(p, c);
 			else m_cpu.apply(p, c);
 			composed = composed || c;
+			if (c) m_wall = try_next_stage(p);
 		}
 		if (keep && !batch.empty()) {
 			for (auto &p : batch) m_recent.push_back(std::move(p));
@@ -289,6 +290,7 @@ public:
 		for (auto &p : m_recent) rp.push_back(&p);
 		stv::gpu_renderer::smooth_info si;
 		bool drawn = false;
+		m_wall = try_next_stage(m_recent.back());
 		if (m_gpu->compose_smooth(g, rp, &si)) {
 			drawn = m_smoothing = true;
 			if (gpu_times()) { m_gpu_ms += m_gpu->last_timing().gpu_ms; m_gpu_pictures++; }
@@ -326,6 +328,7 @@ public:
 		return &m_cpu.picture();
 	}
 	size_t frames_waiting() const override { std::lock_guard<std::mutex> l(m_mu); return m_queue.size(); }
+	bool wall_screen() const override { return m_wall; }
 
 	// --interp (or VF2_INTERP=1): the SH-2s on the interpreter. Else recompiled, as the other games' CPUs, once the board's
 	// start-up self-check has passed (the interpreter if it fails: the board's log line says why)
@@ -536,6 +539,25 @@ private:
 	bool m_smoothing = false;          // in-between pictures are what's shown
 	bool m_fresh = false;              // frames drawn since the last in-between picture
 	double m_last_g = -1;
+	bool m_wall = false;               // the newest picture is "TRY NEXT STAGE" (wall_screen)
+
+	// "TRY NEXT STAGE": its wall is NBG2's (the layer kept in the 4:3 middle), recognised by a hash of the map's
+	// 44 x 28 cells the screen shows (plane A, one-word names, 8 x 8 cells, a 64 x 64 plane: the game's set-up for
+	// NBG2 throughout). In a scripted run of 6,500 frames (stvrun, play, Fight cheats) the hash came only on that screen.
+	static bool try_next_stage(const stv::frame_packet &p)
+	{
+		if (p.vdp2_regs.size() < 0x100 || p.vdp2_vram.size() < 0x80000) return false;
+		auto R = [&](int byte) { return p.vdp2_regs[size_t(byte >> 1)]; };
+		if (!(R(0x020) & 4)) return false;   // (NBG2 on)
+		const uint32_t base = ((uint32_t((R(0x03c) >> 8) & 7) << 6 | (R(0x044) & 0x3f)) * 0x2000u) & 0x7ffff;
+		uint32_t h = 2166136261u;
+		for (int y = 0; y < 28; y++)
+			for (int x = 0; x < 44; x++) {
+				const uint32_t a = (base + uint32_t(y * 64 + x) * 2) & 0x7ffff;
+				h = (h ^ (uint32_t(p.vdp2_vram[a]) << 8 | p.vdp2_vram[a + 1])) * 16777619u;
+			}
+		return h == 0x00405713u;
+	}
 };
 
 } // namespace
