@@ -183,4 +183,20 @@ result load(const std::string &folder, game g, const std::string &bios)
 	return r;
 }
 
+holds identify(const std::string &zip, game g)
+{
+	std::vector<uint8_t> z;
+	std::vector<entry> dir;
+	if (!read_file(zip, z) || !read_dir(z, dir)) return holds::neither;
+	std::map<uint32_t, const entry *> crcs;
+	std::map<std::string, const entry *> names;
+	for (auto &e : dir) { crcs[e.crc] = &e; names[e.name] = &e; }
+	bool cart = true;
+	for (auto &p : cart_parts(g))
+		if (!crcs.count(p.crc) && !(p.first_crc && names.count(p.name))) { cart = false; break; }
+	if (cart) return holds::cart;
+	for (auto &b : BIOSES) if (crcs.count(b.crc)) return holds::bios;
+	return holds::neither;
+}
+
 } // namespace stv::romset
