@@ -227,6 +227,11 @@ $(BIN)/updatetest: $(call objs,tools/updatetest.cpp)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $^ -o $@ $(LDLIBS) -lpthread
 
+# lanhinttest: Quick Match's same-network hint (src/net/room_link.h): round trip, another network's public address refused
+$(BIN)/lanhinttest: $(call objs,$(NET) tools/lanhinttest.cpp)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(LDLIBS)
+
 # lookstest: Game > Customize's share codes and looks.ini (src/host/looks.h): round trips, typos, other games' codes; no ROM
 $(BIN)/lookstest: $(call objs,tools/lookstest.cpp src/host/looks.cpp)
 	@mkdir -p $(dir $@)
@@ -236,11 +241,12 @@ $(BIN)/lookstest: $(call objs,tools/lookstest.cpp src/host/looks.cpp)
 # own), `make test` builds and runs them: langtest, updatetest (the update check's versions and answers), then
 # menutest in English into build/menutest. Build them with this before any run of theirs: a menutest left from before a
 # change tests the menu as it was (tools/langcheck.py stops on one older than what it's built from).
-tests: $(BIN)/langtest $(BIN)/menutest $(BIN)/updatetest $(BIN)/lookstest
+tests: $(BIN)/langtest $(BIN)/menutest $(BIN)/updatetest $(BIN)/lookstest $(BIN)/lanhinttest
 test: tests
 	$(BIN)/langtest
 	$(BIN)/updatetest
 	$(BIN)/lookstest
+	$(BIN)/lanhinttest
 	SDL_VIDEO_DRIVER=offscreen $(BIN)/menutest build/menutest
 .PHONY: tests test
 

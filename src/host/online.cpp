@@ -646,6 +646,7 @@ std::string Online::me_json(const std::string &extra) const
 			return a.size() > 3 && a[0] == '[' && (tolower(uint8_t(a[1])) == 'f') && strchr("cdeCDE", a[2]) != nullptr;
 		};
 		cands.erase(std::remove_if(cands.begin(), cands.end(), lan), cands.end());
+		if (const std::string h = room ? room->lan_hint() : std::string(); !h.empty()) cands.push_back(h);   // (readable on this network only)
 	}
 	// (Customize's looks: this game's version with "+" vf2net::LOOKS_FLAG, its pool and the flags it accepts with it:
 	// the lobby's terms the same as a release's, which it meets as ever (the pool's, or an older one's version), and the
