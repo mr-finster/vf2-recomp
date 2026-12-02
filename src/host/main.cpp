@@ -1000,7 +1000,7 @@ struct settings
 		if (auto it = kv.find("online_fighter"); it != kv.end()) { std::string v = it->second; while (!v.empty() && isspace(uint8_t(v.back()))) v.pop_back(); online.fighter = v.substr(0, 16); }
 		if (auto it = kv.find("online_room_name"); it != kv.end()) online.room_name = online_menu::clean_room(it->second);
 		num("online_room_listed", online.room_who, 0, 2);
-		num("online_rooms_show", online.rooms_show, 0, 2);
+		// (online_rooms_show: still written, no longer read: the Rooms list starts on All each run, so a filter left on Playing never hides open rooms)
 		flag("online_quick_listed", online.quick_listed);
 		if (auto it = kv.find("online_room_rules"); it != kv.end()) {   // (a Rooms 2 room's rules: side dural custom max stage)
 			int a = 0, b = 0, c = 0, d = 0, e = 1, f = 0, g = 0;   // (a 6th: random fighters; beta 2's first lines had 5; a 7th, change: the winner may change character)
