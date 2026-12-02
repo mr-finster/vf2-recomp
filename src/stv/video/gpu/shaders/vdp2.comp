@@ -1483,7 +1483,7 @@ int find_period(int plan, int total)
 		if (contrast < 10.0) return 0;   // nearly flat along the line: the procedural fill suits it better
 		precise float best = 0.25 * contrast;
 		int best_p = 0;
-		for (int p = 4; p * 2 <= win; p++)
+		for (int p = 8; p * 2 <= win; p++)
 		{
 			const int count = (win - p) * 3;
 			precise float lim = best * float(count);
