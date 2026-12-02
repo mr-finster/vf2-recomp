@@ -156,6 +156,7 @@ bool Online::room2_begin(const OnlineSettings &s, const std::string &code_in, bo
 	want_code.clear();
 	patient_until = 0;
 	started_with = s;
+	fighter_choice = s.fighter;   // (Your fighter, Normal, Random or a seed: a seat's use_terms makes the extra from it, as fighter_identity does elsewhere)
 	auto_delay = s.delay < 0;
 	auto_done = false;
 	lobby = s.lobby.empty() ? lobby_default() : s.lobby;
