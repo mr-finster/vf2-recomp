@@ -940,14 +940,13 @@ int run(const start &s)
 		SDL_SetRenderTarget(ren, was);
 		return wall_tex;
 	};
-	// The title in a wide picture (board::title_screen): its bottom row of bolts, which starts at the 4:3 left edge,
-	// carried on into the left side, as wall_sides carries TRY NEXT STAGE's plates. The wings would continue the row's
-	// lines from the colours at that edge (the first bolt's), a smeared bar. The row's bolts are 24 lines apart in a run
-	// of three colours (yellow, green, blue), the first at 4:3 x 0, so the side's columns take the row's first 72 at
-	// their place in that run; only the row's lines (4:3 y 384-411 of 448), the rest of the side as the wings make it
-	// (plain yellow). The top row ends inside the 4:3 picture and its right side is plain, so it's left alone.
+	// The title in a wide picture (board::title_screen): its bottom row of bolts starts at the 4:3 left edge, and the
+	// wings continue the row's lines from the colours at that edge (the first bolt's), a smeared bar. The row isn't
+	// carried on (the owner: no bolts in the sides either): the left side's lines of the row (4:3 y 384-411 of 448) take
+	// the side's own line a few above them, the title's plain yellow as the wings make it, so the side is as above and
+	// below the row. The top row ends inside the 4:3 picture and its side is plain: left alone.
 	auto title_sides = [&](SDL_Texture *src) -> SDL_Texture * {
-		constexpr int NATIVE_W = 704, NATIVE_H = 448, RUN = 72, ROW_Y = 384, ROW_H = 28;
+		constexpr int NATIVE_W = 704, NATIVE_H = 448, ROW_Y = 384, ROW_H = 28;
 		float fw = 0, fh = 0;
 		if (!SDL_GetTextureSize(src, &fw, &fh)) return src;
 		const int w = int(fw), h = int(fh), s = h / NATIVE_H;
@@ -965,13 +964,9 @@ int run(const start &s)
 		SDL_Texture *was = SDL_GetRenderTarget(ren);
 		SDL_SetRenderTarget(ren, wall_tex);
 		SDL_RenderTexture(ren, src, nullptr, nullptr);
-		for (int x = -ml; x < 0;) {
-			const int ph = (x % RUN + RUN) % RUN, len = std::min(RUN - ph, -x);
-			const SDL_FRect from{ float((ml + ph) * s), float(ROW_Y * s), float(len * s), float(ROW_H * s) };
-			const SDL_FRect to{ float((ml + x) * s), float(ROW_Y * s), float(len * s), float(ROW_H * s) };
-			SDL_RenderTexture(ren, src, &from, &to);
-			x += len;
-		}
+		const SDL_FRect from{ 0.0f, float((ROW_Y - 4) * s), float(ml * s), 1.0f };   // (a dot row a few lines up: clear of the bar with linear sampling)
+		const SDL_FRect to{ 0.0f, float(ROW_Y * s), float(ml * s), float(ROW_H * s) };
+		SDL_RenderTexture(ren, src, &from, &to);
 		SDL_SetRenderTarget(ren, was);
 		return wall_tex;
 	};
