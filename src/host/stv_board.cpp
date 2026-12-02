@@ -264,7 +264,7 @@ public:
 			if (m_gpu) m_gpu->apply(p, c);
 			else m_cpu.apply(p, c);
 			composed = composed || c;
-			if (c) m_wall = try_next_stage(p);
+			if (c) note_screen(p);
 		}
 		if (keep && !batch.empty()) {
 			for (auto &p : batch) m_recent.push_back(std::move(p));
@@ -290,7 +290,7 @@ public:
 		for (auto &p : m_recent) rp.push_back(&p);
 		stv::gpu_renderer::smooth_info si;
 		bool drawn = false;
-		m_wall = try_next_stage(m_recent.back());
+		note_screen(m_recent.back());
 		if (m_gpu->compose_smooth(g, rp, &si)) {
 			drawn = m_smoothing = true;
 			if (gpu_times()) { m_gpu_ms += m_gpu->last_timing().gpu_ms; m_gpu_pictures++; }
@@ -329,6 +329,7 @@ public:
 	}
 	size_t frames_waiting() const override { std::lock_guard<std::mutex> l(m_mu); return m_queue.size(); }
 	bool wall_screen() const override { return m_wall; }
+	bool title_screen() const override { return m_title; }
 
 	// --interp (or VF2_INTERP=1): the SH-2s on the interpreter. Else recompiled, as the other games' CPUs, once the board's
 	// start-up self-check has passed (the interpreter if it fails: the board's log line says why)
@@ -544,19 +545,35 @@ private:
 	// "TRY NEXT STAGE": its wall is NBG2's (the layer kept in the 4:3 middle), recognised by a hash of the map's
 	// 44 x 28 cells the screen shows (plane A, one-word names, 8 x 8 cells, a 64 x 64 plane: the game's set-up for
 	// NBG2 throughout). In a scripted run of 6,500 frames (stvrun, play, Fight cheats) the hash came only on that screen.
-	static bool try_next_stage(const stv::frame_packet &p)
+	static bool try_next_stage(const stv::frame_packet &p) { return map_hash(p, 4, 0x044) == 0x00405713u; }
+	// The title (the yellow Virtua Fighter Kids, its rows of bolts): NBG0's map, the same way (in the attract mode's
+	// first 4,000 frames the hash came only on the title, 771-1117)
+	static bool title(const stv::frame_packet &p) { return map_hash(p, 1, 0x040) == 0x83a5903fu; }
+	bool m_title = false;              // the newest picture is the title (title_screen)
+	void note_screen(const stv::frame_packet &p)
 	{
-		if (p.vdp2_regs.size() < 0x100 || p.vdp2_vram.size() < 0x80000) return false;
+		m_wall = try_next_stage(p);
+		m_title = title(p);
+		if (getenv("VF2_KIDS_MAPHASH"))   // (tests: the maps' hashes, a line a picture: how screens are recognised)
+			fprintf(stderr, "maphash %llu %08x %08x %08x %08x\n", (unsigned long long)p.frame, map_hash(p, 1, 0x040),
+			        map_hash(p, 2, 0x044), map_hash(p, 4, 0x048), map_hash(p, 8, 0x04c));
+	}
+	// a hash of the 44 x 28 cells a layer's map shows (plane A, one-word names, 64 x 64 cells a plane), 0 with the layer
+	// off. on: its BGON bit; mp: its map register (TRY NEXT STAGE's NBG2 as first found: 0x044 and MPOFN's bits 8-10)
+	static uint32_t map_hash(const stv::frame_packet &p, int on, int mp)
+	{
+		if (p.vdp2_regs.size() < 0x100 || p.vdp2_vram.size() < 0x80000) return 0;
 		auto R = [&](int byte) { return p.vdp2_regs[size_t(byte >> 1)]; };
-		if (!(R(0x020) & 4)) return false;   // (NBG2 on)
-		const uint32_t base = ((uint32_t((R(0x03c) >> 8) & 7) << 6 | (R(0x044) & 0x3f)) * 0x2000u) & 0x7ffff;
+		if (!(R(0x020) & on)) return 0;
+		const int ofs = on == 4 && mp == 0x044 ? 8 : on == 1 ? 0 : on == 2 ? 4 : on == 4 ? 8 : 12;
+		const uint32_t base = ((uint32_t((R(0x03c) >> ofs) & 7) << 6 | (R(mp) & 0x3f)) * 0x2000u) & 0x7ffff;
 		uint32_t h = 2166136261u;
 		for (int y = 0; y < 28; y++)
 			for (int x = 0; x < 44; x++) {
 				const uint32_t a = (base + uint32_t(y * 64 + x) * 2) & 0x7ffff;
 				h = (h ^ (uint32_t(p.vdp2_vram[a]) << 8 | p.vdp2_vram[a + 1])) * 16777619u;
 			}
-		return h == 0x00405713u;
+		return h;
 	}
 };
 
