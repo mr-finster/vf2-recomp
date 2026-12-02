@@ -940,6 +940,41 @@ int run(const start &s)
 		SDL_SetRenderTarget(ren, was);
 		return wall_tex;
 	};
+	// The title in a wide picture (board::title_screen): its bottom row of bolts, which starts at the 4:3 left edge,
+	// carried on into the left side, as wall_sides carries TRY NEXT STAGE's plates. The wings would continue the row's
+	// lines from the colours at that edge (the first bolt's), a smeared bar. The row's bolts are 24 lines apart in a run
+	// of three colours (yellow, green, blue), the first at 4:3 x 0, so the side's columns take the row's first 72 at
+	// their place in that run; only the row's lines (4:3 y 384-411 of 448), the rest of the side as the wings make it
+	// (plain yellow). The top row ends inside the 4:3 picture and its right side is plain, so it's left alone.
+	auto title_sides = [&](SDL_Texture *src) -> SDL_Texture * {
+		constexpr int NATIVE_W = 704, NATIVE_H = 448, RUN = 72, ROW_Y = 384, ROW_H = 28;
+		float fw = 0, fh = 0;
+		if (!SDL_GetTextureSize(src, &fw, &fh)) return src;
+		const int w = int(fw), h = int(fh), s = h / NATIVE_H;
+		if (s < 1 || h != NATIVE_H * s || w % s) return src;
+		const int ml = (w / s - NATIVE_W) / 2;   // (the left side, as vdp2_draw splits them)
+		if (ml <= 0) return src;
+		if (!wall_tex || wall_w != w || wall_h != h) {
+			if (wall_tex) SDL_DestroyTexture(wall_tex);
+			wall_tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_TARGET, w, h);
+			if (!wall_tex) return src;
+			SDL_SetTextureScaleMode(wall_tex, SDL_SCALEMODE_LINEAR);
+			SDL_SetTextureBlendMode(wall_tex, SDL_BLENDMODE_NONE);
+			wall_w = w; wall_h = h;
+		}
+		SDL_Texture *was = SDL_GetRenderTarget(ren);
+		SDL_SetRenderTarget(ren, wall_tex);
+		SDL_RenderTexture(ren, src, nullptr, nullptr);
+		for (int x = -ml; x < 0;) {
+			const int ph = (x % RUN + RUN) % RUN, len = std::min(RUN - ph, -x);
+			const SDL_FRect from{ float((ml + ph) * s), float(ROW_Y * s), float(len * s), float(ROW_H * s) };
+			const SDL_FRect to{ float((ml + x) * s), float(ROW_Y * s), float(len * s), float(ROW_H * s) };
+			SDL_RenderTexture(ren, src, &from, &to);
+			x += len;
+		}
+		SDL_SetRenderTarget(ren, was);
+		return wall_tex;
+	};
 	auto drop_textures = [&] {
 		if (wall_tex) { SDL_DestroyTexture(wall_tex); wall_tex = nullptr; }
 		for (auto &w : wrapped) SDL_DestroyTexture(w.second);
@@ -981,6 +1016,7 @@ int run(const start &s)
 			shown = cpu_tex;
 		}
 		if (shown && pic.aspect > 4.0 / 3.0 + 1e-3 && b->wall_screen()) shown = wall_sides(shown);
+		else if (shown && pic.aspect > 4.0 / 3.0 + 1e-3 && b->title_screen()) shown = title_sides(shown);
 	};
 
 	// ---- the window's state ----

@@ -148,6 +148,9 @@ public:
 	// picture the host carries the wall on into the sides (kids.cpp's wall_sides, as VF2's model2a::wall_sides)
 	// rather than show what the game's layer has past the 4:3 edges. The window's thread.
 	virtual bool wall_screen() const = 0;
+	// The newest picture drawn is the title (the yellow one, its rows of bolts): in a wide picture the host carries the
+	// bottom row of bolts on into the left side (kids.cpp's title_sides) rather than the wings' streak of its edge
+	virtual bool title_screen() const = 0;
 };
 
 // The ST-V board running Virtua Fighter Kids (stv_board.cpp), from the player's stvbios.zip and vfkids.zip in
