@@ -863,15 +863,20 @@ int main(int argc, char **argv)
 		gm.select_row(2);
 		key(SDL_SCANCODE_RETURN);   // (Create room: the name's set)
 		const bool listing = o.rooms_state() != 3;   // (as create_room_page has it: Rooms off, no row to be listed by)
-		const int c_listed = listing ? 1 : -1, c_rule = listing ? 2 : 1, c_go = c_rule + 4;   // (the room's rules between Listed and Create)
+		const int c_listed = listing ? 1 : -1, c_rule = listing ? 2 : 1, c_go = c_rule + 3;   // (the room's rules between Listed and Create: random fighters, players, the winner's character; no Winner may change side since 2 Dec)
 		printf("Create room: Rooms %s at the lobby, so %s\n", listing ? "on (or not known)" : "off", listing ? "Listed in Rooms offered" : "no Listed in Rooms");
 		check(top() == tr::P_CREATE_ROOM.c_str() && gm.selected() == c_go && s.room_who == 0, "Create room: on Create, not listed (the code only) as ever");
 		gm.select_row(c_go + 1);
 		check(gm.selected() == c_go, listing ? "Create room: its name, Listed in Rooms, the room's rules and Create" : "Rooms off: Create room has its name, the room's rules and Create, no Listed in Rooms");
 		auto rule_values = [&] { std::vector<std::string> v; for (int i = 0; i < 3; i++) v.push_back(gm.row_value(size_t(c_rule + i))); return v; };
-		auto defaults = [&] { std::vector<std::string> v; for (tr::text t : std::initializer_list<tr::text>{ tr::OFF, tr::OFF, tr::ROOM2_NO_LIMIT }) v.push_back(std::string(t)); return v; };
+		auto defaults = [&] { std::vector<std::string> v; for (tr::text t : std::initializer_list<tr::text>{ tr::OFF, tr::ROOM2_NO_LIMIT, tr::OFF }) v.push_back(std::string(t)); return v; };
 		check(gm.boxes("crmore").empty(), "Create room: all the rules in view: no more-bars, nor their place");
-		check(rule_values() == defaults(), "Create room: the rules at the defaults (side Off, random Off, no limit)");
+		check(rule_values() == defaults(), "Create room: the rules at the defaults (random Off, no limit, character Off), no Winner may change side");
+		{   // Winner may change side: gone from the form (the owner, 2 Dec)
+			bool none = true;
+			for (size_t i = 0; i < gm.row_count(); i++) none = none && gm.row_label(i) != std::string(tr::ROOM2_RULE_SIDE);
+			check(none, "Create room: no Winner may change side row");
+		}
 		settle_check("create_room.png", w, h);
 		shot("create_room.png", w, h);
 		room2_clear("create_room.png");
@@ -879,23 +884,23 @@ int main(int argc, char **argv)
 			const bool side0 = s.rule_side, dural0 = s.rule_dural, stage0 = s.rule_stage;
 			const int max0 = s.rule_max;
 			gm.select_row(c_rule);
-			key(SDL_SCANCODE_RIGHT);   // (Winner may change side: On)
+			key(SDL_SCANCODE_RIGHT);   // (Random fighters: On)
 			check(gm.row_value(size_t(c_rule)) == std::string(tr::ON) && gm.selected() == c_rule, "Create room: Right changes the rule, the row stays selected");
 			pad(SDL_GAMEPAD_BUTTON_DPAD_LEFT);   // (and back, by the pad's Left)
 			check(gm.row_value(size_t(c_rule)) == std::string(tr::OFF), "Create room: the pad's Left changes it back");
-			gm.select_row(c_rule + 2);
+			gm.select_row(c_rule + 1);
 			key(SDL_SCANCODE_RETURN);   // (Players in the room: 2)
 			pad(SDL_GAMEPAD_BUTTON_SOUTH);   // (the pad's A: 3)
 			key(SDL_SCANCODE_LEFT);   // (Left: back to 2)
-			check(gm.row_value(size_t(c_rule + 2)) == "2", ("Create room: Players by Enter, the pad's A and Left (" + gm.row_value(size_t(c_rule + 2)) + ")").c_str());
+			check(gm.row_value(size_t(c_rule + 1)) == "2", ("Create room: Players by Enter, the pad's A and Left (" + gm.row_value(size_t(c_rule + 1)) + ")").c_str());
 			{   // a click on a rule's row: its next value
 				std::vector<game_menu::box> rows = gm.boxes("row");
-				if (int(rows.size()) > c_rule + 1) {
-					const auto &b = rows[size_t(c_rule + 1)];
+				if (int(rows.size()) > c_rule + 2) {
+					const auto &b = rows[size_t(c_rule + 2)];
 					button(true, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
 					button(false, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
 				}
-				check(gm.row_value(size_t(c_rule + 1)) == std::string(tr::ON), "Create room: a click on a rule changes it");
+				check(gm.row_value(size_t(c_rule + 2)) == std::string(tr::ON), "Create room: a click on a rule changes it");
 			}
 			for (int i = 0; i < 8; i++) { shot("", w, h); SDL_Delay(40); }
 			shot("create_room_rule.png", w, h);   // (a rule selected: the panel its)
@@ -931,10 +936,10 @@ int main(int argc, char **argv)
 			// the last and back up (at most 6 shown), each step: the selected row in view, "more" above / below just when rows are out of view,
 			// nothing over anything, the help strip and CREATE where they were. Pictures at the top, the middle and the end
 			key(SDL_SCANCODE_ESCAPE);
-			online_menu::test_create_extra = 9 - 4;
+			online_menu::test_create_extra = 9 - 3;
 			gm.select_row(2);
 			key(SDL_SCANCODE_RETURN);
-			const int last = c_go + 9 - 4 - 1;
+			const int last = c_go + 9 - 3 - 1;
 			const std::vector<game_menu::box> strip0 = gm.boxes("crstrip"), go0 = gm.boxes("crgo");
 			int bad = 0, steps = 0;
 			auto look = [&](const char *pic) {
@@ -985,24 +990,25 @@ int main(int argc, char **argv)
 			FakeLobby fl;
 			fl.answer = [](const std::string &) { return std::pair<int, std::string>{ 503, "{\"error\":\"busy\"}" }; };   // (no room made: it couldn't open)
 			check(fl.open(), "a lobby of the test's own (one that makes no room)");
-			const bool hide0 = s.hide_ip, side0 = s.rule_side;
+			const bool hide0 = s.hide_ip, side0 = s.rule_side, random0 = s.rule_random;
 			const int max0 = s.rule_max;
 			s.hide_ip = false;
-			s.rule_side = false;   // (this player's saved: side Off, no limit)
+			s.rule_side = true;   // (this player's saved: side On (an older version's settings.ini), random Off, no limit)
+			s.rule_random = false;
 			s.rule_max = 0;
 			s.lobby = "http://127.0.0.1:" + std::to_string(fl.port);
 			gm.select_row(c_rule);
-			key(SDL_SCANCODE_RIGHT);   // (on the form: Winner may change side On)
-			gm.select_row(c_rule + 2);
+			key(SDL_SCANCODE_RIGHT);   // (on the form: Random fighters On)
+			gm.select_row(c_rule + 1);
 			key(SDL_SCANCODE_RIGHT);   // (Players in the room: 2)
-			const bool form_ok = gm.row_value(size_t(c_rule)) == std::string(tr::ON) && gm.row_value(size_t(c_rule + 2)) == "2";
+			const bool form_ok = gm.row_value(size_t(c_rule)) == std::string(tr::ON) && gm.row_value(size_t(c_rule + 1)) == "2";
 			auto creates = [&] {   // (the creates asked of the lobby: their bodies)
 				std::vector<std::string> v;
 				std::lock_guard<std::mutex> l(fl.lock);
 				for (size_t i = 0; i < fl.asked.size(); i++) if (fl.asked[i].find("/v2/room/create") != std::string::npos) v.push_back(fl.bodies[i]);
 				return v;
 			};
-			auto form_rules = [](const std::string &b) { return b.find("\"rules\":{\"side\":true,") != std::string::npos && b.find(",\"max\":2,") != std::string::npos; };
+			auto form_rules = [](const std::string &b) { return b.find("\"rules\":{\"side\":false,") != std::string::npos && b.find(",\"max\":2,") != std::string::npos && b.find(",\"random\":true") != std::string::npos; };
 			gm.select_row(c_go);
 			key(SDL_SCANCODE_RETURN);   // (CREATE)
 			poll_for(20000, [&] { return !o.join_failure().empty(); });
@@ -1013,13 +1019,14 @@ int main(int argc, char **argv)
 			key(SDL_SCANCODE_RETURN);   // (TRY AGAIN)
 			poll_for(20000, [&] { return creates().size() >= 2 && !o.join_failure().empty(); });
 			const std::vector<std::string> both = creates();
-			check(both.size() == 2 && form_rules(both[1]) && s.rule_side && s.rule_max == 2,   // (release: the form's rules kept as the player's, the owner 28 Nov)
-			      ("TRY AGAIN after a create that failed: the form's rules again (side On, 2 players), kept as the player's too (" + (both.size() == 2 ? both[1].substr(both[1].find("\"rules\"") == std::string::npos ? 0 : both[1].find("\"rules\""), 80) : std::to_string(both.size()) + " creates") + ")").c_str());
+			check(both.size() == 2 && form_rules(both[1]) && !s.rule_side && s.rule_random && s.rule_max == 2,   // (release: the form's rules kept as the player's, the owner 28 Nov)
+			      ("TRY AGAIN after a create that failed: the form's rules again (side Off whatever was saved, random On, 2 players), kept as the player's too (" + (both.size() == 2 ? both[1].substr(both[1].find("\"rules\"") == std::string::npos ? 0 : both[1].find("\"rules\""), 80) : std::to_string(both.size()) + " creates") + ")").c_str());
 			o.stop();
 			o.forget_failure();
 			s.lobby = "none";
 			s.hide_ip = hide0;
 			s.rule_side = side0;
+			s.rule_random = random0;
 			s.rule_max = max0;
 			again();
 			gm.select_row(2);
@@ -1297,9 +1304,9 @@ int main(int argc, char **argv)
 			gm.select_row(2);
 			key(SDL_SCANCODE_RETURN);   // (Create room)
 			shot("create_room_unlisted.png", w, h);
-			check(top() == tr::P_CREATE_ROOM.c_str() && gm.selected() == 1 + 4, "Rooms off at the lobby: Create room has no Listed in Rooms (on Create)");
-			gm.select_row(2 + 3);
-			check(gm.selected() == 1 + 4, "its name, the room's rules and Create only");
+			check(top() == tr::P_CREATE_ROOM.c_str() && gm.selected() == 1 + 3, "Rooms off at the lobby: Create room has no Listed in Rooms (on Create)");
+			gm.select_row(2 + 2);
+			check(gm.selected() == 1 + 3, "its name, the room's rules and Create only");
 			key(SDL_SCANCODE_ESCAPE);
 			s.lobby = lobby_before;
 			o.set_rooms({});
@@ -2033,20 +2040,20 @@ int main(int argc, char **argv)
 		{   // the rows: the room's rules as the lobby has them, not this player's saved ones (a change the lobby didn't take, or
 			// a room made with others): the winner's side, random fighters and the players (this game has no Dural, Customize
 			// nor stage select). A change: the room's with that one changed, kept as this player's
-			check(gm.row_count() == 7 && gm.row_value(4) == std::string(tr::OFF) && gm.row_value(1) == std::string(tr::OFF) && gm.row_value(2) == std::string(tr::OFF) && gm.row_value(3) == std::string(tr::ROOM2_NO_LIMIT),
-			      "Rooms 2's settings: 7 rows, the side, random fighters (Off), the players and the winner's character (Off) as the room's");
+			check(gm.row_count() == 6 && gm.row_value(3) == std::string(tr::OFF) && gm.row_value(1) == std::string(tr::OFF) && gm.row_value(2) == std::string(tr::ROOM2_NO_LIMIT) && gm.row_label(1) != std::string(tr::ROOM2_RULE_SIDE),
+			      "Rooms 2's settings: 6 rows (no Winner may change side), random fighters (Off), the players and the winner's character (Off) as the room's");
 			const bool side0 = s.rule_side;
 			o.set_room2_test(R"({"code":"KXQ4M7","room":{"name":"","listed":false,"locked":false,"ready_ms":15000,"owner":true,"rules":{"side":true,"dural":false,"custom":false,"max":4,"stage":true,"random":true}},"table":{"a":{"name":"MRFINSTER","country":"GB"},"b":null,"phase":"SOLO","streak":0,"holder":"a","n":0,"last":null},"line":[],"you":{"mid":"x","pos":0,"side":"a","misses":0},"ready":null,"watch":"KXQ4M7"})");
 			gm.refresh();
-			check(gm.row_value(1) == std::string(tr::ON) && gm.row_value(2) == std::string(tr::ON) && gm.row_value(3) == "4" && s.rule_side == side0,
-			      "Rooms 2's settings: the room's rules shown (side On, random On, 4 players), the saved ones left alone");
-			gm.select_row(3);
-			key(SDL_SCANCODE_RIGHT);
-			check(gm.row_value(3) == "5" && o.room2()->rule_max == 5 && o.room2()->rule_side && o.room2()->rule_random && s.rule_max == 0 && !s.rule_side,
-			      "Rooms 2's settings: Players 4 to 5: the room's side and random kept, never this player's saved ones");
+			check(gm.row_value(1) == std::string(tr::ON) && gm.row_value(2) == "4" && o.room2()->rule_side && s.rule_side == side0,
+			      "Rooms 2's settings: an older version's room with side On: obeyed (rule_side), random On and 4 players shown, the saved ones left alone");
 			gm.select_row(2);
 			key(SDL_SCANCODE_RIGHT);
-			check(gm.row_value(2) == std::string(tr::OFF) && !s.rule_random && o.room2()->rule_random == false, "Rooms 2's settings: random fighters On to Off");
+			check(gm.row_value(2) == "5" && o.room2()->rule_max == 5 && !o.room2()->rule_side && o.room2()->rule_random && s.rule_max == 0 && !s.rule_side,
+			      "Rooms 2's settings: Players 4 to 5: the room's random kept, side sent Off (no longer offered), never this player's saved ones");
+			gm.select_row(1);
+			key(SDL_SCANCODE_RIGHT);
+			check(gm.row_value(1) == std::string(tr::OFF) && !s.rule_random && o.room2()->rule_random == false, "Rooms 2's settings: random fighters On to Off");
 			s.rule_side = false; s.rule_max = 0; s.rule_random = false;
 		}
 		settle_check("room2_settings.png", w, h);
