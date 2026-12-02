@@ -1794,7 +1794,7 @@ struct vdp2_draw::frame
 			if (contrast < 10.0f) return false;   // nearly flat along the line: the procedural fill suits it better
 			float best = 0.25f * contrast;        // the most mismatch allowed, then the best found
 			int best_p = 0;
-			for (int p = 4; p * 2 <= win; p++)
+			for (int p = 8; p * 2 <= win; p++)
 			{
 				const int count = (win - p) * 3;
 				const int limit = int(best * float(count));
