@@ -14,6 +14,7 @@
 // it, the 3D blended between the last two updates, one update behind the newest and never guessed ahead. (VF Kids
 // moves its 3D each frame, 60 times a second: on a 60 Hz screen that's its own pictures, a frame and a quarter behind;
 // on a faster one, pictures between them.) The machine is paced as before (by the sound).
+#include <map>
 #include "board.h"
 #include "../stv/machine/romset.h"
 #include "../stv/machine/stv.h"
@@ -261,7 +262,9 @@ public:
 			// every VDP1 step replayed (its framebuffers depend on all of them), only the newest picture composed (none
 			// while smooth motion's pictures are the ones shown: draw_smooth's)
 			const bool c = compose && i + 1 == batch.size() && !m_smoothing;
-			if (m_gpu) m_gpu->apply(p, c);
+			const bool held = track_cut(p);
+			if (m_gpu && held && c) { m_gpu->apply(p, false); m_gpu->compose(with_held(p)); }
+			else if (m_gpu) m_gpu->apply(p, c);
 			else m_cpu.apply(p, c);
 			composed = composed || c;
 			if (c) note_screen(p);
@@ -287,7 +290,14 @@ public:
 		m_last_g = g;
 		m_fresh = false;
 		std::vector<const stv::frame_packet *> rp;
-		for (auto &p : m_recent) rp.push_back(&p);
+		std::deque<stv::frame_packet> held;   // (cut_hold: the updates whose VDP2 is held, copies with the held VDP2)
+		for (auto &p : m_recent) {
+			auto h = m_held_at.find(p.frame);
+			if (h == m_held_at.end()) { rp.push_back(&p); continue; }
+			held.push_back(p);
+			put_vdp2(held.back(), *h->second);
+			rp.push_back(&held.back());
+		}
 		stv::gpu_renderer::smooth_info si;
 		bool drawn = false;
 		note_screen(m_recent.back());
@@ -540,6 +550,110 @@ private:
 	bool m_smoothing = false;          // in-between pictures are what's shown
 	bool m_fresh = false;              // frames drawn since the last in-between picture
 	double m_last_g = -1;
+	// ---- cut_hold: on a camera cut, VDP2's picture held until VDP1's shows the cut too ----
+	// VF Kids' 3D runs some frames behind the camera it gives VDP2: at a cut (TIME OVER to WINNER) the backdrop and
+	// floor jump to the new camera while the fighters are still drawn from the old one for up to 4 frames (the game's
+	// own; with smooth motion and the 3D models off too). Above 1x with the 3D models (not Arcade), when VDP2's floor
+	// the NBGs' scroll jumps in an update whose VDP1 list doesn't, the NBGs' scroll from before
+	// the jump is kept (put_vdp2) until VDP1's 3D jumps too, at most HOLD_MAX updates.
+	struct vdp2_state { std::vector<uint16_t> regs; std::vector<uint8_t> vram, cram; };
+	static constexpr int HOLD_MAX = 4;   // (the game's lag at the cuts seen: 1-4 updates)
+	std::shared_ptr<const vdp2_state> m_prev2, m_hold2;
+	int m_hold_left = 0;
+	bool m_have_sig = false;
+	double m_v2sig[9] = {}, m_v1sig[3] = {};
+	uint16_t m_sc[9] = {};
+	std::map<uint64_t, std::shared_ptr<const vdp2_state>> m_held_at;   // (updates shown with a held VDP2, for smooth motion)
+	// the held picture: the update's own VDP2 with the NBGs' scroll (0x070-0x09F) from before the cut, so the
+	// backdrop stays on the old view and the HUD's text (layers that didn't scroll) stays current
+	static void put_vdp2(stv::frame_packet &q, const vdp2_state &v)
+	{
+		if (q.vdp2_regs.size() < 0x100 || v.regs.size() < 0x100) return;
+		for (int r = 0x070; r < 0x0a0; r += 2) q.vdp2_regs[size_t(r >> 1)] = v.regs[size_t(r >> 1)];
+	}
+	stv::frame_packet with_held(const stv::frame_packet &p) const
+	{
+		stv::frame_packet q;
+		q.frame = p.frame; q.vblank_frame = p.vblank_frame; q.odd = p.odd; q.vdp1_display = p.vdp1_display;
+		q.vdp1_fb_mode = p.vdp1_fb_mode; q.vdp1_double_interlace = p.vdp1_double_interlace; q.vdp1_tvmr = p.vdp1_tvmr;
+		q.vdp1_fbcr = p.vdp1_fbcr; q.stage = p.stage;
+		q.vdp2_regs = p.vdp2_regs; q.vdp2_vram = p.vdp2_vram; q.vdp2_cram = p.vdp2_cram;
+		put_vdp2(q, *m_hold2);
+		return q;
+	}
+	// RBG0's parameter table A: Xst, Yst, Zst and the matrix A-F, as numbers
+	static bool v2_sig(const stv::frame_packet &p, double *o)
+	{
+		if (p.vdp2_regs.size() < 0x100 || p.vdp2_vram.size() < 0x80000) return false;
+		auto R = [&](int byte) { return p.vdp2_regs[size_t(byte >> 1)]; };
+		if (!(R(0x020) & 0x10)) return false;   // (RBG0 on)
+		const uint32_t t = ((uint32_t(R(0x0bc) & 7) << 16 | (R(0x0be) & 0xfffe)) * 2) & 0x7ffff;
+		auto L = [&](int off) { const uint32_t a = (t + uint32_t(off)) & 0x7fffc; return int32_t(uint32_t(p.vdp2_vram[a]) << 24 | uint32_t(p.vdp2_vram[a + 1]) << 16 | uint32_t(p.vdp2_vram[a + 2]) << 8 | p.vdp2_vram[a + 3]); };
+		for (int k = 0; k < 3; k++) o[k] = (L(k * 4) >> 6) / 1024.0;              // (13.10)
+		for (int k = 0; k < 6; k++) o[3 + k] = (L(0x1c + k * 4) >> 6) / 1024.0;   // (4.10)
+		return true;
+	}
+	// VDP1's 3D: the mean corner and the mean spread of the polygons and distorted sprites of the update's last list
+	static bool v1_sig(const stv::frame_packet &p, double *o)
+	{
+		for (auto e = p.vdp1.rbegin(); e != p.vdp1.rend(); ++e) {
+			if (e->kind != stv::vdp1_event::draw || !e->vram) continue;
+			const std::vector<uint8_t> &v = *e->vram;
+			double sx = 0, sy = 0; int n = 0;
+			std::vector<std::pair<double, double>> pts;
+			for (const stv::vdp1_cmd &c : e->cmds) {
+				if (c.addr + 0x20 > v.size()) continue;
+				const int type = v[c.addr + 1] & 0xf;
+				if (type != 2 && type != 4) continue;
+				for (int k = 0; k < 4; k++) {
+					const double x = int16_t(v[c.addr + 0x0c + k * 4] << 8 | v[c.addr + 0x0d + k * 4]) + c.local_x;
+					const double y = int16_t(v[c.addr + 0x0e + k * 4] << 8 | v[c.addr + 0x0f + k * 4]) + c.local_y;
+					sx += x; sy += y; n++; pts.push_back({ x, y });
+				}
+			}
+			if (n < 40) return false;
+			o[0] = sx / n; o[1] = sy / n;
+			double d = 0;
+			for (auto &q : pts) d += std::abs(q.first - o[0]) + std::abs(q.second - o[1]);
+			o[2] = d / n;
+			return true;
+		}
+		return false;
+	}
+	bool track_cut(const stv::frame_packet &p)
+	{
+		auto cur = std::make_shared<vdp2_state>(vdp2_state{ p.vdp2_regs, {}, {} });   // (the registers only: 512 bytes)
+		double s2[9], s1[3];
+		const bool h2 = v2_sig(p, s2), h1 = v1_sig(p, s1);
+		double d2 = 0, d1 = 0, dn = 0;
+		uint16_t sc[9] = {};
+		if (p.vdp2_regs.size() >= 0x100) {   // (the NBGs' scroll: NBG0/1 integer x, y; NBG2/3 x, y)
+			const int at[9] = { 0x070, 0x074, 0x080, 0x084, 0x090, 0x092, 0x094, 0x096, 0x020 };
+			for (int k = 0; k < 9; k++) sc[k] = p.vdp2_regs[size_t(at[k] >> 1)];
+			if (m_have_sig && sc[8] == m_sc[8])
+				for (int k = 0; k < 8; k++) { const int d = std::abs(int16_t((sc[k] - m_sc[k]) << 5) >> 5); dn = std::max(dn, d / 48.0); }
+			std::copy(sc, sc + 9, m_sc);
+		}
+		if (h2 && m_have_sig) for (int k = 0; k < 9; k++) d2 += std::abs(s2[k] - m_v2sig[k]) / (k < 3 ? 64.0 : 0.25);
+		if (h1 && m_have_sig) d1 = (std::abs(s1[0] - m_v1sig[0]) + std::abs(s1[1] - m_v1sig[1])) / 24.0 + std::abs(s1[2] - m_v1sig[2]) / 8.0;
+		const bool jump2 = dn > 2.0 && h1, jump1 = d1 > 1.0;   // (the backdrop's jump, > 96 dots, with the 3D on screen; RBG0's isn't held, so it isn't a cause)
+		const bool on = m_gpu && m_pic.scale > 1 && m_pic.use_3d && !getenv("VF2_KIDS_NO_HOLD");
+		if (!on) m_hold_left = 0;
+		else if (m_hold_left > 0) {
+			if (jump1) m_hold_left = 0;   // (the update whose list has the cut: its own backdrop)
+			else --m_hold_left;
+		}
+		else if (jump2 && !jump1 && m_prev2) { m_hold2 = m_prev2; m_hold_left = HOLD_MAX; }
+		if (getenv("VF2_KIDS_CUTLOG"))
+			fprintf(stderr, "cut %llu d2 %.2f dn %.2f d1 %.2f hold %d\n", (unsigned long long)p.frame, d2, dn, d1, m_hold_left);
+		if (h2) std::copy(s2, s2 + 9, m_v2sig);
+		if (h1) std::copy(s1, s1 + 3, m_v1sig);
+		m_have_sig = m_have_sig || (h1 && h2);
+		m_prev2 = cur;
+		while (!m_held_at.empty() && m_held_at.begin()->first + 16 < p.frame) m_held_at.erase(m_held_at.begin());
+		if (m_hold_left > 0) { m_held_at[p.frame] = m_hold2; return true; }
+		return false;
+	}
 	bool m_wall = false;               // the newest picture is "TRY NEXT STAGE" (wall_screen)
 
 	// "TRY NEXT STAGE": its wall is NBG2's (the layer kept in the 4:3 middle), recognised by a hash of the map's
