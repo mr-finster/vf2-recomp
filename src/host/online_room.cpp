@@ -1073,6 +1073,11 @@ void Online::room2_seat()
 	m.seen_token = m.seat.token;
 	// (the one who stays: the table's holder, a winner on, against the newcomer; the stage select the newcomer's, in VF3)
 	m.stayer = m.holder == "a" || m.holder == "b" ? m.holder : "";
+	// (VF4, foops: the holder as last heard can still be the match before's on a newcomer's side, so the newcomer took
+	// itself for the one staying on, pressed itself in and kept a fighter: the seat says which side this one has)
+	const std::string other = m.seat.side == "a" ? "b" : m.seat.side == "b" ? "a" : "";
+	if (challenger && !m.seat.side.empty()) m.stayer = m.seat.side;   // (at the table already, a new challenger: this side stays)
+	else if (!stayed && !m.stayer.empty() && !other.empty()) m.stayer = other;   // (come from the line: the other side stays)
 	if (!use_terms(m.seat.as)) {   // (can't play this one: the lobby moves on when neither says started)
 		log("Rooms 2: the opponent's terms can't be played (" + m.seat.as + ")");
 		m.failed_token = m.seat.token;
