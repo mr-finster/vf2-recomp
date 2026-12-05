@@ -3,6 +3,7 @@
 // fight (Cheats > Fight switches, the select); this is what practice adds: the dummy's inputs, the damage read off the
 // energies before they're refilled, and the inputs' history. No board here: the host feeds it each frame.
 #pragma once
+#include <cstdio>
 #include <cstdint>
 #include <deque>
 #include <string>
@@ -87,12 +88,21 @@ struct Damage {
 	// totals under them. Labels: the menu language's "Hit Combo", "Damage", "Total Damage", "Max Combo Damage" (escaped)
 	std::string rml(bool combo_on, const std::string &l_combo, const std::string &l_damage, const std::string &l_total, const std::string &l_best) const
 	{
+		// Each ribbon's slanted right edge (a quarter of its height) carries on from the one above, so the edges make one
+		// line: a row sits further left by the slant of the rows above it and their 3dp gaps
 		std::string out;
+		float shift = 0;
+		auto row = [&](const char *cls, int h, const std::string &body) {
+			char st[48];
+			snprintf(st, sizeof st, "margin-right:%.2fdp", shift);
+			out += std::string("<div class=\"") + cls + "\" style=\"" + st + "\">" + body + "</div>";
+			shift += (h + 3) / 4.0f;
+		};
 		if (combo_on) {
-			if (hits > 1) out += "<div class=\"rb\"><span class=\"hn\">" + std::to_string(hits) + "</span> " + l_combo + "</div>";
-			out += "<div class=\"rb\"><span class=\"dn\">" + std::to_string(total) + "</span> " + l_damage + "</div>";
+			if (hits > 1) row("rb", 40, "<span class=\"hn\">" + std::to_string(hits) + "</span> " + l_combo);
+			row("rb", 40, "<span class=\"dn\">" + std::to_string(total) + "</span> " + l_damage);
 		}
-		out += "<div class=\"rb sm\">" + l_total + " " + std::to_string(all) + "  \xc2\xb7  " + l_best + " " + std::to_string(best) + "</div>";
+		row("rb sm", 24, l_total + " " + std::to_string(all) + "  \xc2\xb7  " + l_best + " " + std::to_string(best));
 		return out;
 	}
 };
