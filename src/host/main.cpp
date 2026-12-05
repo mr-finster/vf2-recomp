@@ -3859,6 +3859,8 @@ int main(int argc, char **argv)
 		practice::InputLog log[2];
 		uint64_t frame = 0, phase_at = 0;
 		bool picked = false;
+		bool was_recording = false;
+		bool recording = false;       // (Record dummy: player 1's controls on the dummy, into dummy.rec)
 	} prac;
 	auto practice_hide = [&] { for (int p = 0; p < 2; p++) menu.set_practice(p, "", ""); };
 	auto practice_stop = [&] {
@@ -3871,7 +3873,7 @@ int main(int argc, char **argv)
 	};
 	auto practice_page = [&] {
 		menu_page p{ tr::PR_PAGE, "", {} };
-		static const tr::text DUMMY[] = { tr::PR_D_STAND, tr::PR_D_CROUCH, tr::PR_D_GUARD, tr::PR_D_GUARD_LOW, tr::PR_D_GUARD_ALL, tr::PR_D_CPU };
+		static const tr::text DUMMY[] = { tr::PR_D_STAND, tr::PR_D_CROUCH, tr::PR_D_GUARD, tr::PR_D_GUARD_LOW, tr::PR_D_GUARD_ALL, tr::PR_D_CPU, tr::PR_D_PLAYBACK };
 		static const tr::text INPUTS[] = { tr::OFF, tr::P_PLAYER_1, tr::C_BOTH };
 		if (prac.phase == practice_state::OFF)
 			p.items.push_back({ tr::PR_START, tr::PR_START_HELP, {}, {}, [&] {
@@ -3888,7 +3890,14 @@ int main(int argc, char **argv)
 				const bool was_cpu = cfg.practice_dummy == practice::CPU;
 				cfg.practice_dummy = wrap(cfg.practice_dummy + d, practice::N_DUMMY); cfg_dirty = true;
 				// (live in a fight, but the CPU or not is the select's: for that, Start practice again)
-				if (prac.phase != practice_state::OFF && !was_cpu && cfg.practice_dummy != practice::CPU) prac.dummy.kind = cfg.practice_dummy;
+				if (prac.phase != practice_state::OFF && !was_cpu && cfg.practice_dummy != practice::CPU) { prac.dummy.kind = cfg.practice_dummy; prac.dummy.at = 0; }
+			} });
+		if (prac.phase == practice_state::FIGHT && prac.dummy.kind != practice::CPU)
+			p.items.push_back({ prac.recording ? tr::PR_RECORD_STOP : tr::PR_RECORD, tr::PR_RECORD_HELP, {}, {}, [&] {
+				if (prac.recording) { prac.recording = false; menu.close(); return; }   // (stopped: the frame loop puts it on Playback)
+				prac.dummy.rec.clear(); prac.recording = true;
+				menu.close();
+				menu.toast(tr::PR_RECORDING, 3);
 			} });
 		p.items.push_back({ tr::PR_FIGHTER, tr::PR_FIGHTER_HELP,
 			[&] { return std::string(practice::FIGHTER_NAME[cfg.practice_fighter]); },
@@ -5166,8 +5175,22 @@ int main(int argc, char **argv)
 						else if (c >= 4 && c < 6) { press(m.m_in2, practice::P); prac.picked = true; }
 					}
 				}
+				if (prac.was_recording && !prac.recording) {   // (a recording over, stopped or 10 s: played back)
+					prac.dummy.kind = cfg.practice_dummy = practice::PLAYBACK; prac.dummy.at = 0;
+					fprintf(stderr, "practice: recorded %zu frames, played back\n", prac.dummy.rec.size());
+				}
+				prac.was_recording = prac.recording;
+				static const long test_record = getenv("VF2_TEST_RECORD") ? atol(getenv("VF2_TEST_RECORD")) : -1;   // (tests: Record dummy that many frames into the fight)
+				if (prac.phase == practice_state::FIGHT && test_record >= 0 && prac.frame - prac.phase_at == uint64_t(test_record)) { prac.dummy.rec.clear(); prac.recording = true; fprintf(stderr, "practice: recording\n"); }
 				if (prac.phase == practice_state::FIGHT && mode == 9) {
-					if (!cpu) {   // (player 2's own pad left out: the dummy's)
+					if (prac.recording) {   // (Record dummy: player 1's controls the dummy's, player 1 held still; 10 s at most)
+						const uint8_t mine = uint8_t(live[1] | uint8_t(~ports[input_script::IN1]));   // (the pad's or a script's)
+						prac.dummy.rec.push_back(mine);
+						live[2] = mine; live[1] = 0;
+						m.m_in1 = ports[input_script::IN1];
+						m.m_in2 = ports[input_script::IN2] & ~live[2];
+						if (prac.dummy.rec.size() >= practice::RECORD_MAX) prac.recording = false;
+					} else if (!cpu) {   // (player 2's own pad left out: the dummy's)
 						live[2] = prac.dummy.next();
 						m.m_in2 = ports[input_script::IN2] & ~live[2];
 					}

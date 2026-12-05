@@ -537,7 +537,7 @@ struct settings
 		flag("no_time_limit", no_time_limit);
 		num("ring_cheat", ring_cheat, 0, 2);
 		num("jacky_bird", jacky_bird, 0, 2);
-		num("practice_dummy", practice_dummy, 0, 5);
+		num("practice_dummy", practice_dummy, 0, 5);   // (not Playback: a recording isn't kept)
 		num("practice_fighter", practice_fighter, 0, 9);
 		num("practice_inputs", practice_inputs, 0, 2);
 		flag("practice_damage", practice_damage);

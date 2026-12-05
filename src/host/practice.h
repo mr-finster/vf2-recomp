@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <string>
+#include <vector>
 
 namespace practice {
 
@@ -19,12 +20,15 @@ constexpr int FIGHTER_ID[N_FIGHTERS] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 10 };
 constexpr const char *FIGHTER_NAME[N_FIGHTERS] = { "Akira", "Jacky", "Sarah", "Kage", "Lau", "Jeffry", "Pai", "Wolf", "Shun", "Lion" };
 
 // The dummy: what player 2 does. Guard is VF's own button: standing it guards highs and mids, crouching (Down) lows
-enum Dummy { STAND, CROUCH, GUARD, GUARD_CROUCH, GUARD_RANDOM, CPU, N_DUMMY };
+enum Dummy { STAND, CROUCH, GUARD, GUARD_CROUCH, GUARD_RANDOM, CPU, PLAYBACK, N_DUMMY };   // (PLAYBACK: a recording, on a loop)
+constexpr size_t RECORD_MAX = 600;   // (a recording's frames: 10 s)
 
 struct DummyInput {
 	int kind = GUARD;
 	uint32_t rng = 0x9e3779b9u;
 	bool low = false;           // (GUARD_RANDOM: crouching now)
+	std::vector<uint8_t> rec;   // (PLAYBACK: the inputs recorded, a frame each; none: it stands)
+	size_t at = 0;
 	int hold = 0;               // (GUARD_RANDOM: frames left before it may switch)
 	// The dummy's input for the next frame (pressed = 1); CPU: none (the game plays it)
 	uint8_t next()
@@ -40,6 +44,10 @@ struct DummyInput {
 				hold = 20 + int((rng >> 8) % 60);
 			}
 			return uint8_t(G | (low ? DOWN : 0));
+		case PLAYBACK:
+			if (rec.empty()) return 0;
+			if (at >= rec.size()) at = 0;
+			return rec[at++];
 		default: return 0;
 		}
 	}
