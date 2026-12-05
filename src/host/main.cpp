@@ -5187,7 +5187,7 @@ int main(int argc, char **argv)
 						const uint8_t mine = uint8_t(live[1] | uint8_t(~ports[input_script::IN1]));   // (the pad's or a script's)
 						prac.dummy.rec.push_back(mine);
 						live[2] = mine; live[1] = 0;
-						m.m_in1 = ports[input_script::IN1];
+						m.m_in1 = 0xff;   // (player 1 still: nothing pressed, a script's or the pad's)
 						m.m_in2 = ports[input_script::IN2] & ~live[2];
 						if (prac.dummy.rec.size() >= practice::RECORD_MAX) prac.recording = false;
 					} else if (!cpu) {   // (player 2's own pad left out: the dummy's)
