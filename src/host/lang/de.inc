@@ -281,6 +281,8 @@ T(C_BIRD_HELP, "Der Vogel auf Jackys Stage. Klassisch: Beide Spieler halten Star
 T(C_BIRD_CLASSIC, "Klassisch")
 T(C_BIRD_EASY, "Leicht")
 T(C_BIRD_ALWAYS, "Immer")
+T(C_KAGE_MASK, "Kages Maske")
+T(C_KAGE_MASK_HELP, "Aus: wie am Automaten (20 Siege in Folge mit Kage). An: seine Maske fällt jedes Mal, wenn er zu Boden geht. Nur offline.")
 T(C_SECRET, "Geheime Figur")
 T(C_SECRET_HELP, "Setzt einen Kämpfer, den der Automat dich nie wählen ließ, auf Akiras Platz in der Spielerauswahl, für beide Spieler: Dural, den Endgegner, oder MUE und KOJAC, zwei unbenutzte Kämpfer, die im Spiel geblieben sind. MUE und KOJAC sind aus, solange der Kämpfer eines Spielers Zufall oder Seed ist.")
 

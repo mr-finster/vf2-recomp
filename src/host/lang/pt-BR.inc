@@ -281,6 +281,8 @@ T(C_BIRD_HELP, "O pássaro do cenário do Jacky. Clássico: os dois jogadores se
 T(C_BIRD_CLASSIC, "Clássico")
 T(C_BIRD_EASY, "Fácil")
 T(C_BIRD_ALWAYS, "Sempre")
+T(C_KAGE_MASK, "Máscara do Kage")
+T(C_KAGE_MASK_HELP, "Desligado: como no fliperama (20 vitórias seguidas com Kage). Ligado: a máscara cai sempre que ele é derrubado. Só offline.")
 T(C_SECRET, "Personagem secreto")
 T(C_SECRET_HELP, "Põe um lutador que o arcade nunca deixou escolher no lugar do Akira na seleção, para os dois jogadores: Dural, a chefe final, ou MUE e KOJAC, dois lutadores não usados que ficaram no jogo. MUE e KOJAC ficam desligados enquanto o lutador de um jogador for Aleatório ou Semente.")
 

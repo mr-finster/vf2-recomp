@@ -3374,6 +3374,9 @@ int main(int argc, char **argv)
 		p.items.push_back({ tr::C_BIRD, tr::C_BIRD_HELP,
 			[&] { return std::string(BIRD[cfg.jacky_bird]); },
 			[&](int d) { cfg.jacky_bird = wrap(cfg.jacky_bird + d, 3); cfg_dirty = true; } });
+		p.items.push_back({ tr::C_KAGE_MASK, tr::C_KAGE_MASK_HELP,
+			[&] { return on_off(cfg.kage_mask); },
+			[&](int) { cfg.kage_mask = !cfg.kage_mask; cfg_dirty = true; } });
 		p.items.push_back(back_item());
 		return p;
 	};
@@ -3455,8 +3458,8 @@ int main(int argc, char **argv)
 			[&] { return on_off(cfg.random_cpu); },
 			[&](int) { cfg.random_cpu = !cfg.random_cpu; cfg_dirty = true; } });   // (applied as the game restarts)
 		heading(tr::C_FIGHT_HEAD);
-		p.items.push_back({ tr::C_FIGHT_SWITCHES, listed({ tr::C_INFINITE, tr::C_ONE_HIT, tr::C_NO_TIME, tr::C_RING, tr::C_BIRD }),
-			[&] { return on_off(cfg.infinite_energy || cfg.one_hit_ko || cfg.no_time_limit || cfg.ring_cheat || cfg.jacky_bird); },
+		p.items.push_back({ tr::C_FIGHT_SWITCHES, listed({ tr::C_INFINITE, tr::C_ONE_HIT, tr::C_NO_TIME, tr::C_RING, tr::C_BIRD, tr::C_KAGE_MASK }),
+			[&] { return on_off(cfg.infinite_energy || cfg.one_hit_ko || cfg.no_time_limit || cfg.ring_cheat || cfg.jacky_bird || cfg.kage_mask); },
 			{}, [&] { menu.push(fight_page()); } });
 		heading(tr::C_SECRET_HEAD);
 		static const int SECRET[] = { 0, 9, 11, 12 };
@@ -5239,6 +5242,14 @@ int main(int argc, char **argv)
 				}
 			} else if (!g_match_board && !online.playing())   // (all off too: Ring back to Normal puts the game's width back)
 				m.fight_cheats(cfg.infinite_energy, cfg.one_hit_ko, cfg.no_time_limit, cfg.ring_cheat, cfg.jacky_bird);
+			if (!g_match_board && !online.playing()) {   // (Kage's mask: the flag 20 wins in a row with Kage toggles, 0x500230, held on; off again: cleared as power-on has it. Offline only: it changes the fight)
+				static bool forced = false;
+				auto &wr = const_cast<std::vector<u8> &>(m.workram());
+				if (wr.size() > 0x233) {
+					if (cfg.kage_mask) { wr[0x230] = 1; wr[0x231] = wr[0x232] = wr[0x233] = 0; forced = true; }
+					else if (forced) { wr[0x230] = wr[0x231] = wr[0x232] = wr[0x233] = 0; forced = false; }
+				}
+			}
 			auto [shot_first, shot_last] = script.shots.equal_range(game_frame);
 			for (auto it = shot_first; it != shot_last; ++it)
 				write_png(("build/host_" + it->second + ".png").c_str(), picture->data(), picture->width(), picture->height());

@@ -281,6 +281,8 @@ T(C_BIRD_HELP, "Ptak na arenie Jacky'ego. Klasycznie: obaj gracze trzymają Star
 T(C_BIRD_CLASSIC, "Klasycznie")
 T(C_BIRD_EASY, "Łatwo")
 T(C_BIRD_ALWAYS, "Zawsze")
+T(C_KAGE_MASK, "Maska Kage")
+T(C_KAGE_MASK_HELP, "Wył.: jak na automacie (20 wygranych z rzędu Kage). Wł.: maska spada za każdym razem, gdy upada. Tylko offline.")
 T(C_SECRET, "Tajna postać")
 T(C_SECRET_HELP, "Stawia postać, której automat nigdy nie pozwalał wybrać, na miejscu Akiry w wyborze postaci, dla obu graczy: Dural, ostatnią przeciwniczkę, albo MUE i KOJAC, dwie nieużywane postacie, które zostały w grze. MUE i KOJAC są wyłączone, gdy postać któregoś gracza to Losowa lub Ziarno.")
 

@@ -281,6 +281,8 @@ T(C_BIRD_HELP, "杰克场地上的鸟。经典：双方玩家按住开始、下�
 T(C_BIRD_CLASSIC, "经典")
 T(C_BIRD_EASY, "简单")
 T(C_BIRD_ALWAYS, "总是")
+T(C_KAGE_MASK, "Kage 的面罩")
+T(C_KAGE_MASK_HELP, "关：与街机相同（用 Kage 连胜 20 场）。开：每次被击倒面罩都会掉落。仅限离线。")
 T(C_SECRET, "隐藏角色")
 T(C_SECRET_HELP, "把街机从不让你选的角色放到选人画面 Akira 的位置，双方都能选：最终首领 Dural，或游戏中留下的两名未使用角色 MUE 和 KOJAC。玩家的角色为随机或种子时，MUE 和 KOJAC 关闭。")
 

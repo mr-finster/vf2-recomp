@@ -281,6 +281,8 @@ T(C_BIRD_HELP, "재키 스테이지의 새. 클래식: 두 플레이어가 스�
 T(C_BIRD_CLASSIC, "클래식")
 T(C_BIRD_EASY, "쉬움")
 T(C_BIRD_ALWAYS, "항상")
+T(C_KAGE_MASK, "카게의 가면")
+T(C_KAGE_MASK_HELP, "끔: 아케이드처럼 (카게로 20연승). 켬: 다운될 때마다 가면이 벗겨집니다. 오프라인 전용.")
 T(C_SECRET, "숨겨진 캐릭터")
 T(C_SECRET_HELP, "아케이드에서는 고를 수 없던 캐릭터를 플레이어 셀렉트의 아키라 자리에 넣어요. 두 플레이어 모두: 최종 보스 듀랄, 또는 게임에 남아 있는 미사용 캐릭터 MUE와 KOJAC. 플레이어의 캐릭터가 랜덤이나 시드면 MUE와 KOJAC은 꺼져요.")
 

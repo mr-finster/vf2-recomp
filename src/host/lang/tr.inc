@@ -282,6 +282,8 @@ T(C_BIRD_HELP, "Jacky'nin sahnesindeki kuş. Klasik: iki oyuncu da Start, aşağ
 T(C_BIRD_CLASSIC, "Klasik")
 T(C_BIRD_EASY, "Kolay")
 T(C_BIRD_ALWAYS, "Her zaman")
+T(C_KAGE_MASK, "Kage'nin maskesi")
+T(C_KAGE_MASK_HELP, "Kapalı: salondaki gibi (Kage ile üst üste 20 galibiyet). Açık: her yere düştüğünde maskesi çıkar. Yalnızca çevrimdışı.")
 T(C_SECRET, "Gizli karakter")
 T(C_SECRET_HELP, "Salon makinesinin seçtirmediği bir dövüşçüyü, oyuncu seçiminde Akira'nın yerine koyar, iki oyuncu için de: son boss Dural ya da oyunda kalmış iki kullanılmamış dövüşçü MUE ve KOJAC. Bir oyuncunun dövüşçüsü Rastgele ya da Tohum iken MUE ve KOJAC kapalıdır.")
 

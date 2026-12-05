@@ -342,6 +342,7 @@ struct settings
 	int infinite_energy = 0;        // bit 0 player 1, bit 1 player 2
 	bool one_hit_ko = false, no_time_limit = false;
 	int ring_cheat = 0;             // 0 the game's (Arcade settings' Ring size), 1 tiny (650), 2 huge (5000: no ring outs)
+	bool kage_mask = false;         // Cheats: Kage's mask off whenever he's knocked down (the arcade's 20-win flag, work RAM 0x230)
 	int jacky_bird = 0;             // Jacky's stage's bird: 0 the arcade's code (both players), 1 one player's, 2 always
 	int practice_dummy = 2;         // Practice: the dummy (practice::Dummy: 0 stand, 1 crouch, 2 guard, 3 guard crouching, 4 guard at random, 5 the CPU, 6 guard then counter)
 	int practice_counter = 3;       // Practice: Guard, then counter's move (practice::COUNTERS: 3 d+P)
@@ -538,6 +539,7 @@ struct settings
 		flag("no_time_limit", no_time_limit);
 		num("ring_cheat", ring_cheat, 0, 2);
 		num("jacky_bird", jacky_bird, 0, 2);
+		{ int km = kage_mask; num("kage_mask", km, 0, 1); kage_mask = km; }
 		num("practice_dummy", practice_dummy, 0, 6);   // (not Playback: a recording isn't kept)
 		num("practice_counter", practice_counter, 0, 9);
 		num("practice_fighter", practice_fighter, 0, 9);
@@ -657,6 +659,7 @@ struct settings
 		if (no_time_limit) fprintf(f, "no_time_limit = 1\n");
 		if (ring_cheat) fprintf(f, "ring_cheat = %d\n", ring_cheat);
 		if (jacky_bird) fprintf(f, "jacky_bird = %d\n", jacky_bird);
+		if (kage_mask) fprintf(f, "kage_mask = 1\n");
 		fprintf(f, "practice_dummy = %d\npractice_fighter = %d\npractice_inputs = %d\npractice_damage = %d\npractice_stage = %d\npractice_chamber = %d\npractice_counter = %d\n", practice_dummy, practice_fighter, practice_inputs, int(practice_damage), practice_stage, int(practice_chamber), practice_counter);
 		if (debug_mode) fprintf(f, "debug_mode = 1\n");
 		if (stage >= 0) fprintf(f, "stage_select = %d\n", stage);

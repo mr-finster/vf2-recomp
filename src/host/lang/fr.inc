@@ -281,6 +281,8 @@ T(C_BIRD_HELP, "L'oiseau du stage de Jacky. Classique\xC2\xA0: les deux joueurs 
 T(C_BIRD_CLASSIC, "Classique")
 T(C_BIRD_EASY, "Facile")
 T(C_BIRD_ALWAYS, "Toujours")
+T(C_KAGE_MASK, "Masque de Kage")
+T(C_KAGE_MASK_HELP, "Désactivé : comme la borne (20 victoires d'affilée avec Kage). Activé : son masque tombe chaque fois qu'il est mis à terre. Hors ligne uniquement.")
 T(C_SECRET, "Personnage secret")
 T(C_SECRET_HELP, "Met un combattant que l'arcade n'a jamais laissé choisir à la place d'Akira sur la sélection, pour les deux joueurs\xC2\xA0: Dural, le boss final, ou MUE et KOJAC, deux combattants inutilisés restés dans le jeu. MUE et KOJAC sont désactivés tant que le combattant d'un joueur est Aléatoire ou Graine.")
 

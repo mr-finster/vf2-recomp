@@ -281,6 +281,8 @@ T(C_BIRD_HELP, "L'uccello dello stage di Jacky. Classico: entrambi i giocatori t
 T(C_BIRD_CLASSIC, "Classico")
 T(C_BIRD_EASY, "Facile")
 T(C_BIRD_ALWAYS, "Sempre")
+T(C_KAGE_MASK, "Maschera di Kage")
+T(C_KAGE_MASK_HELP, "Off: come in sala (20 vittorie di fila con Kage). On: la maschera cade ogni volta che va a terra. Solo offline.")
 T(C_SECRET, "Personaggio segreto")
 T(C_SECRET_HELP, "Mette un lottatore che l'arcade non ti ha mai lasciato scegliere al posto di Akira nella selezione, per entrambi i giocatori: Dural, il boss finale, o MUE e KOJAC, due lottatori inutilizzati rimasti nel gioco. MUE e KOJAC sono spenti finché il lottatore di un giocatore è Casuale o Seme.")
 

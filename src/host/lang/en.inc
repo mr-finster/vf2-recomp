@@ -288,6 +288,8 @@ T(C_BIRD_HELP, "The bird on Jacky's stage. Classic: both players hold Start, Dow
 T(C_BIRD_CLASSIC, "Classic")
 T(C_BIRD_EASY, "Easy")
 T(C_BIRD_ALWAYS, "Always")
+T(C_KAGE_MASK, "Kage's mask")
+T(C_KAGE_MASK_HELP, "Off: as the arcade (20 wins in a row with Kage). On: his mask comes off whenever he's knocked down. Offline only.")
 T(C_SECRET, "Secret character")
 T(C_SECRET_HELP, "Puts a fighter the arcade never let you pick in Akira's spot on the player select, for either player: Dural, the final boss, or MUE and KOJAC, two unused fighters left in the game. MUE and KOJAC are off while a player's fighter is Random or Seed.")   // (its values: Off, then the fighters' names as they are)
 

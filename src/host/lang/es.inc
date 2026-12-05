@@ -281,6 +281,8 @@ T(C_BIRD_HELP, "El pájaro del escenario de Jacky. Clásico: los dos jugadores m
 T(C_BIRD_CLASSIC, "Clásico")
 T(C_BIRD_EASY, "Fácil")
 T(C_BIRD_ALWAYS, "Siempre")
+T(C_KAGE_MASK, "Máscara de Kage")
+T(C_KAGE_MASK_HELP, "Desactivado: como en la recreativa (20 victorias seguidas con Kage). Activado: pierde la máscara cada vez que cae. Solo sin conexión.")
 T(C_SECRET, "Personaje secreto")
 T(C_SECRET_HELP, "Pone un luchador que el arcade nunca dejó elegir en el hueco de Akira en la selección, para los dos jugadores: Dural, la jefa final, o MUE y KOJAC, dos luchadores sin usar que quedaron en el juego. MUE y KOJAC se desactivan mientras el luchador de un jugador sea Aleatorio o Semilla.")
 
