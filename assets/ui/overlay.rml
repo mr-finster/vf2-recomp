@@ -32,7 +32,8 @@
 		#pdmg1 { right: 2.8%; }
 		#prac .rb { decorator: tiled-horizontal(ribbon_l.png, ribbon_c.png, ribbon_r.png); float: right; clear: right; white-space: nowrap; padding: 0 12dp 0 26dp; margin-bottom: 3dp; height: 40dp; line-height: 40dp; font-weight: 700; font-style: italic; font-size: 20dp; color: #ffffff; }
 		#prac .rb .hn { font-size: 32dp; color: #ffd23f; }
-		#prac .rb .dn { font-size: 32dp; color: #ffffff; }
+		#prac .rb .dn { font-size: 32dp; color: #ffd23f; }
+		#prac .rb .sn { color: #ffd23f; }
 		#prac .rb.sm { height: 24dp; line-height: 24dp; font-size: 14dp; font-style: normal; font-weight: 600; color: #cfd6e6; }
 		#fps {
 			position: absolute;

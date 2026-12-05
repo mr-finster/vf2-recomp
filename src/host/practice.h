@@ -132,7 +132,7 @@ struct Damage {
 			if (hits > 1) row("rb", 40, "<span class=\"hn\">" + std::to_string(hits) + "</span> " + l_combo);
 			row("rb", 40, "<span class=\"dn\">" + std::to_string(total) + "</span> " + l_damage);
 		}
-		row("rb sm", 24, l_total + " " + std::to_string(all) + "  \xc2\xb7  " + l_best + " " + std::to_string(best));
+		row("rb sm", 24, l_total + " <span class=\"sn\">" + std::to_string(all) + "</span>  \xc2\xb7  " + l_best + " <span class=\"sn\">" + std::to_string(best) + "</span>");
 		return out;
 	}
 };
