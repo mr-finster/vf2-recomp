@@ -3865,6 +3865,7 @@ int main(int argc, char **argv)
 		if (prac.phase == practice_state::OFF) return;
 		prac = practice_state();
 		practice_hide();
+		m.set_practice_hud(false);
 		reset_game();
 	};
 	auto practice_page = [&] {
@@ -3891,6 +3892,9 @@ int main(int argc, char **argv)
 		p.items.push_back({ tr::PR_FIGHTER, tr::PR_FIGHTER_HELP,
 			[&] { return std::string(practice::FIGHTER_NAME[cfg.practice_fighter]); },
 			[&](int d) { cfg.practice_fighter = wrap(cfg.practice_fighter + d, practice::N_FIGHTERS); cfg_dirty = true; } });
+		p.items.push_back({ tr::PR_STAGE, tr::PR_STAGE_HELP,
+			[&] { return cfg.practice_stage ? tr::fill(tr::PR_STAGE_N, { { "n", std::to_string(cfg.practice_stage) } }) : std::string(tr::FIGHTER_RANDOM); },
+			[&](int d) { cfg.practice_stage = wrap(cfg.practice_stage + d, 12); cfg_dirty = true; } });
 		p.items.push_back({ tr::PR_INPUTS, tr::PR_INPUTS_HELP,
 			[&] { return std::string(INPUTS[cfg.practice_inputs]); },
 			[&](int d) { cfg.practice_inputs = wrap(cfg.practice_inputs + d, 3); cfg_dirty = true; } });
@@ -3926,6 +3930,7 @@ int main(int argc, char **argv)
 			return p;
 		}
 		p.items.push_back({ tr::M_RESUME, tr::M_RESUME_HELP, {}, {}, [&] { menu.close(); } });
+		if (prac.phase != practice_state::OFF) p.items.push_back({ tr::PR_STOP, tr::PR_STOP_HELP, {}, {}, [&] { practice_stop(); } });
 		p.items.push_back({ tr::P_DISPLAY, tr::M_DISPLAY_HELP, {}, {}, [&] { menu.push(display_page()); } });
 		p.items.push_back({ tr::P_SOUND, tr::M_SOUND_HELP, {}, {}, [&] { menu.push(sound_page()); } });
 		p.items.push_back({ tr::P_GAME, tr::M_GAME_HELP, {}, {}, [&] { menu.push(game_page()); } });
@@ -5141,6 +5146,9 @@ int main(int argc, char **argv)
 					if (!m.free_play() && since % 80 < 4) press(m.m_in0, 0x01);
 					else press(m.m_in0, 0x10);
 				}
+				auto &ram = const_cast<std::vector<u8> &>(m.workram());
+				if (prac.phase == practice_state::SELECT && cfg.practice_stage && (mode == 7 || mode == 8))   // (the stage asked for: the first select after Start, as online's random stage)
+					ram[0x5b] = ram[0x64] = u8(cfg.practice_stage == 11 ? 11 : cfg.practice_stage - 1);
 				if (prac.phase == practice_state::SELECT && !cpu && mode == 7) {   // (player 2 in, steered to the dummy's fighter)
 					int col = -1;
 					if (!m.select_cursor(1, col)) {
@@ -5170,13 +5178,23 @@ int main(int argc, char **argv)
 							fprintf(stderr, "practice: a hit on player %d: %d (%d of %d left; %s)\n", p + 1, prac.dmg[p].hit, e, full, prac.dmg[p].text().c_str());
 					}
 				}
-				m.fight_cheats(3, false, true, 2, cfg.jacky_bird);
-				for (int p = 0; p < 2; p++) { int e, full; if (m.fighter_energy(p, e, full)) prac.dmg[p].refilled(e); }
+				if (prac.phase == practice_state::FIGHT && mode == 9) ram[0x4f] = ram[0x51] = 0;   // (no rounds won, a ring out's either: the match never ends, the stage stays)
+				m.set_practice_hud(prac.phase == practice_state::FIGHT);
+				// (the energy bars show the damage: a fighter's refilled once not hit for SHOW frames, or at once when low,
+				// under a third, so no hit or combo ever knocks them out)
+				m.fight_cheats(0, false, true, 2, cfg.jacky_bird);
+				for (int p = 0; p < 2; p++) {
+					int e, full;
+					if (!m.fighter_energy(p, e, full)) continue;
+					if (e < full && (e * 3 < full || !prac.dmg[p].shown(prac.frame))) { m.set_fighter_energy(p, full); e = full; }
+					prac.dmg[p].refilled(e);
+				}
 				const bool fight = prac.phase == practice_state::FIGHT && mode == 9;
 				for (int p = 0; p < 2; p++) {
 					const bool in = fight && (cfg.practice_inputs == 2 || (cfg.practice_inputs == 1 && p == 0));
+					const std::string L_COMBO = menu_escape(tr::PR_HIT_COMBO), L_DMG = menu_escape(tr::PR_DMG), L_TOTAL = menu_escape(tr::PR_TOTAL), L_BEST = menu_escape(tr::PR_BEST);
 					menu.set_practice(p, in ? prac.log[p].rml() : std::string(),
-					                  fight && cfg.practice_damage && prac.dmg[p].shown(prac.frame) ? prac.dmg[p].text() : std::string());
+					                  fight && cfg.practice_damage && prac.dmg[p].any ? prac.dmg[p].rml(prac.dmg[p].shown(prac.frame), L_COMBO, L_DMG, L_TOTAL, L_BEST) : std::string());
 				}
 			} else if (!g_match_board && !online.playing())   // (all off too: Ring back to Normal puts the game's width back)
 				m.fight_cheats(cfg.infinite_energy, cfg.one_hit_ko, cfg.no_time_limit, cfg.ring_cheat, cfg.jacky_bird);

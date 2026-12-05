@@ -46,21 +46,23 @@ struct DummyInput {
 };
 
 // Each hit's damage and a combo's total, read off a fighter's energy each frame before it's refilled. Hits on one
-// fighter less than COMBO_GAP frames apart are one combo
+// fighter less than COMBO_GAP frames apart are one combo. Kept too: the damage taken since practice started, and the
+// best combo's
 struct Damage {
-	static constexpr int COMBO_GAP = 24, SHOW = 120;   // (frames: 0.4 s between a combo's hits (a jab every 0.5 s is two hits, not a combo); shown 2 s after the last)
+	static constexpr int COMBO_GAP = 24, SHOW = 150;   // (frames: 0.4 s between a combo's hits (a jab every 0.5 s is two hits, not a combo); shown 2.5 s after the last)
 	int last = -1;              // (the energy last frame; -1 not known yet)
-	int hit = 0, hits = 0, total = 0;
+	int hit = 0, hits = 0, total = 0, all = 0, best = 0;
 	uint64_t at = 0;            // (the frame of the last hit)
 	bool any = false;
-	// a frame's energy (and its full, what a refill puts back): a fall is a hit
+	// a frame's energy: a fall is a hit
 	void frame(int energy, uint64_t now)
 	{
 		if (last >= 0 && energy < last) {
 			const int d = last - energy;
 			if (any && now - at <= uint64_t(COMBO_GAP)) { hits++; total += d; }
 			else { hits = 1; total = d; }
-			hit = d; at = now; any = true;
+			hit = d; at = now; any = true; all += d;
+			if (total > best) best = total;
 		}
 		last = energy;
 	}
@@ -70,8 +72,25 @@ struct Damage {
 	std::string text() const
 	{
 		if (!any) return "";
-		if (hits > 1) return std::to_string(hits) + " HITS  " + std::to_string(total);
+		if (hits > 1) return std::to_string(hits) + " hits " + std::to_string(total);
 		return std::to_string(hit);
+	}
+	// The overlay's: the combo (its hits, over 1) and its damage, big; under it, a panel of the numbers. Labels: the
+	// menu language's "Hit Combo", "Damage", "Total Damage", "Max Combo Damage" (escaped)
+	std::string rml(bool combo_on, const std::string &l_combo, const std::string &l_damage, const std::string &l_total, const std::string &l_best) const
+	{
+		std::string out;
+		if (combo_on) {
+			if (hits > 1) out += "<div class=\"combo\"><span class=\"big\">" + std::to_string(hits) + "</span> " + l_combo + "</div>";
+			out += "<div class=\"dmg\"><span class=\"big\">" + std::to_string(total) + "</span> " + l_damage + "</div>";
+		}
+		out += "<div class=\"panel\">";
+		auto row = [&](const std::string &k, int v) { out += "<div class=\"r\"><span class=\"k\">" + k + "</span><span class=\"v\">" + std::to_string(v) + "</span></div>"; };
+		row(l_total, all);
+		row(l_best, best);
+		row(l_damage, hit);
+		out += "</div>";
+		return out;
 	}
 };
 
@@ -83,12 +102,12 @@ struct InputLog {
 	void frame(uint8_t bits)
 	{
 		bits &= uint8_t(P | K | G | DOWN | UP | RIGHT | LEFT);
-		if (!lines.empty() && lines.front().bits == bits) { if (lines.front().frames < 99) lines.front().frames++; return; }
+		if (!lines.empty() && lines.front().bits == bits) { if (lines.front().frames < 999) lines.front().frames++; return; }
 		lines.push_front({ bits, 1 });
 		while (lines.size() > LINES) lines.pop_back();
 	}
 	void reset() { lines.clear(); }
-	// a line's direction as a numpad digit's arrow (facing right: 6 forward), its buttons as P K G
+	// a line's direction as an arrow ("" neutral)
 	static std::string arrow(uint8_t b)
 	{
 		const bool u = b & UP, d = b & DOWN, l = b & LEFT, r = b & RIGHT;
@@ -100,18 +119,21 @@ struct InputLog {
 		if (d) return "\xe2\x86\x93";
 		if (l) return "\xe2\x86\x90";
 		if (r) return "\xe2\x86\x92";
-		return "\xc2\xb7";   // · (neutral)
+		return "";
 	}
-	// the lines as RML: <div class="l"><span class="n">frames</span> arrow <span class="b p">P</span>...</div>
+	// the lines as RML, each: its frames, the buttons as the cabinet's three (G P K, the pressed ones lit; none pressed,
+	// not drawn), the direction's arrow (neutral: none)
 	std::string rml() const
 	{
 		std::string out;
 		for (const line &l : lines) {
-			out += "<div class=\"l\"><span class=\"n\">" + std::to_string(l.frames) + "</span><span class=\"a\">" + arrow(l.bits) + "</span>";
-			if (l.bits & P) out += "<span class=\"b p\">P</span>";
-			if (l.bits & K) out += "<span class=\"b k\">K</span>";
-			if (l.bits & G) out += "<span class=\"b g\">G</span>";
-			out += "</div>";
+			out += "<div class=\"l\"><span class=\"a\">" + arrow(l.bits) + "</span><span class=\"pad\">";
+			if (l.bits & (P | K | G)) {
+				out += std::string("<span class=\"d g") + (l.bits & G ? " on" : "") + "\"></span>";
+				out += std::string("<span class=\"d p") + (l.bits & P ? " on" : "") + "\"></span>";
+				out += std::string("<span class=\"d k") + (l.bits & K ? " on" : "") + "\"></span>";
+			}
+			out += "</span><span class=\"n\">" + std::to_string(l.frames) + "</span></div>";
 		}
 		return out;
 	}

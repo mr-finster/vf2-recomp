@@ -329,6 +329,8 @@ public:
 	// line (PUSH START BUTTON) as the game draws it. The picture only,
 	// never the board's state (no RAM written): both sides, and a rollback, run the same whatever it is
 	void set_hide_champion(bool hide) { m_hide_champion.store(hide, std::memory_order_relaxed); }
+	// Practice: the fight's HUD without the clock, the round's mark and the WIN boxes (the energy bars and names stay)
+	void set_practice_hud(bool on) { m_practice_hud.store(on, std::memory_order_relaxed); }
 	// The free camera (model2_video's freecam_*: the picture only, never the board's state): on, the 3D of a stage's
 	// scene (its backdrop up: a fight, the attract's) seen from it, the 2D of maps 0 and 1 (the HUD) not drawn and
 	// the backdrop (maps 2 and 3) moved by its yaw and pitch against the game's camera (from the stage's panorama where
@@ -384,6 +386,8 @@ public:
 	bool fighter_energy(int p, int &energy, int &full) const;
 	// Practice: player p's cursor at the select (its column 0-9), false when not at it
 	bool select_cursor(int p, int &col) const;
+	// Practice: fighter p's energy set (as fighter_energy finds it; nothing if it isn't there)
+	void set_fighter_energy(int p, int energy);
 	bool debug_mode() const { return m_debug_mode; }
 	// Cheats' random fighters (random_fighter.cpp). Each player's fighter: "" the select as ever, "*" a random
 	// fighter, a new one each game, or a name's (as on its energy bar: a seed's, the same fighter on any machine).
@@ -680,6 +684,7 @@ private:
 	void draw_2d(bool polygons, bool parts);
 	bool m_2d_wide = false, m_2d_filter = false;   // what the last draw_2d drew
 	bool m_hud_hidden = false;   // (set_hud_hidden: the host's, read when a picture's 2D is drawn)
+	std::atomic<bool> m_practice_hud{ false };   // (set_practice_hud)
 	std::atomic<bool> m_hide_champion{ false };   // (set_hide_champion: the host's, read while a picture's drawn alongside)
 	int m_fc_dx = 0, m_fc_dy = 0;   // (the free camera's move of the backdrop for the picture being drawn: arcade pixels)
 	int m_fc_fx = 0, m_fc_fy = 0;   // (and the rest of it in the render scale's pixels)

@@ -410,6 +410,16 @@ bool model2a::fighter_energy(int p, int &energy, int &full) const
 	return true;
 }
 
+void model2a::set_fighter_energy(int p, int energy)
+{
+	int e, full;
+	if (!fighter_energy(p, e, full)) return;
+	u32 rec = 0;
+	memcpy(&rec, &m_workram[p ? 0x808 : 0x804], 4);
+	const u32 a = rec + 0x1ac - 0x500000;
+	m_workram[a] = u8(energy); m_workram[a + 1] = u8(u16(energy) >> 8);
+}
+
 bool model2a::select_cursor(int p, int &col) const
 {
 	// (Online::sel_cursor's: the select's object for the player at [0x50083c] / [0x500840], in when bit 31 and 0xa of its
@@ -2460,6 +2470,17 @@ void model2a::draw_2d(bool polygons, bool parts)
 			}
 		}
 	});
+	if (m_practice_hud.load(std::memory_order_relaxed) && !hud_off && game_mode() == 9) {
+		// (Practice: the clock's box with the round's mark over it, and each side's WIN and its boxes, taken out of the 2D over
+		// and under the 3D; arcade pixels, measured on a fight's HUD)
+		static const rectangle GONE[3] = { rectangle(214, 281, 0, 56), rectangle(114, 212, 44, 66), rectangle(284, 382, 44, 66) };
+		for (const rectangle &r : GONE) {
+			const rectangle fm(std::max(r.min_x + e, 0), std::min(r.max_x + e, m_sys24_mid.width() - 1), r.min_y, r.max_y);
+			const rectangle ft(std::max(r.min_x + e, 0), std::min(r.max_x + e, m_sys24_top.width() - 1), r.min_y, r.max_y);
+			if (fm.min_x <= fm.max_x) m_sys24_mid.fill(0, fm);
+			if (ft.min_x <= ft.max_x) m_sys24_top.fill(0, ft);
+		}
+	}
 	const bool hide_champion = m_hide_champion.load(std::memory_order_relaxed);
 	if (hide_champion && !hud_off) {   // (a Rooms 2 room's match: the game's CHAMPION n WINS and CHALLENGER drawn again without map 0, and the streak's own place; the room's streak in it below)
 		int tag_n[2] = {};
