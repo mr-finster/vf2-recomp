@@ -96,7 +96,7 @@ struct Damage {
 
 // A player's inputs as lines: one a change, its frames held counted on it, the newest first
 struct InputLog {
-	static constexpr size_t LINES = 18;
+	static constexpr size_t LINES = 13;   // (above the damage's block at the bottom)
 	struct line { uint8_t bits; int frames; };
 	std::deque<line> lines;
 	void frame(uint8_t bits)
@@ -126,12 +126,12 @@ struct InputLog {
 	{
 		std::string out;
 		for (const line &l : lines) {
-			out += "<div class=\"l\"><span class=\"a\">" + arrow(l.bits) + "</span><span class=\"pad\">";
+			out += "<div class=\"l\"><span class=\"n\">" + std::to_string(l.frames) + "</span><span class=\"a\">" + arrow(l.bits) + "</span><span class=\"pad\">";
 			// (the pressed buttons only, as VF's own badges: P blue, K red, G green)
 			if (l.bits & P) out += "<span class=\"sp\"></span><span class=\"d p\">P</span>";
 			if (l.bits & K) out += "<span class=\"sp\"></span><span class=\"d k\">K</span>";
 			if (l.bits & G) out += "<span class=\"sp\"></span><span class=\"d g\">G</span>";
-			out += "</span><span class=\"n\">" + std::to_string(l.frames) + "</span></div>";
+			out += "</span></div>";
 		}
 		return out;
 	}

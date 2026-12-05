@@ -14,9 +14,9 @@
 		   combo and its damage with the totals in a panel under it */
 		#prac { position: absolute; top: 0; height: 100%; }
 		#pin0, #pin1 { position: absolute; top: 19%; width: 150dp; font-size: 19dp; font-weight: 700; color: #ffffff; }
-		#pin0 { left: 2.5%; }
-		#pin1 { right: 2.5%; }
-		#prac .l { height: 27dp; margin-bottom: 2dp; padding: 0 6dp; background-color: #0b143099; text-align: right; white-space: nowrap; }   /* (right justified, against the frames) */
+		#pin0 { left: 3%; }   /* (the 1P bar's left edge; 2P's right) */
+		#pin1 { right: 2.8%; }
+		#prac .l { height: 27dp; margin-bottom: 2dp; padding: 0 6dp; background-color: #00000073; text-align: right; white-space: nowrap; }   /* (the frames at the left, the move right justified) */
 		#prac .a { display: inline-block; width: 24dp; text-align: center; font-family: "JetBrains Mono"; font-size: 20dp; }   /* (Barlow has no arrows) */
 		#prac .pad { display: inline-block; white-space: nowrap; padding-top: 3dp; }
 		#prac .d { display: inline-block; width: 21dp; height: 21dp; border-radius: 11dp; text-align: center; font-size: 15dp; line-height: 21dp; color: #ffffff; }   /* (no margin: a margin pushed it past its box, which cut its right side off) */
@@ -25,13 +25,13 @@
 		#prac .d.p { background-color: #2f7bff; }
 		#prac .d.k { background-color: #e8443a; }
 		#prac .d.g { background-color: #2fb35a; }
-		#prac .n { display: inline-block; width: 38dp; text-align: right; color: #ffd23f; }
-		#pdmg0, #pdmg1 { position: absolute; top: 44%; width: 210dp; font-weight: 700; font-style: italic; color: #fff3c4; font-effect: outline(2dp #2a0d00); }
-		#pdmg0 { left: 17%; }
-		#pdmg1 { right: 17%; text-align: right; }
+		#prac .n { float: left; text-align: left; color: #ffd23f; }
+		#pdmg0, #pdmg1 { position: absolute; bottom: 4%; width: 230dp; font-weight: 700; font-style: italic; color: #fff3c4; font-effect: outline(2dp #2a0d00); }   /* (at the bottom, under that side's bar's edge) */
+		#pdmg0 { left: 3%; }
+		#pdmg1 { right: 2.8%; text-align: right; }
 		#prac .combo, #prac .dmg { font-size: 22dp; height: 38dp; }
 		#prac .big { font-size: 36dp; color: #ffd23f; }
-		#prac .panel { margin-top: 8dp; padding: 6dp 10dp; background-color: #0b1430b0; border-left: 3dp #ffd23f; font-style: normal; font-weight: 600; font-size: 16dp; color: #dfe7fb; font-effect: none; text-align: left; }
+		#prac .panel { margin-top: 8dp; padding: 6dp 10dp; background-color: #00000073; border-right: 3dp #ffd23f; font-style: normal; font-weight: 600; font-size: 16dp; color: #dfe7fb; font-effect: none; text-align: left; }
 		#prac .panel .r { height: 22dp; }
 		#prac .panel .k { display: inline-block; width: 140dp; }
 		#prac .panel .v { display: inline-block; width: 46dp; text-align: right; color: #ffffff; }
