@@ -3142,7 +3142,15 @@ void model2_video::chamber_finish(raster_state *raster)
 {
 	const size_t n = m_ch_objs.size();
 	int first = -1, last = -1;
-	for (size_t i = 0; i < n; i++) if (m_ch_objs[i].kind == 1) { if (first < 0) first = int(i); last = int(i); }
+	// (Dural's stage draws the fighters a first time, mirrored in its floor, before the shadows: those go too, and the
+	// fighters counted are the ones after the first shadow)
+	int shadow = -1;
+	for (size_t i = 0; i < n; i++) if (m_ch_objs[i].kind == 2) { shadow = int(i); break; }
+	for (size_t i = 0; i < n; i++) if (m_ch_objs[i].kind == 1) {
+		if (int(i) < shadow) { m_ch_objs[i].kind = 0; continue; }
+		if (first < 0) first = int(i);
+		last = int(i);
+	}
 	if (first < 0) { m_ch_objs.clear(); m_chamber_horizon.store(-1, std::memory_order_relaxed); return; }   // (no fighters drawn: the game's own picture)
 	std::vector<u8> drop(raster->poly_list_index, 0);
 	for (size_t i = 0; i < n; i++) {

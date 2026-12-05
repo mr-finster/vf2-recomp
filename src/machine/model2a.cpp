@@ -2472,20 +2472,33 @@ void model2a::draw_2d(bool polygons, bool parts)
 			}
 		}
 	});
-	// Practice's test chamber: the floor in the backdrop, from the ground's horizon (the video's, chamber_finish) down: a
-	// grey lighter at the horizon and darker near, the sky over it mirrored in it faintly
+	// Practice's floor: in the backdrop, from the ground's horizon (the video's, chamber_finish) down: the stage's sky's
+	// own colour, lighter at the horizon and darker near, the sky over it mirrored in it faintly
 	if (const int h16 = m_video->m_chamber_horizon.load(std::memory_order_relaxed); m_test_chamber.load(std::memory_order_relaxed) && game_mode() == 9 && h16 >= 0) {
 		const int hy = h16 >> 4, H = HEIGHT, W = m_sys24.width();
+		float sky[3] = { 0x90, 0x90, 0x98 };   // (the sky's average, the rows over the horizon; grey with none)
+		{
+			double sum[3] = {}; int n = 0;
+			for (int y = 0; y < std::min(hy, H); y += 3)
+				for (int x = 0; x < W; x += 7) { const u32 c = (&m_sys24.pix(y))[x]; sum[0] += (c >> 16) & 0xff; sum[1] += (c >> 8) & 0xff; sum[2] += c & 0xff; n++; }
+			if (n) for (int k = 0; k < 3; k++) sky[k] = float(sum[k] / n);
+		}
+		float top[3], bot[3];
+		for (int k = 0; k < 3; k++) {
+			top[k] = sky[k] * 0.7f + 0xb8 * 0.3f;   // (the horizon: the sky's colour, toward a light grey)
+			bot[k] = top[k] * 0.42f;                // (near: darker)
+		}
 		for (int y = std::max(hy, 0); y < H; y++) {
 			const float t = float(y - hy) / float(std::max(H - hy, 1));
-			const int g = int(0xb8 - t * 0x60);   // (0xb8 at the horizon to 0x58 at the bottom)
+			float g[3];
+			for (int k = 0; k < 3; k++) g[k] = top[k] + t * (bot[k] - top[k]);
 			const int my = 2 * hy - y - 1;        // (the row mirrored over the horizon)
 			const float a = my >= 0 ? 0.22f * (1.0f - t) : 0.0f;   // (fainter as it comes near)
 			u32 *row = &m_sys24.pix(y);
 			const u32 *src = my >= 0 ? &m_sys24.pix(my) : nullptr;
 			for (int x = 0; x < W; x++) {
 				const u32 c = src ? src[x] : 0;
-				const int r = int(g + a * (int((c >> 16) & 0xff) - g)), gg = int(g + a * (int((c >> 8) & 0xff) - g)), b = int(g + 4 + a * (int(c & 0xff) - g - 4));
+				const int r = int(g[0] + a * (int((c >> 16) & 0xff) - g[0])), gg = int(g[1] + a * (int((c >> 8) & 0xff) - g[1])), b = int(g[2] + a * (int(c & 0xff) - g[2]));
 				row[x] = (row[x] & 0xff000000u) | u32(std::clamp(r, 0, 255)) << 16 | u32(std::clamp(gg, 0, 255)) << 8 | u32(std::clamp(b, 0, 255));
 			}
 		}

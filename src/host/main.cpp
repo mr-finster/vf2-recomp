@@ -3909,9 +3909,6 @@ int main(int argc, char **argv)
 		p.items.push_back({ tr::PR_STAGE, tr::PR_STAGE_HELP,
 			[&] { return cfg.practice_stage ? tr::fill(tr::PR_STAGE_N, { { "n", std::to_string(cfg.practice_stage) } }) : std::string(tr::FIGHTER_RANDOM); },
 			[&](int d) { cfg.practice_stage = wrap(cfg.practice_stage + d, 12); cfg_dirty = true; } });
-		p.items.push_back({ tr::PR_CHAMBER, tr::PR_CHAMBER_HELP,
-			[&] { return on_off(cfg.practice_chamber); },
-			[&](int) { cfg.practice_chamber = !cfg.practice_chamber; cfg_dirty = true; } });
 		p.items.push_back({ tr::PR_INPUTS, tr::PR_INPUTS_HELP,
 			[&] { return std::string(INPUTS[cfg.practice_inputs]); },
 			[&](int d) { cfg.practice_inputs = wrap(cfg.practice_inputs + d, 3); cfg_dirty = true; } });
@@ -5223,7 +5220,7 @@ int main(int argc, char **argv)
 				}
 				if (prac.phase == practice_state::FIGHT && mode == 9) ram[0x4f] = ram[0x51] = 0;   // (no rounds won, a ring out's either: the match never ends, the stage stays)
 				m.set_practice_hud(prac.phase == practice_state::FIGHT);
-				m.set_test_chamber(cfg.practice_chamber);
+				m.set_test_chamber(true);   // (every practice stage: its sky over a plain floor, no scenery)
 				// (the energy bars show the damage: a fighter's refilled once not hit for SHOW frames, or at once when low,
 				// under a third, so no hit or combo ever knocks them out)
 				m.fight_cheats(0, false, true, 2, cfg.jacky_bird);
