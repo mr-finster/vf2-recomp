@@ -21,7 +21,16 @@ constexpr int FIGHTER_ID[N_FIGHTERS] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 10 };
 constexpr const char *FIGHTER_NAME[N_FIGHTERS] = { "Akira", "Jacky", "Sarah", "Kage", "Lau", "Jeffry", "Pai", "Wolf", "Shun", "Lion" };
 
 // The dummy: what player 2 does. Guard is VF's own button: standing it guards highs and mids, crouching (Down) lows
-enum Dummy { STAND, CROUCH, GUARD, GUARD_CROUCH, GUARD_RANDOM, CPU, PLAYBACK, N_DUMMY };   // (PLAYBACK: a recording, on a loop)
+enum Dummy { STAND, CROUCH, GUARD, GUARD_CROUCH, GUARD_RANDOM, CPU, COUNTER, PLAYBACK, N_DUMMY };   // (COUNTER: guards, then counters; PLAYBACK: a recording, on a loop)
+
+// COUNTER's moves (Practice's Counter): the buttons, and a direction as the dummy faces (f toward the other fighter)
+enum Dir { NONE, FWD, BACK, DOWN_, DOWN_FWD };
+struct CounterMove { const char *name; Dir dir; uint8_t buttons; };
+constexpr CounterMove COUNTERS[] = {
+	{ "P", NONE, 0x01 }, { "K", NONE, 0x02 }, { "P+K", NONE, 0x03 }, { "d+P", DOWN_, 0x01 }, { "d+K", DOWN_, 0x02 },
+	{ "f+P", FWD, 0x01 }, { "f+K", FWD, 0x02 }, { "df+P", DOWN_FWD, 0x01 }, { "b+P", BACK, 0x01 }, { "P+G", NONE, 0x05 },
+};
+constexpr int N_COUNTERS = int(sizeof COUNTERS / sizeof COUNTERS[0]);
 constexpr size_t RECORD_MAX = 600;   // (a recording's frames: 10 s)
 
 struct DummyInput {
@@ -31,10 +40,31 @@ struct DummyInput {
 	std::vector<uint8_t> rec;   // (PLAYBACK: the inputs recorded, a frame each; none: it stands)
 	size_t at = 0;
 	int hold = 0;               // (GUARD_RANDOM: frames left before it may switch)
-	// The dummy's input for the next frame (pressed = 1); CPU: none (the game plays it)
-	uint8_t next()
+	int counter = 3;            // (COUNTER: its move, COUNTERS')
+	bool stunned = false, hit = false;
+	int fire = 0;               // (COUNTER: frames left of the move held)
+	// The dummy's input for the next frame (pressed = 1); CPU: none (the game plays it). COUNTER's, from the game: stun,
+	// the dummy's stun now (its record's +0x1a4: 0 free, 3 the impact, then 4 and 2 a guard's, 1 and 5 a hit's); hurt, it
+	// lost energy this frame; facing_right, which way it faces
+	uint8_t next(int stun = 0, bool hurt = false, bool facing_right = false)
 	{
 		switch (kind) {
+		case COUNTER: {
+			if (fire > 0) {   // (the move, held a few frames: the first frame it's free)
+				fire--;
+				const CounterMove &c = COUNTERS[counter];
+				const uint8_t f = facing_right ? RIGHT : LEFT, b = facing_right ? LEFT : RIGHT;
+				const uint8_t d = c.dir == FWD ? f : c.dir == BACK ? b : c.dir == DOWN_ ? DOWN : c.dir == DOWN_FWD ? uint8_t(DOWN | f) : 0;
+				return uint8_t(c.buttons | d);
+			}
+			if (stun == 3 || stun == 4) stunned = true;
+			if (stunned && hurt) hit = true;
+			if (stunned && stun == 0) {   // (free again: after a guard, the counter; after a hit, guard on)
+				if (!hit) fire = 4;
+				stunned = hit = false;
+			}
+			return G;
+		}
 		case CROUCH: return DOWN;
 		case GUARD: return G;
 		case GUARD_CROUCH: return uint8_t(DOWN | G);

@@ -3873,7 +3873,7 @@ int main(int argc, char **argv)
 	};
 	auto practice_page = [&] {
 		menu_page p{ tr::PR_PAGE, "", {} };
-		static const tr::text DUMMY[] = { tr::PR_D_STAND, tr::PR_D_CROUCH, tr::PR_D_GUARD, tr::PR_D_GUARD_LOW, tr::PR_D_GUARD_ALL, tr::PR_D_CPU, tr::PR_D_PLAYBACK };
+		static const tr::text DUMMY[] = { tr::PR_D_STAND, tr::PR_D_CROUCH, tr::PR_D_GUARD, tr::PR_D_GUARD_LOW, tr::PR_D_GUARD_ALL, tr::PR_D_CPU, tr::PR_D_COUNTER, tr::PR_D_PLAYBACK };
 		static const tr::text INPUTS[] = { tr::OFF, tr::P_PLAYER_1, tr::C_BOTH };
 		if (prac.phase == practice_state::OFF)
 			p.items.push_back({ tr::PR_START, tr::PR_START_HELP, {}, {}, [&] {
@@ -3892,6 +3892,10 @@ int main(int argc, char **argv)
 				// (live in a fight, but the CPU or not is the select's: for that, Start practice again)
 				if (prac.phase != practice_state::OFF && !was_cpu && cfg.practice_dummy != practice::CPU) { prac.dummy.kind = cfg.practice_dummy; prac.dummy.at = 0; }
 			} });
+		if (cfg.practice_dummy == practice::COUNTER)
+			p.items.push_back({ tr::PR_COUNTER, tr::PR_COUNTER_HELP,
+				[&] { return std::string(practice::COUNTERS[cfg.practice_counter].name); },
+				[&](int d) { cfg.practice_counter = wrap(cfg.practice_counter + d, practice::N_COUNTERS); cfg_dirty = true; } });
 		if (prac.phase == practice_state::FIGHT && prac.dummy.kind != practice::CPU)
 			p.items.push_back({ prac.recording ? tr::PR_RECORD_STOP : tr::PR_RECORD, tr::PR_RECORD_HELP, {}, {}, [&] {
 				if (prac.recording) { prac.recording = false; menu.close(); return; }   // (stopped: the frame loop puts it on Playback)
@@ -5191,7 +5195,18 @@ int main(int argc, char **argv)
 						m.m_in2 = ports[input_script::IN2] & ~live[2];
 						if (prac.dummy.rec.size() >= practice::RECORD_MAX) prac.recording = false;
 					} else if (!cpu) {   // (player 2's own pad left out: the dummy's)
-						live[2] = prac.dummy.next();
+						int stun = 0, e, full;
+						bool hurt = false, right = false;
+						u32 rec = 0; memcpy(&rec, &ram[0x808], 4);   // (the dummy's record: its stun at +0x1a4, its facing at +0x224, a float under 0 facing right)
+						if (rec >= 0x500000 && rec - 0x500000 + 0x228 <= ram.size()) {
+							stun = ram[rec - 0x500000 + 0x1a4];
+							float f; memcpy(&f, &ram[rec - 0x500000 + 0x224], 4);
+							right = f < 0;
+						}
+						if (m.fighter_energy(1, e, full)) hurt = prac.dmg[1].last >= 0 && e < prac.dmg[1].last;
+						prac.dummy.counter = cfg.practice_counter;
+						live[2] = prac.dummy.next(stun, hurt, right);
+						if (prac.dummy.kind == practice::COUNTER && prac.dummy.fire == 4) fprintf(stderr, "practice: the dummy guarded, counters with %s\n", practice::COUNTERS[prac.dummy.counter].name);
 						m.m_in2 = ports[input_script::IN2] & ~live[2];
 					}
 					prac.log[0].frame(uint8_t(~m.m_in1));   // (what the game reads: the pad's, a script's, the dummy's)
