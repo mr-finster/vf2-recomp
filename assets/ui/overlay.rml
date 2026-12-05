@@ -30,7 +30,7 @@
 		#pdmg0, #pdmg1 { position: absolute; bottom: 5%; width: 300dp; font-family: "Barlow Condensed"; }
 		#pdmg0 { left: 3%; }
 		#pdmg1 { right: 2.8%; top: 19%; bottom: auto; }   /* (under the CPU's name) */
-		#prac .rb { background-color: #000000c0; float: right; clear: right; white-space: nowrap; padding: 0 12dp 0 14dp; margin-bottom: 3dp; height: 40dp; line-height: 40dp; font-weight: 700; font-style: italic; font-size: 20dp; color: #ffffff; }
+		#prac .rb { background-color: #00000066; float: right; clear: right; white-space: nowrap; padding: 0 12dp 0 14dp; margin-bottom: 3dp; height: 40dp; line-height: 40dp; font-weight: 700; font-style: italic; font-size: 20dp; color: #ffffff; }
 		#prac .rb .hn { font-size: 32dp; color: #ffd23f; }
 		#prac .rb .dn { font-size: 32dp; color: #ffd23f; }
 		#prac .rb .sn { color: #ffd23f; }
