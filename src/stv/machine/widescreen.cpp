@@ -15,7 +15,8 @@
 // literal pools of the two main polygon routines; two more routines carry a fixed box. In fights the setter picks
 // entry 0 (no test); the close-ups after a round and the attract demo pick 1, 2 or 6 (x 382 = 352 + 30). We move the
 // x bound out by the wider picture's extra half-width plus one more of its half-widths as a guard (the 4:3 game itself
-// lost partly visible polygons at its edges); y and the projection are unchanged.
+// lost partly visible polygons at its edges), and y by the same (a ring wall near the camera in a close-up has a
+// corner far below the picture and was dropped whole: stage 5's wall cut off at the 4:3 edge); the projection is unchanged.
 #include "widescreen.h"
 #include <cmath>
 
@@ -61,10 +62,12 @@ void vfkids(patch_set &s, int add)
 {
 	// 1. The box setter, 0x0602A98C-0x0602A9B7 (44 bytes: code and its literals; the table follows at 0x0602A9B8).
 	//    The game's: store the index in the two flag bytes 0x06097A94/95, then copy table[index] (x in the high
-	//    half-word, y in the low) to 0x0602A900 and 0x0602AB84. Ours does the same with x + add, in the same number
-	//    of instructions (15), so the game's timing up to the first close-up is unchanged.
+	//    half-word, y in the low) to 0x0602A900 and 0x0602AB84. Ours does the same with x + add and y + add (one
+	//    long literal, add << 16 | add: no carry, y stays under 1,000), in 14 instructions to the game's 15.
+	//    y too: a ring or wall polygon near the camera in the close-ups has a corner far below the picture, and the
+	//    test drops it whole; in the 16:9 sides that cut VF Kids' stage 5 ring wall off at the 4:3 edge.
 	{
-		const uint32_t at = 0x0602a98c, lit_add = 0x0602a9aa, lit_flags = 0x0602a9ac, lit_pool_a = 0x0602a9b0,
+		const uint32_t at = 0x0602a98c, lit_add = 0x0602a9a8, lit_flags = 0x0602a9ac, lit_pool_a = 0x0602a9b0,
 			lit_pool_b = 0x0602a9b4, table = 0x0602a9b8;
 		sh2_asm a{ at, {} };
 		a.mov_l_pc(lit_flags, 1);         // R1 = 0x06097A94
@@ -74,19 +77,18 @@ void vfkids(patch_set &s, int add)
 		a.mova(table);                    // R0 = table
 		a.shll2(4);
 		a.mov_l_r0_index(4, 0);           // R0 = table[index]: x << 16 | y
-		a.mov_w_pc(lit_add, 1);
-		a.shll16(1);
-		a.add(1, 0);                      // x += add (y untouched)
+		a.mov_l_pc(lit_add, 1);           // R1 = add << 16 | add
+		a.add(1, 0);                      // x += add, y += add
 		a.mov_l_pc(lit_pool_a, 3);
 		a.mov_l_store(0, 3);              // into the literal of routine 0x0602A734
 		a.mov_l_pc(lit_pool_b, 3);
 		a.rts();
 		a.mov_l_store(0, 3);              // (delay slot) into the literal of routine 0x0602A9D4
-		a.w16(uint16_t(add));             // 0x0602A9AA
+		a.w32(uint32_t(add) << 16 | uint32_t(add));   // 0x0602A9A8
 		a.w32(0x06097a94);                // 0x0602A9AC
 		a.w32(0x0602a900);                // 0x0602A9B0
 		a.w32(0x0602ab84);                // 0x0602A9B4
-		s.patches.push_back(make("VF Kids: polygon box setter widens x", at, 44, 0xde756981u, std::move(a.out)));
+		s.patches.push_back(make("VF Kids: polygon box setter widens x and y", at, 44, 0xde756981u, std::move(a.out)));
 	}
 	// 2. The two routines with a fixed box (x 382, y 256): 0x0602E4B0 (its x at 0x0602E668) and 0x0602E66C (its x
 	//    at 0x0602E84A). Each patch covers the delay-slot NOP before the literal and the literal.
@@ -96,6 +98,9 @@ void vfkids(patch_set &s, int add)
 		a.nop();
 		a.w16(uint16_t(382 + add));
 		s.patches.push_back(make("VF Kids: fixed polygon box x widened", lit - 2, 4, 0x803389e9u, std::move(a.out)));
+		sh2_asm y{ lit + 2, {} };
+		y.w16(uint16_t(256 + add));       // its y, 256 (CRC-32 of 01 00)
+		s.patches.push_back(make("VF Kids: fixed polygon box y widened", lit + 2, 2, 0x58c223beu, std::move(y.out)));
 	}
 }
 

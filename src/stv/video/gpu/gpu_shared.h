@@ -277,6 +277,7 @@ struct v2frame
 #define WP_G 7
 #define WP_B 8
 #define WP_CNT 9
+#define WP_FLAT 10
 
 // per native line in the windows table: W0 and W1's spans, and whether the line is inside each
 #define V2_WL_WORDS 5
