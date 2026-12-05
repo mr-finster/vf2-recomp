@@ -1695,6 +1695,7 @@ struct vdp2_draw::frame
 	struct wing_plan
 	{
 		bool on = false, layer = false;
+		bool flat = false;                  // the panel's own edge is one flat colour: the wing a solid fill of it
 		int period = 0;                     // fine dots, when the panel's own repeating pattern is carried on
 		std::vector<uint32_t> edge, dots;   // the panel layer's outer columns (from the edge inward); its wing dots
 		std::vector<uint8_t> sprite;        // where VDP1 sprite dots are in the wing (they keep the composed colour)
@@ -1705,7 +1706,7 @@ struct vdp2_draw::frame
 	template <typename TopKept> void plan_wing(const tile_layer *const *hud, const tile_layer *free, const line_scroll *const *hs, int nh, int fy,
 			int side, const uint8_t *sw, const TopKept &top_kept, wing_plan &w) const
 	{
-		w.on = w.layer = false;
+		w.on = w.layer = w.flat = false;
 		w.period = 0;
 		const int span = side ? mr : ml;
 		if (!span) return;
@@ -1791,7 +1792,7 @@ struct vdp2_draw::frame
 				for (int i = 0; i < win; i++) contrast += std::fabs(float(c[k][i]) - mean[k]);
 			}
 			contrast /= float(win * 3);
-			if (contrast < 10.0f) return false;   // nearly flat along the line: the procedural fill suits it better
+			if (contrast < 10.0f) { w.flat = true; return false; }   // nearly flat along the line: a solid fill of the edge colour
 			float best = 0.25f * contrast;        // the most mismatch allowed, then the best found
 			int best_p = 0;
 			for (int p = 8; p * 2 <= win; p++)
@@ -1913,17 +1914,22 @@ struct vdp2_draw::frame
 		if (!own.on) return;
 		// a line without its own pattern borrows the nearest similar line's (same row within the native line)
 		const wing_plan *src = &own;
-		// (first a close likeness anywhere in reach, then a looser one)
+		// (first a close likeness anywhere in reach, then a looser one; a line with a pattern before a flat one, and a
+		// flat line keeps its own flatness when no patterned line is like it)
 		if (!own.layer && !own.period && !own.edge.empty())
-			for (int tolerance : { 6, 12 })
+			for (int pass = 0; pass < (own.flat ? 2 : 4) && src == &own; pass++)
+			{
+				const int tolerance = pass & 1 ? 12 : 6;
+				const bool want_flat = pass >= 2;
 				for (int dy = 1; dy <= wing_reach && src == &own; dy++)
 					for (int sgn : { -1, 1 })
 					{
 						const int fy2 = fy + sgn * dy * n;
 						if (fy2 < 0 || fy2 >= h) continue;
 						const wing_plan &o = plans[size_t(fy2) * 2 + size_t(side)];
-						if (o.on && o.period && same_edge(own, o, tolerance)) { src = &o; break; }
+						if (o.on && (want_flat ? o.flat : o.period != 0) && same_edge(own, o, tolerance)) { src = &o; break; }
 					}
+			}
 		const wing_plan &w = *src;
 		// the panel's composed edge colour on this line
 		const int cols = std::min(wing_sample, width);
@@ -1949,7 +1955,7 @@ struct vdp2_draw::frame
 				line[f] = ch(float((c >> 16) & 0xff) * kr) << 16 | ch(float((c >> 8) & 0xff) * kg) << 8 | ch(float(c & 0xff) * kb);
 				continue;
 			}
-			const float k = tex[size_t(d)];
+			const float k = w.flat ? 1.0f : tex[size_t(d)];
 			line[f] = ch(cr * k) << 16 | ch(cg * k) << 8 | ch(cb * k);
 		}
 	}
