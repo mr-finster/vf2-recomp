@@ -126,7 +126,7 @@ struct Damage {
 			char st[48];
 			snprintf(st, sizeof st, "margin-right:%.2fdp", shift);
 			out += std::string("<div class=\"") + cls + "\" style=\"" + st + "\">" + body + "</div>";
-			shift += (h + 3) / 4.0f;
+			(void)h;   // (straight sides: all flush right)
 		};
 		if (combo_on) {
 			if (hits > 1) row("rb", 40, "<span class=\"hn\">" + std::to_string(hits) + "</span> " + l_combo);
@@ -168,6 +168,9 @@ struct InputLog {
 	std::string rml() const
 	{
 		std::string out;
+		bool any = false;
+		for (const line &l : lines) any |= l.bits != 0;
+		if (!any) return out;   // (nothing pressed in it: no lone count of frames)
 		for (const line &l : lines) {
 			out += "<div class=\"l\"><span class=\"n\">" + std::to_string(l.frames) + "</span><span class=\"a\">" + arrow(l.bits) + "</span><span class=\"pad\">";
 			// (the pressed buttons only, as VF's own badges: P blue, K red, G green)
