@@ -5171,8 +5171,8 @@ int main(int argc, char **argv)
 						live[2] = prac.dummy.next();
 						m.m_in2 = ports[input_script::IN2] & ~live[2];
 					}
-					prac.log[0].frame(live[1]);
-					prac.log[1].frame(cpu ? 0 : live[2]);
+					prac.log[0].frame(uint8_t(~m.m_in1));   // (what the game reads: the pad's, a script's, the dummy's)
+					prac.log[1].frame(cpu ? 0 : uint8_t(~m.m_in2));
 					for (int p = 0; p < 2; p++) {
 						int e, full;
 						if (!m.fighter_energy(p, e, full)) continue;
