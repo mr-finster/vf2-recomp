@@ -83,17 +83,19 @@ struct Damage {
 		if (hits > 1) return std::to_string(hits) + " hits " + std::to_string(total);
 		return std::to_string(hit);
 	}
-	// The overlay's: the combo (its hits, over 1) and its damage, big; under it, a panel of the numbers. Labels: the
-	// menu language's "Hit Combo", "Damage", "Total Damage", "Max Combo Damage" (escaped)
+	// The overlay's, as slanted ribbons (overlay.rml's .rb): the combo's hits (over 1), its damage, and a line of the
+	// totals under them. Labels: the menu language's "Hit Combo", "Damage", "Total Damage", "Max Combo Damage" (escaped)
 	std::string rml(bool combo_on, const std::string &l_combo, const std::string &l_damage, const std::string &l_total, const std::string &l_best) const
 	{
 		std::string out;
 		if (combo_on) {
-			if (hits > 1) out += "<div class=\"combo\"><span class=\"big\">" + std::to_string(hits) + "</span> " + l_combo + "</div>";
-			out += "<div class=\"dmg\"><span class=\"big\">" + std::to_string(total) + "</span> " + l_damage + "</div>";
+			if (hits > 1) out += "<div class=\"rb\"><span class=\"hn\">" + std::to_string(hits) + "</span> " + l_combo + "</div>";
+			out += "<div class=\"rb\"><span class=\"dn\">" + std::to_string(total) + "</span> " + l_damage + "</div>";
 		}
-		out += "<div class=\"panel\">";
-		auto row = [&](const std::string &k, int v) { out += "<div class=\"r\"><span class=\"k\">" + k + "</span><span class=\"v\">" + std::to_string(v) + "</span></div>"; };
+		out += "<div class=\"rb sm\">" + l_total + " " + std::to_string(all) + "  \xc2\xb7  " + l_best + " " + std::to_string(best) + "</div>";
+		return out;
+	}
+};
 		row(l_total, all);
 		row(l_best, best);
 		row(l_damage, hit);

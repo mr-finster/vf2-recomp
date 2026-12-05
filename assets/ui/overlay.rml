@@ -13,28 +13,27 @@
 		   the cabinet's three buttons G P K with the pressed ones lit, the frames held), and over the fighter hit, the
 		   combo and its damage with the totals in a panel under it */
 		#prac { position: absolute; top: 0; height: 100%; }
-		#pin0, #pin1 { position: absolute; top: 19%; width: 150dp; font-size: 19dp; font-weight: 700; color: #ffffff; }
+		#pin0, #pin1 { position: absolute; top: 19%; width: 92dp; font-size: 16dp; font-weight: 700; color: #ffffff; }
 		#pin0 { left: 3%; }   /* (the 1P bar's left edge; 2P's right) */
 		#pin1 { right: 2.8%; }
-		#prac .l { height: 27dp; margin-bottom: 2dp; padding: 0 6dp; background-color: #00000073; text-align: right; white-space: nowrap; }   /* (the frames at the left, the move right justified) */
-		#prac .a { display: inline-block; width: 24dp; text-align: center; font-family: "JetBrains Mono"; font-size: 20dp; }   /* (Barlow has no arrows) */
+		#prac .l { height: 22dp; margin-bottom: 1dp; padding: 0 4dp; background-color: #00000066; text-align: right; white-space: nowrap; }   /* (the frames at the left, the move right justified) */
+		#prac .n { float: left; text-align: left; color: #ffd23f; }
+		#prac .a { display: inline-block; width: 18dp; text-align: center; font-family: "JetBrains Mono"; font-size: 16dp; }   /* (Barlow has no arrows) */
 		#prac .pad { display: inline-block; white-space: nowrap; padding-top: 3dp; }
-		#prac .d { display: inline-block; width: 21dp; height: 21dp; border-radius: 11dp; text-align: center; font-size: 15dp; line-height: 21dp; color: #ffffff; }   /* (no margin: a margin pushed it past its box, which cut its right side off) */
-		#prac .d + .d { margin-left: 0; }
-		#prac .sp { display: inline-block; width: 4dp; }
+		#prac .sp { display: inline-block; width: 2dp; }
+		#prac .d { display: inline-block; width: 17dp; height: 17dp; border-radius: 9dp; text-align: center; font-size: 12dp; line-height: 17dp; color: #ffffff; }   /* (no margin: a margin pushed it past its box, which cut its right side off) */
 		#prac .d.p { background-color: #2f7bff; }
 		#prac .d.k { background-color: #e8443a; }
 		#prac .d.g { background-color: #2fb35a; }
-		#prac .n { float: left; text-align: left; color: #ffd23f; }
-		#pdmg0, #pdmg1 { position: absolute; bottom: 4%; width: 230dp; font-weight: 700; font-style: italic; color: #fff3c4; font-effect: outline(2dp #2a0d00); }   /* (at the bottom, under that side's bar's edge) */
+		/* the damage: slanted ribbons at the bottom, by the hit fighter's bar's edge (ribbon.png: black fading in from the
+		   left, its right end slanted) */
+		#pdmg0, #pdmg1 { position: absolute; bottom: 5%; width: 300dp; font-family: "Barlow Condensed"; }
 		#pdmg0 { left: 3%; }
-		#pdmg1 { right: 2.8%; text-align: right; }
-		#prac .combo, #prac .dmg { font-size: 22dp; height: 38dp; }
-		#prac .big { font-size: 36dp; color: #ffd23f; }
-		#prac .panel { margin-top: 8dp; padding: 6dp 10dp; background-color: #00000073; border-right: 3dp #ffd23f; font-style: normal; font-weight: 600; font-size: 16dp; color: #dfe7fb; font-effect: none; text-align: left; }
-		#prac .panel .r { height: 22dp; }
-		#prac .panel .k { display: inline-block; width: 140dp; }
-		#prac .panel .v { display: inline-block; width: 46dp; text-align: right; color: #ffffff; }
+		#pdmg1 { right: 2.8%; }
+		#prac .rb { decorator: image(ribbon.png); text-align: right; padding: 0 18dp 0 60dp; margin-bottom: 3dp; height: 40dp; line-height: 40dp; font-weight: 700; font-style: italic; font-size: 20dp; color: #ffffff; }
+		#prac .rb .hn { font-size: 32dp; color: #ffd23f; }
+		#prac .rb .dn { font-size: 32dp; color: #ffffff; }
+		#prac .rb.sm { height: 24dp; line-height: 24dp; font-size: 14dp; font-style: normal; font-weight: 600; color: #cfd6e6; }
 		#fps {
 			position: absolute;
 			right: 18dp;
