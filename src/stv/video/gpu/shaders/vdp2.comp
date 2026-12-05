@@ -1480,7 +1480,7 @@ int find_period(int plan, int total)
 			for (int i = 0; i < win; i++) contrast += abs(float(c[k][i]) - mean[k]);
 		}
 		contrast = fdiv(contrast, float(win * 3));
-		if (contrast < 10.0) return 0;   // nearly flat along the line: the procedural fill suits it better
+		if (contrast < 10.0) return -1;   // nearly flat along the line: a solid fill of the edge colour (WP_FLAT)
 		precise float best = 0.25 * contrast;
 		int best_p = 0;
 		for (int p = 8; p * 2 <= win; p++)
@@ -1542,7 +1542,8 @@ void main()
 	if (!layer)
 	{
 		const int period = find_period(plan, total);
-		if (period == 0) return;
+		if (period < 0) wplan[plan * V2_WP_WORDS + WP_FLAT] = 1;
+		if (period <= 0) return;
 		wplan[plan * V2_WP_WORDS + WP_PERIOD] = period;
 	}
 	uint r = 0u, g = 0u, b = 0u;
@@ -1574,17 +1575,20 @@ void main()
 	const int plan = int(gl_WorkGroupID.x) * 128 + int(gl_LocalInvocationIndex);   // (a 1-D dispatch of 32 x 4 groups)
 	if (plan >= F.out_h * 2 || wp(plan, WP_ON) == 0 || wp(plan, WP_LAYER) != 0 || wp(plan, WP_PERIOD) != 0) return;
 	const int fy = plan >> 1, side = plan & 1, n = F.n, h = F.out_h;
-	// (first a close likeness anywhere in reach, then a looser one)
-	for (int t = 0; t < 2; t++)
+	// (first a close likeness anywhere in reach, then a looser one; a line with a pattern before a flat one, and a
+	// flat line keeps its own flatness when no patterned line is like it)
+	const int passes = wp(plan, WP_FLAT) != 0 ? 2 : 4;
+	for (int t = 0; t < passes; t++)
 	{
-		const int tolerance = t == 0 ? 6 : 12;
+		const int tolerance = (t & 1) == 0 ? 6 : 12;
+		const bool want_flat = t >= 2;
 		for (int dy = 1; dy <= wing_reach; dy++)
 			for (int sgn = -1; sgn <= 1; sgn += 2)
 			{
 				const int fy2 = fy + sgn * dy * n;
 				if (fy2 < 0 || fy2 >= h) continue;
 				const int o = fy2 * 2 + side;
-				if (wp(o, WP_ON) != 0 && wp(o, WP_PERIOD) != 0 && same_edge(plan, o, tolerance)) { wplan[plan * V2_WP_WORDS + WP_SRC] = o; return; }
+				if (wp(o, WP_ON) != 0 && (want_flat ? wp(o, WP_FLAT) != 0 : wp(o, WP_PERIOD) != 0) && same_edge(plan, o, tolerance)) { wplan[plan * V2_WP_WORDS + WP_SRC] = o; return; }
 			}
 	}
 }
@@ -1626,7 +1630,7 @@ void main()
 	}
 	else
 	{
-		const float k = wtex[uint(plan) * uint(F.wstride) + uint(d)];
+		const float k = wp(src, WP_FLAT) != 0 ? 1.0 : wtex[uint(plan) * uint(F.wstride) + uint(d)];
 		precise float r = cr * k, g = cg * k, b = cb * k;
 		o = ch(r) << 16 | ch(g) << 8 | ch(b);
 	}
