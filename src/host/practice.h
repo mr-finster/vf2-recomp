@@ -118,21 +118,15 @@ struct Damage {
 	// totals under them. Labels: the menu language's "Hit Combo", "Damage", "Total Damage", "Max Combo Damage" (escaped)
 	std::string rml(bool combo_on, const std::string &l_combo, const std::string &l_damage, const std::string &l_total, const std::string &l_best) const
 	{
-		// Each ribbon's slanted right edge (a quarter of its height) carries on from the one above, so the edges make one
-		// line: a row sits further left by the slant of the rows above it and their 3dp gaps
+		// Rows like the input list's: the label at the left, the number at the right
 		std::string out;
-		float shift = 0;
-		auto row = [&](const char *cls, int h, const std::string &body) {
-			char st[48];
-			snprintf(st, sizeof st, "margin-right:%.2fdp", shift);
-			out += std::string("<div class=\"") + cls + "\" style=\"" + st + "\">" + body + "</div>";
-			(void)h;   // (straight sides: all flush right)
-		};
+		auto row = [&](const std::string &label, int n) { out += "<div class=\"dr\"><span class=\"dl\">" + label + "</span><span class=\"dv\">" + std::to_string(n) + "</span></div>"; };
 		if (combo_on) {
-			if (hits > 1) row("rb", 40, "<span class=\"hn\">" + std::to_string(hits) + "</span> " + l_combo);
-			row("rb", 40, "<span class=\"dn\">" + std::to_string(total) + "</span> " + l_damage);
+			if (hits > 1) row(l_combo, hits);
+			row(l_damage, total);
 		}
-		row("rb sm", 24, l_total + " <span class=\"sn\">" + std::to_string(all) + "</span>  \xc2\xb7  " + l_best + " <span class=\"sn\">" + std::to_string(best) + "</span>");
+		row(l_total, all);
+		row(l_best, best);
 		return out;
 	}
 };
