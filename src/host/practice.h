@@ -128,10 +128,10 @@ struct InputLog {
 		std::string out;
 		for (const line &l : lines) {
 			out += "<div class=\"l\"><span class=\"a\">" + arrow(l.bits) + "</span><span class=\"pad\">";
-			if (l.bits & (P | K | G)) {
-				out += std::string("<span class=\"d g") + (l.bits & G ? " on" : "") + "\"></span>";
-				out += std::string("<span class=\"d p") + (l.bits & P ? " on" : "") + "\"></span>";
-				out += std::string("<span class=\"d k") + (l.bits & K ? " on" : "") + "\"></span>";
+			if (l.bits & (P | K | G)) {   // (P K G as the buttons' letters, the pressed ones lit)
+				out += std::string("<span class=\"d p") + (l.bits & P ? " on" : "") + "\">P</span>";
+				out += std::string("<span class=\"d k") + (l.bits & K ? " on" : "") + "\">K</span>";
+				out += std::string("<span class=\"d g") + (l.bits & G ? " on" : "") + "\">G</span>";
 			}
 			out += "</span><span class=\"n\">" + std::to_string(l.frames) + "</span></div>";
 		}

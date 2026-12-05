@@ -16,13 +16,13 @@
 		#pin0, #pin1 { position: absolute; top: 20%; width: 136dp; font-size: 17dp; font-weight: 600; color: #e8edf8; font-effect: outline(2dp #0b1430); }
 		#pin0 { left: 2.5%; }
 		#pin1 { right: 2.5%; }
-		#prac .l { height: 22dp; border-bottom: 1dp #ffffff38; white-space: nowrap; }
-		#prac .a { display: inline-block; width: 24dp; text-align: center; font-family: "JetBrains Mono"; font-size: 16dp; }   /* (Barlow has no arrows) */
-		#prac .pad { display: inline-block; width: 60dp; height: 15dp; margin-top: 4dp; white-space: nowrap; }
-		#prac .d { display: inline-block; width: 11dp; height: 11dp; margin: 1dp 2dp; border-radius: 6dp; border: 1dp #ffffff66; background-color: #0b143099; }
-		#prac .d.g.on { background-color: #7ee08a; border-color: #d9ffe0; }
-		#prac .d.p.on { background-color: #ff5a5a; border-color: #ffd6d6; }
-		#prac .d.k.on { background-color: #4fb8ff; border-color: #d6efff; }
+		#prac .l { height: 22dp; border-bottom: 1dp #ffffff38; white-space: nowrap; text-align: right; }   /* (right justified, against the frames) */
+		#prac .a { display: inline-block; width: 22dp; text-align: center; font-family: "JetBrains Mono"; font-size: 16dp; }   /* (Barlow has no arrows) */
+		#prac .pad { display: inline-block; white-space: nowrap; }
+		#prac .d { display: inline-block; width: 15dp; text-align: center; margin-left: 1dp; font-size: 16dp; font-weight: 700; color: #ffffff40; }
+		#prac .d.g.on { color: #7ee08a; }
+		#prac .d.p.on { color: #ff6b6b; }
+		#prac .d.k.on { color: #5ec8ff; }
 		#prac .n { display: inline-block; width: 36dp; text-align: right; color: #ffd23f; }
 		#pdmg0, #pdmg1 { position: absolute; top: 44%; width: 210dp; font-weight: 700; font-style: italic; color: #fff3c4; font-effect: outline(2dp #2a0d00); }
 		#pdmg0 { left: 17%; }
