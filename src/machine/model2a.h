@@ -330,6 +330,10 @@ public:
 	// never the board's state (no RAM written): both sides, and a rollback, run the same whatever it is
 	void set_hide_champion(bool hide) { m_hide_champion.store(hide, std::memory_order_relaxed); }
 	// Practice: the fight's HUD without the clock, the round's mark and the WIN boxes (the energy bars and names stay)
+	// Practice's test chamber (the picture only): in a fight (game_mode() 9) the stage's 3D isn't drawn, only the fighters'
+	// Practice's test chamber: in a fight, the stage's 3D left out and a flat grey floor drawn (model2_video's chamber_*)
+	void set_test_chamber(bool on) { m_test_chamber.store(on, std::memory_order_relaxed); }
+	std::atomic<bool> m_test_chamber{ false };
 	void set_practice_hud(bool on) { m_practice_hud.store(on, std::memory_order_relaxed); }
 	// The free camera (model2_video's freecam_*: the picture only, never the board's state): on, the 3D of a stage's
 	// scene (its backdrop up: a fight, the attract's) seen from it, the 2D of maps 0 and 1 (the HUD) not drawn and

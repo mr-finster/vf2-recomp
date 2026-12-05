@@ -347,6 +347,7 @@ struct settings
 	int practice_fighter = 0;       // Practice: the dummy's fighter, the select's column 0-9
 	int practice_inputs = 2;        // Practice: the input display: 0 off, 1 player 1, 2 both
 	bool practice_damage = true;    // Practice: each hit's damage shown
+	bool practice_chamber = false;  // Practice: the test chamber (a flat grey floor, no scenery; the stage's sky and music)
 	int practice_stage = 0;         // Practice: the stage, 0 the game's pick, 1-10 stages 0-9, 11 Dural's (work RAM 0x64: 11)
 	bool debug_mode = false;        // Arcade settings: Debug mode, the arcade's own (model2a::set_debug_mode), offline only
 	// settings.ini's version: 2 from v0.1.2 (none before), 3 from the GPU's failures forgotten once
@@ -541,6 +542,7 @@ struct settings
 		num("practice_inputs", practice_inputs, 0, 2);
 		flag("practice_damage", practice_damage);
 		num("practice_stage", practice_stage, 0, 11);
+		flag("practice_chamber", practice_chamber);
 		flag("debug_mode", debug_mode);
 		num("stage_select", stage, -1, vf2net::STAGES);
 		if (stage == 0) stage = -1;   // (the versus order's first: the game's own)
@@ -653,7 +655,7 @@ struct settings
 		if (no_time_limit) fprintf(f, "no_time_limit = 1\n");
 		if (ring_cheat) fprintf(f, "ring_cheat = %d\n", ring_cheat);
 		if (jacky_bird) fprintf(f, "jacky_bird = %d\n", jacky_bird);
-		fprintf(f, "practice_dummy = %d\npractice_fighter = %d\npractice_inputs = %d\npractice_damage = %d\npractice_stage = %d\n", practice_dummy, practice_fighter, practice_inputs, int(practice_damage), practice_stage);
+		fprintf(f, "practice_dummy = %d\npractice_fighter = %d\npractice_inputs = %d\npractice_damage = %d\npractice_stage = %d\npractice_chamber = %d\n", practice_dummy, practice_fighter, practice_inputs, int(practice_damage), practice_stage, int(practice_chamber));
 		if (debug_mode) fprintf(f, "debug_mode = 1\n");
 		if (stage >= 0) fprintf(f, "stage_select = %d\n", stage);
 		fprintf(f, "crt_colours = %d\nbrightness = %d\ngamma = %d\n", crt_colours, brightness, gamma);

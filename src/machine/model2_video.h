@@ -213,6 +213,16 @@ public:
 	// (Cheats' random fighters at a select that shows: a side's portrait not drawn while the random player's cursor
 	// walks to its fighter's head's slot, the cast's it passes not shown; player 1's the left (its objects' x below 0))
 	bool m_hide_portrait[2] = { false, false };
+	// (Practice's test chamber, the board's set_test_chamber in a fight: the stage's 3D not drawn, a grey floor instead;
+	// chamber_note_object, chamber_finish)
+	bool m_chamber = false;
+	struct ch_obj { u32 first; u8 kind; };   // (kind: 0 the stage's, 1 a fighter's model, 2 a shadow, 3 another window's)
+	std::vector<ch_obj> m_ch_objs;
+	bool m_ch_have_plane = false;
+	float m_ch_n[3] = {}, m_ch_p[3] = {}, m_ch_focus[2] = {};
+	u8 m_ch_window = 0; u16 m_ch_center_sel = 0; int16_t m_ch_viewport[4] = {}, m_ch_center[2] = {};
+	void chamber_note_object(u32 oba, const float *m, raster_state *raster, float fx, float fy);
+	void chamber_finish(raster_state *raster);
 	// (each side's random fighter's hair hue in 1/1000ths (-1 none: a cast fighter, Dural's head): its head's models' polygons
 	// that aren't skin, eyes or a mouth drawn in it, as VF1 Recomp's: hair, hoods, bands; m_build_parts' group 8 by side.
 	// At the select (m_portraits), a side's by where it's drawn: player 1's portrait the left)

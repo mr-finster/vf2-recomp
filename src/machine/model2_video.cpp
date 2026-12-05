@@ -949,7 +949,12 @@ void model2_renderer::prepare(polygon *poly, const rectangle &cliprect, model2_v
 		if (hc >> 16) extra.luma = u16(std::min<u32>(u32(extra.luma) * (hc >> 16) / 16, 0xffff));
 	}
 	// (Cheats' random fighters' build: a polygon landing (white), or on but grey (its light's grey): drawn solid)
-	if (poly->build >= 2) {
+	if (poly->build == 4) {   // (Practice's test chamber's floor: flat grey)
+		out.renderer = 0;
+		extra.checker = 0;
+		extra.build_rgb = rgb_t(0x80, 0x80, 0x84);
+	}
+	else if (poly->build >= 2) {
 		const u32 v = poly->build == 2 ? 255u : 64u + (u32(poly->luma) * 9 >> 4);
 		out.renderer = 0;
 		extra.checker = 0;
@@ -2372,7 +2377,6 @@ u32 *model2_video::geo_object_data(geo_state *geo, u32 opcode, u32 *input)
 
 	// (a random player's select portrait, its cursor on its way: random_fighters::select_cover)
 	if ((m_hide_portrait[0] && geo->matrix[9] < 0) || (m_hide_portrait[1] && geo->matrix[9] > 0)) return input;
-
 	/* push the initial set of data to the 3d rasterizer */
 	model2_3d_push(raster, opcode >> 23);
 	model2_3d_push(raster, tpa);
@@ -2439,6 +2443,7 @@ u32 *model2_video::geo_object_data(geo_state *geo, u32 opcode, u32 *input)
 		raster->fc_near = m_fc_near;
 	}
 
+	if (m_chamber) chamber_note_object(oba, geo->matrix, raster, geo->focus.x, geo->focus.y);
 	// (the object's words read up to the end of the memory it's in, never past it)
 	u32 *const end_was = m_geo_end;
 	m_geo_end = oba & 0x01000000 ? geo->polygon_ram1 + 0x8000 : oba & 0x00800000 ? geo->polygon_rom + geo->polygon_rom_mask + 1 : geo->polygon_ram0 + 0x8000;
@@ -3065,6 +3070,8 @@ void model2_video::geo_run(u32 *buffer, u32 start, geo_state *geo, raster_state 
 	m_build_run = -1;
 	m_build_obj.side = -1;
 	raster->build_tint = 0;
+	m_ch_objs.clear();
+	m_ch_have_plane = false;
 
 	while (end_code == false && (input - buffer) < 0x20000/4 && op_count++ < 0x8000)
 	{
@@ -3087,6 +3094,113 @@ void model2_video::geo_run(u32 *buffer, u32 start, geo_state *geo, raster_state 
 		/* process it */
 		input = geo_process_command(geo, opcode, input, &end_code);
 	}
+	if (m_chamber) chamber_finish(raster);
+}
+
+// Practice's test chamber (the picture only): the objects of the full-screen window noted as they're set up (their
+// first polygon's place in the list), then at the list's end the stage's polygons taken out of the sorted lists. Kept:
+// the fighters' models (m_fc_fighters), everything the game draws between the first and the last of them (their
+// hands, bands, the polygon RAM's scarves), and the shadows (a flattened matrix: no volume). A grey floor goes in
+// behind everything, on the ground's plane (from a shadow's matrix: its columns span the ground).
+void model2_video::chamber_note_object(u32 oba, const float *m, raster_state *raster, float fx, float fy)
+{
+	if (raster->viewport[2] - raster->viewport[0] < 495 || std::abs(raster->viewport[3] - raster->viewport[1]) < 383) {
+		m_ch_objs.push_back({ raster->poly_list_index, 3 });   // (another window's: kept)
+		return;
+	}
+	const bool fighter = std::find(m_fc_fighters[0].begin(), m_fc_fighters[0].end(), oba) != m_fc_fighters[0].end()
+		|| std::find(m_fc_fighters[1].begin(), m_fc_fighters[1].end(), oba) != m_fc_fighters[1].end();
+	const float det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+	const float scale = std::abs(m[0]) + std::abs(m[1]) + std::abs(m[2]) + std::abs(m[3]) + std::abs(m[4]) + std::abs(m[5]);
+	const bool shadow = !fighter && scale > 0.1f && std::abs(det) < 1e-3f * scale * scale * scale;
+	m_ch_objs.push_back({ raster->poly_list_index, u8(fighter ? 1 : shadow ? 2 : 0) });
+	if (shadow && !m_ch_have_plane) {
+		// the ground: the columns' plane (the largest cross product of two of them), through the matrix's place
+		const float c[3][3] = { { m[0], m[1], m[2] }, { m[3], m[4], m[5] }, { m[6], m[7], m[8] } };
+		float best = 0, n[3] = { 0, 0, 0 };
+		for (int i = 0; i < 3; i++) {
+			const float *a = c[i], *b = c[(i + 1) % 3];
+			const float x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0];
+			const float l = std::sqrt(x * x + y * y + z * z);
+			if (l > best) { best = l; n[0] = x / l; n[1] = y / l; n[2] = z / l; }
+		}
+		if (best > 1e-4f) {
+			if (n[1] < 0) { n[0] = -n[0]; n[1] = -n[1]; n[2] = -n[2]; }   // (up: the picture's y is up)
+			memcpy(m_ch_n, n, sizeof n);
+			m_ch_p[0] = m[9]; m_ch_p[1] = m[10]; m_ch_p[2] = m[11];
+			m_ch_focus[0] = fx; m_ch_focus[1] = fy;
+			m_ch_window = raster->cur_window;
+			m_ch_center_sel = raster->center_sel;
+			memcpy(m_ch_viewport, raster->viewport, sizeof m_ch_viewport);
+			m_ch_center[0] = raster->center[raster->center_sel][0]; m_ch_center[1] = raster->center[raster->center_sel][1];
+			m_ch_have_plane = true;
+		}
+	}
+}
+
+void model2_video::chamber_finish(raster_state *raster)
+{
+	const size_t n = m_ch_objs.size();
+	int first = -1, last = -1;
+	for (size_t i = 0; i < n; i++) if (m_ch_objs[i].kind == 1) { if (first < 0) first = int(i); last = int(i); }
+	if (first < 0) { m_ch_objs.clear(); return; }   // (no fighters drawn: the game's own picture)
+	std::vector<u8> drop(raster->poly_list_index, 0);
+	for (size_t i = 0; i < n; i++) {
+		const u8 k = m_ch_objs[i].kind;
+		if (k != 0 || (int(i) > first && int(i) < last)) continue;
+		const u32 a = m_ch_objs[i].first, b = i + 1 < n ? m_ch_objs[i + 1].first : raster->poly_list_index;
+		for (u32 j = a; j < b && j < drop.size(); j++) drop[j] = 1;
+	}
+	m_ch_objs.clear();
+	for (u32 z = raster->min_z; z <= raster->max_z && raster->min_z <= raster->max_z; z++) {
+		polygon **link = &raster->poly_sorted_list[z];
+		while (*link) {
+			polygon *p = *link;
+			const size_t j = size_t(p - raster->poly_list);
+			if (j < drop.size() && drop[j]) *link = (polygon *)p->next; else link = (polygon **)&p->next;
+		}
+		if (z == 0xffff) break;
+	}
+	// the floor: a square on the ground's plane, far out every way, clipped to the near distance and the window's sides
+	if (!m_ch_have_plane || raster->poly_list_index >= MAX_POLYGONS - 1) return;
+	const float *N = m_ch_n, *P = m_ch_p;
+	float e1[3] = { N[1] * 1 - N[2] * 0, N[2] * 0 - N[0] * 1, 0 };   // (N x z: across the view, on the ground)
+	{ const float l = std::sqrt(e1[0] * e1[0] + e1[1] * e1[1]); if (l < 1e-4f) return; e1[0] /= l; e1[1] /= l; }
+	const float e2[3] = { e1[1] * N[2] - e1[2] * N[1], e1[2] * N[0] - e1[0] * N[2], e1[0] * N[1] - e1[1] * N[0] };   // (e1 x N: along it)
+	constexpr float L = 2000.0f;
+	poly_vertex in[8], out[8];
+	const float sx[4] = { -1, 1, 1, -1 }, sy[4] = { -1, -1, 1, 1 };
+	for (int i = 0; i < 4; i++) {
+		in[i] = poly_vertex();
+		in[i].x = P[0] + L * (sx[i] * e1[0] + sy[i] * e2[0]);
+		in[i].y = P[1] + L * (sx[i] * e1[1] + sy[i] * e2[1]);
+		in[i].pz = P[2] + L * (sx[i] * e1[2] + sy[i] * e2[2]);
+		in[i].pu = in[i].pv = 0;
+		in[i].x *= m_ch_focus[0]; in[i].y *= m_ch_focus[1];   // (the geometrizer's focus, as apply_focus)
+	}
+	int nv = 4;
+	plane near_plane; near_plane.normal.pz = 1.0f; near_plane.distance = 0.05f;
+	nv = clip_polygon(in, nv, out, near_plane);
+	for (int j = 0; j < nv; j++) in[j] = out[j];
+	for (int i = 0; i < 4 && nv > 2; i++) {
+		nv = clip_polygon(in, nv, out, raster->clip_plane[m_ch_center_sel][i]);
+		for (int j = 0; j < nv; j++) in[j] = out[j];
+	}
+	if (nv < 3) return;
+	polygon *poly = &raster->poly_list[raster->poly_list_index++];
+	*poly = polygon();
+	poly->z = 0xffff;
+	poly->texheader[0] = 0;   // (solid)
+	poly->luma = 0xff;
+	poly->build = 4;          // (prepare: the chamber's grey)
+	memcpy(poly->viewport, m_ch_viewport, sizeof poly->viewport);
+	poly->center[0] = m_ch_center[0]; poly->center[1] = m_ch_center[1];
+	poly->window = m_ch_window;
+	poly->num_vertices = u8(nv);
+	for (int i = 0; i < nv; i++) poly->v[i] = in[i];
+	poly->next = raster->poly_sorted_list[0xffff];
+	raster->poly_sorted_list[0xffff] = poly;
+	raster->max_z = 0xffff;
 }
 
 /***********************************************************************************************/

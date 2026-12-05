@@ -1289,6 +1289,8 @@ void model2a::timer_fired(int id)
 		// if 60 Hz mode or frame number is even, trigger geometrizer to start new frame
 		if ((m_videocontrol & 1) == 0 || (m_framenum & 1) == 0) {
 			m_video->m_geo_frame = m_frame_number;   // (smooth motion's)
+			m_video->m_chamber = m_test_chamber.load(std::memory_order_relaxed) && game_mode() == 9;
+			if (m_video->m_chamber) freecam_fighters();
 			m_video->geo_parse();
 		}
 		const u32 line = 1 << 0;
