@@ -940,7 +940,7 @@ int run(const start &s)
 		SDL_SetRenderTarget(ren, was);
 		return wall_tex;
 	};
-	// The title in a wide picture (board::title_screen): its bottom row of bolts starts at the 4:3 left edge, and the
+	// The title in a wide picture (board::title_screen): both sides are made one plain yellow (below). Its bottom row of bolts starts at the 4:3 left edge, and the
 	// wings continue the row's lines from the colours at that edge (the first bolt's), a smeared bar. The row isn't
 	// carried on (the owner: no bolts in the sides either): the left side's lines of the row (4:3 y 384-411 of 448) take
 	// the side's own line a few above them, the title's plain yellow as the wings make it, so the side is as above and
@@ -964,9 +964,17 @@ int run(const start &s)
 		SDL_Texture *was = SDL_GetRenderTarget(ren);
 		SDL_SetRenderTarget(ren, wall_tex);
 		SDL_RenderTexture(ren, src, nullptr, nullptr);
-		const SDL_FRect from{ 0.0f, float((ROW_Y - 4) * s), float(ml * s), 1.0f };   // (a dot row a few lines up: clear of the bar with linear sampling)
-		const SDL_FRect to{ 0.0f, float(ROW_Y * s), float(ml * s), float(ROW_H * s) };
-		SDL_RenderTexture(ren, src, &from, &to);
+		// Both sides solid, top to bottom (the owner: streaks to the right of the top row of bolts, a faint one mid-left):
+		// one dot of the left side's plain yellow, a few lines above the bottom row, stretched over each side.
+		(void)ROW_H;
+		const SDL_FRect from{ float(ml * s / 2), float((ROW_Y - 4) * s), 1.0f, 1.0f };
+		const int mr = w / s - NATIVE_W - ml;
+		const SDL_FRect left{ 0.0f, 0.0f, float(ml * s), float(h) };
+		const SDL_FRect right{ float((ml + NATIVE_W) * s), 0.0f, float(mr * s), float(h) };
+		SDL_SetTextureScaleMode(src, SDL_SCALEMODE_NEAREST);
+		SDL_RenderTexture(ren, src, &from, &left);
+		if (mr > 0) SDL_RenderTexture(ren, src, &from, &right);
+		SDL_SetTextureScaleMode(src, SDL_SCALEMODE_LINEAR);
 		SDL_SetRenderTarget(ren, was);
 		return wall_tex;
 	};
