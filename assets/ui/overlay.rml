@@ -8,6 +8,21 @@
 		   connection interrupted) */
 		body { width: 100%; height: 100%; font-family: "Barlow Condensed"; pointer-events: none; }
 		div { display: block; }
+		/* Practice (Main menu > Practice): each player's inputs down their side, newest at the top, and the damage of the
+		   hit on a fighter under their energy bar */
+		#pin0, #pin1 { position: absolute; top: 90dp; width: 120dp; font-size: 19dp; font-weight: 600; color: #dfe7fb; font-effect: outline(2dp #0b1430); }
+		#pin0 { left: 14dp; }
+		#pin1 { right: 14dp; }
+		#pin0 .l, #pin1 .l { height: 23dp; }
+		#pin0 .n, #pin1 .n { display: inline-block; width: 30dp; text-align: right; margin-right: 8dp; color: #9aa6c4; }
+		#pin0 .a, #pin1 .a { display: inline-block; width: 22dp; text-align: center; font-family: "JetBrains Mono"; font-size: 17dp; }   /* (Barlow has no arrows) */
+		#pin0 .b, #pin1 .b { display: inline-block; width: 18dp; text-align: center; margin-left: 3dp; }
+		.b.p { color: #ff6b6b; }
+		.b.k { color: #5ec8ff; }
+		.b.g { color: #7ee08a; }
+		#pdmg0, #pdmg1 { position: absolute; top: 56dp; width: 40%; font-size: 26dp; font-weight: 700; color: #ffd23f; font-effect: outline(2dp #0b1430); }
+		#pdmg0 { left: 6%; }
+		#pdmg1 { right: 6%; text-align: right; }
 		#fps {
 			position: absolute;
 			right: 18dp;
@@ -193,5 +208,5 @@
 		#vs .sub { margin-top: 10dp; font-size: 26dp; font-weight: 500; color: #d8ddf5; }
 	</style>
 </head>
-<body><div id="vs"></div><div id="banner"></div><div id="notice"></div><div id="fps"></div><div id="net"></div><div id="toast"></div></body>
+<body><div id="vs"></div><div id="banner"></div><div id="notice"></div><div id="fps"></div><div id="pin0"></div><div id="pin1"></div><div id="pdmg0"></div><div id="pdmg1"></div><div id="net"></div><div id="toast"></div></body>
 </rml>

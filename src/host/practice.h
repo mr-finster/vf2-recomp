@@ -1,0 +1,120 @@
+// Practice mode (Main menu > Practice): a versus against a dummy that never ends (both energies kept full, the
+// clock held, no ring outs), with each hit's damage and both players' inputs on screen. The game's own pieces do the
+// fight (Cheats > Fight switches, the select); this is what practice adds: the dummy's inputs, the damage read off the
+// energies before they're refilled, and the inputs' history. No board here: the host feeds it each frame.
+#pragma once
+#include <cstdint>
+#include <deque>
+#include <string>
+
+namespace practice {
+
+// The players' inputs as the host has them (pressed = 1; board.h's IN_*)
+constexpr uint8_t P = 0x01, K = 0x02, G = 0x04, DOWN = 0x10, UP = 0x20, RIGHT = 0x40, LEFT = 0x80;
+
+// The dummy's fighter (Practice's setting 0-9): the select's ten, as the game numbers them (random_fighter.cpp's NAME;
+// Dural, 9, isn't on the select)
+constexpr int N_FIGHTERS = 10;
+constexpr int FIGHTER_ID[N_FIGHTERS] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 10 };
+constexpr const char *FIGHTER_NAME[N_FIGHTERS] = { "Akira", "Jacky", "Sarah", "Kage", "Lau", "Jeffry", "Pai", "Wolf", "Shun", "Lion" };
+
+// The dummy: what player 2 does. Guard is VF's own button: standing it guards highs and mids, crouching (Down) lows
+enum Dummy { STAND, CROUCH, GUARD, GUARD_CROUCH, GUARD_RANDOM, CPU, N_DUMMY };
+
+struct DummyInput {
+	int kind = GUARD;
+	uint32_t rng = 0x9e3779b9u;
+	bool low = false;           // (GUARD_RANDOM: crouching now)
+	int hold = 0;               // (GUARD_RANDOM: frames left before it may switch)
+	// The dummy's input for the next frame (pressed = 1); CPU: none (the game plays it)
+	uint8_t next()
+	{
+		switch (kind) {
+		case CROUCH: return DOWN;
+		case GUARD: return G;
+		case GUARD_CROUCH: return uint8_t(DOWN | G);
+		case GUARD_RANDOM:
+			if (--hold <= 0) {   // (a new stance every 0.3 to 1.3 s, either at random)
+				rng = rng * 1664525u + 1013904223u;
+				low = (rng >> 16) & 1;
+				hold = 20 + int((rng >> 8) % 60);
+			}
+			return uint8_t(G | (low ? DOWN : 0));
+		default: return 0;
+		}
+	}
+};
+
+// Each hit's damage and a combo's total, read off a fighter's energy each frame before it's refilled. Hits on one
+// fighter less than COMBO_GAP frames apart are one combo
+struct Damage {
+	static constexpr int COMBO_GAP = 24, SHOW = 120;   // (frames: 0.4 s between a combo's hits (a jab every 0.5 s is two hits, not a combo); shown 2 s after the last)
+	int last = -1;              // (the energy last frame; -1 not known yet)
+	int hit = 0, hits = 0, total = 0;
+	uint64_t at = 0;            // (the frame of the last hit)
+	bool any = false;
+	// a frame's energy (and its full, what a refill puts back): a fall is a hit
+	void frame(int energy, uint64_t now)
+	{
+		if (last >= 0 && energy < last) {
+			const int d = last - energy;
+			if (any && now - at <= uint64_t(COMBO_GAP)) { hits++; total += d; }
+			else { hits = 1; total = d; }
+			hit = d; at = now; any = true;
+		}
+		last = energy;
+	}
+	void refilled(int energy) { last = energy; }   // (Infinite energy put it back: not a hit)
+	void reset() { *this = Damage(); }
+	bool shown(uint64_t now) const { return any && now - at <= uint64_t(SHOW); }
+	std::string text() const
+	{
+		if (!any) return "";
+		if (hits > 1) return std::to_string(hits) + " HITS  " + std::to_string(total);
+		return std::to_string(hit);
+	}
+};
+
+// A player's inputs as lines: one a change, its frames held counted on it, the newest first
+struct InputLog {
+	static constexpr size_t LINES = 18;
+	struct line { uint8_t bits; int frames; };
+	std::deque<line> lines;
+	void frame(uint8_t bits)
+	{
+		bits &= uint8_t(P | K | G | DOWN | UP | RIGHT | LEFT);
+		if (!lines.empty() && lines.front().bits == bits) { if (lines.front().frames < 99) lines.front().frames++; return; }
+		lines.push_front({ bits, 1 });
+		while (lines.size() > LINES) lines.pop_back();
+	}
+	void reset() { lines.clear(); }
+	// a line's direction as a numpad digit's arrow (facing right: 6 forward), its buttons as P K G
+	static std::string arrow(uint8_t b)
+	{
+		const bool u = b & UP, d = b & DOWN, l = b & LEFT, r = b & RIGHT;
+		if (u && l) return "\xe2\x86\x96";   // ↖
+		if (u && r) return "\xe2\x86\x97";   // ↗
+		if (d && l) return "\xe2\x86\x99";   // ↙
+		if (d && r) return "\xe2\x86\x98";   // ↘
+		if (u) return "\xe2\x86\x91";
+		if (d) return "\xe2\x86\x93";
+		if (l) return "\xe2\x86\x90";
+		if (r) return "\xe2\x86\x92";
+		return "\xc2\xb7";   // · (neutral)
+	}
+	// the lines as RML: <div class="l"><span class="n">frames</span> arrow <span class="b p">P</span>...</div>
+	std::string rml() const
+	{
+		std::string out;
+		for (const line &l : lines) {
+			out += "<div class=\"l\"><span class=\"n\">" + std::to_string(l.frames) + "</span><span class=\"a\">" + arrow(l.bits) + "</span>";
+			if (l.bits & P) out += "<span class=\"b p\">P</span>";
+			if (l.bits & K) out += "<span class=\"b k\">K</span>";
+			if (l.bits & G) out += "<span class=\"b g\">G</span>";
+			out += "</div>";
+		}
+		return out;
+	}
+};
+
+} // namespace practice

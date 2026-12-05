@@ -343,6 +343,10 @@ struct settings
 	bool one_hit_ko = false, no_time_limit = false;
 	int ring_cheat = 0;             // 0 the game's (Arcade settings' Ring size), 1 tiny (650), 2 huge (5000: no ring outs)
 	int jacky_bird = 0;             // Jacky's stage's bird: 0 the arcade's code (both players), 1 one player's, 2 always
+	int practice_dummy = 2;         // Practice: the dummy (practice::Dummy: 0 stand, 1 crouch, 2 guard, 3 guard crouching, 4 guard at random, 5 the CPU)
+	int practice_fighter = 0;       // Practice: the dummy's fighter, the select's column 0-9
+	int practice_inputs = 2;        // Practice: the input display: 0 off, 1 player 1, 2 both
+	bool practice_damage = true;    // Practice: each hit's damage shown
 	bool debug_mode = false;        // Arcade settings: Debug mode, the arcade's own (model2a::set_debug_mode), offline only
 	// settings.ini's version: 2 from v0.1.2 (none before), 3 from the GPU's failures forgotten once
 	// (v0.1.15) or the phone's fullscreen, 4 from Rounds to win (vs player) 3 (v0.1.17), 5 the same
@@ -531,6 +535,10 @@ struct settings
 		flag("no_time_limit", no_time_limit);
 		num("ring_cheat", ring_cheat, 0, 2);
 		num("jacky_bird", jacky_bird, 0, 2);
+		num("practice_dummy", practice_dummy, 0, 5);
+		num("practice_fighter", practice_fighter, 0, 9);
+		num("practice_inputs", practice_inputs, 0, 2);
+		flag("practice_damage", practice_damage);
 		flag("debug_mode", debug_mode);
 		num("stage_select", stage, -1, vf2net::STAGES);
 		if (stage == 0) stage = -1;   // (the versus order's first: the game's own)
@@ -643,6 +651,7 @@ struct settings
 		if (no_time_limit) fprintf(f, "no_time_limit = 1\n");
 		if (ring_cheat) fprintf(f, "ring_cheat = %d\n", ring_cheat);
 		if (jacky_bird) fprintf(f, "jacky_bird = %d\n", jacky_bird);
+		fprintf(f, "practice_dummy = %d\npractice_fighter = %d\npractice_inputs = %d\npractice_damage = %d\n", practice_dummy, practice_fighter, practice_inputs, int(practice_damage));
 		if (debug_mode) fprintf(f, "debug_mode = 1\n");
 		if (stage >= 0) fprintf(f, "stage_select = %d\n", stage);
 		fprintf(f, "crt_colours = %d\nbrightness = %d\ngamma = %d\n", crt_colours, brightness, gamma);

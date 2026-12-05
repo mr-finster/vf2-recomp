@@ -395,6 +395,35 @@ bool model2a::set_ring_width(int width)
 //   down from the rock and flies round the fighters). The players' inputs as the game reads them at 0x500700 (the
 //   starts, 0x10 1P and 0x20 2P), 0x500701 (1P: 0x10 down, 0x07 P+K+G) and 0x500702 (2P); the stage at 0x500064
 //   (Jacky's, 7).
+bool model2a::fighter_energy(int p, int &energy, int &full) const
+{
+	// (fight_cheats' addresses: the records at [0x500804], [0x500808], each one's energy at +0x1ac; the full at 0x5000a0)
+	if (game_mode() != 9 || m_workram.size() < 0x900 || m_workram[0x30] != 9) return false;
+	auto rd = [&](u32 a, int n) -> s64 {
+		if (a < 0x500000 || a - 0x500000 + n > m_workram.size()) return -1;
+		u32 v = 0; for (int k = 0; k < n; k++) v |= u32(m_workram[a - 0x500000 + k]) << (8 * k);
+		return n == 2 ? s64(int16_t(v)) : s64(v);
+	};
+	const s64 rec = rd(p ? 0x500808 : 0x500804, 4), e = rec > 0 ? rd(u32(rec) + 0x1ac, 2) : -1, f = rd(0x5000a0, 2);
+	if (e < 0 || f <= 0 || f > 1000) return false;
+	energy = int(e); full = int(f);
+	return true;
+}
+
+bool model2a::select_cursor(int p, int &col) const
+{
+	// (Online::sel_cursor's: the select's object for the player at [0x50083c] / [0x500840], in when bit 31 and 0xa of its
+	// flags are set, its column at +6)
+	if (m_workram.size() < 0x900 || m_workram[0x2b] != 7) return false;
+	u32 o = 0, flags = 0;
+	memcpy(&o, &m_workram[p ? 0x840 : 0x83c], 4);
+	if (o < 0x500000 || o - 0x500000 + 8 >= m_workram.size() || m_workram[o - 0x500000 + 4] != p) return false;
+	memcpy(&flags, &m_workram[o - 0x500000], 4);
+	if (!(flags >> 31) || (flags & 0xa) != 0xa) return false;
+	col = m_workram[o - 0x500000 + 6];
+	return col < 10;
+}
+
 void model2a::fight_cheats(int infinite, bool one_hit, bool no_time, int ring, int bird)
 {
 	if (bird && game_mode() == 9 && m_workram.size() > 0x15d44 && m_workram[0x64] == 7 && m_workram[0x15d40] == 0) {

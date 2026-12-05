@@ -380,6 +380,10 @@ public:
 	// bird: Jacky's stage's bird (the arcade's code, both players holding Start, Down and P+K+G): 0 as the arcade, 1 one
 	// player's code calls it, 2 it's called as each fight on the stage starts
 	void fight_cheats(int infinite, bool one_hit, bool no_time, int ring, int bird = 0);
+	// Practice: fighter p's energy in a fight (game_mode() 9, the round on) and the round's full energy; false if not known
+	bool fighter_energy(int p, int &energy, int &full) const;
+	// Practice: player p's cursor at the select (its column 0-9), false when not at it
+	bool select_cursor(int p, int &col) const;
 	bool debug_mode() const { return m_debug_mode; }
 	// Cheats' random fighters (random_fighter.cpp). Each player's fighter: "" the select as ever, "*" a random
 	// fighter, a new one each game, or a name's (as on its energy bar: a seed's, the same fighter on any machine).

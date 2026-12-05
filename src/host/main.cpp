@@ -263,6 +263,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include <vector>
 #include "host_common.h"   // (what VF2's host and Virtua Fighter Kids' share: settings.ini, the saves, sticks SDL doesn't know)
 #if !defined(__ANDROID__)
+#include "practice.h"      // (Main menu > Practice: the dummy, hit damage, the inputs' display)
 #include "kids.h"          // (Game > Version's other game: Virtua Fighter Kids, on the ST-V board; not on a phone)
 #define VF2_KIDS 1
 #endif
@@ -3847,6 +3848,66 @@ int main(int argc, char **argv)
 			if (cfg.online.fighter.empty() == vf2net::random_version(online.identity.build)) { online_ready = false; online_identity(); }   // (Your fighter: at once)
 		});
 	};
+	// ---- Practice (Main menu > Practice): a versus against a dummy, offline. Start restarts the game and plays its way
+	// in: player 1's Start, then at the select player 2's, its cursor steered to the dummy's fighter (player 1 picks
+	// their own). In the fight both energies are kept full, the clock held and the ring huge (Cheats' switches, forced
+	// for practice only, never saved); player 2's inputs are the dummy's. See practice.h
+	struct practice_state {
+		enum { OFF, STARTING, SELECT, FIGHT } phase = OFF;
+		practice::DummyInput dummy;
+		practice::Damage dmg[2];      // (dmg[p]: the hits on fighter p)
+		practice::InputLog log[2];
+		uint64_t frame = 0, phase_at = 0;
+		bool picked = false;
+	} prac;
+	auto practice_hide = [&] { for (int p = 0; p < 2; p++) menu.set_practice(p, "", ""); };
+	auto practice_stop = [&] {
+		if (prac.phase == practice_state::OFF) return;
+		prac = practice_state();
+		practice_hide();
+		reset_game();
+	};
+	auto practice_page = [&] {
+		menu_page p{ tr::PR_PAGE, "", {} };
+		static const tr::text DUMMY[] = { tr::PR_D_STAND, tr::PR_D_CROUCH, tr::PR_D_GUARD, tr::PR_D_GUARD_LOW, tr::PR_D_GUARD_ALL, tr::PR_D_CPU };
+		static const tr::text INPUTS[] = { tr::OFF, tr::P_PLAYER_1, tr::C_BOTH };
+		if (prac.phase == practice_state::OFF)
+			p.items.push_back({ tr::PR_START, tr::PR_START_HELP, {}, {}, [&] {
+				if (online_busy()) { menu.toast(tr::PR_NOT_ONLINE); return; }
+				reset_game();   // (closes the menu)
+				prac = practice_state();
+				prac.phase = practice_state::STARTING;
+				prac.dummy.kind = cfg.practice_dummy;
+				fprintf(stderr, "practice: on (dummy %d, fighter %d)\n", cfg.practice_dummy, cfg.practice_fighter);
+			} });
+		p.items.push_back({ tr::PR_DUMMY, tr::PR_DUMMY_HELP,
+			[&] { return std::string(DUMMY[cfg.practice_dummy]); },
+			[&](int d) {
+				const bool was_cpu = cfg.practice_dummy == practice::CPU;
+				cfg.practice_dummy = wrap(cfg.practice_dummy + d, practice::N_DUMMY); cfg_dirty = true;
+				// (live in a fight, but the CPU or not is the select's: for that, Start practice again)
+				if (prac.phase != practice_state::OFF && !was_cpu && cfg.practice_dummy != practice::CPU) prac.dummy.kind = cfg.practice_dummy;
+			} });
+		p.items.push_back({ tr::PR_FIGHTER, tr::PR_FIGHTER_HELP,
+			[&] { return std::string(practice::FIGHTER_NAME[cfg.practice_fighter]); },
+			[&](int d) { cfg.practice_fighter = wrap(cfg.practice_fighter + d, practice::N_FIGHTERS); cfg_dirty = true; } });
+		p.items.push_back({ tr::PR_INPUTS, tr::PR_INPUTS_HELP,
+			[&] { return std::string(INPUTS[cfg.practice_inputs]); },
+			[&](int d) { cfg.practice_inputs = wrap(cfg.practice_inputs + d, 3); cfg_dirty = true; } });
+		p.items.push_back({ tr::PR_DAMAGE, tr::PR_DAMAGE_HELP,
+			[&] { return on_off(cfg.practice_damage); },
+			[&](int) { cfg.practice_damage = !cfg.practice_damage; cfg_dirty = true; } });
+		if (prac.phase != practice_state::OFF)
+			p.items.push_back({ tr::PR_STOP, tr::PR_STOP_HELP, {}, {}, [&] { practice_stop(); } });
+		p.items.push_back(back_item());
+		return p;
+	};
+	if (const char *tp = getenv("VF2_TEST_PRACTICE")) {   // (tests: practice from the start: "dummy,fighter")
+		int d = 2, f = 0;
+		sscanf(tp, "%d,%d", &d, &f);
+		cfg.practice_dummy = std::clamp(d, 0, practice::N_DUMMY - 1); cfg.practice_fighter = std::clamp(f, 0, practice::N_FIGHTERS - 1);
+		prac.phase = practice_state::STARTING; prac.dummy.kind = cfg.practice_dummy;
+	}
 	int online_at = 5;   // (the main page's Online row, as main_page last made it: where a match's end opens the Online page)
 	auto online_row = [&] { return online_at; };
 	// a newer release out, to be said: the check on, nothing online going on (never in or around a match)
@@ -3869,6 +3930,7 @@ int main(int argc, char **argv)
 		p.items.push_back({ tr::P_SOUND, tr::M_SOUND_HELP, {}, {}, [&] { menu.push(sound_page()); } });
 		p.items.push_back({ tr::P_GAME, tr::M_GAME_HELP, {}, {}, [&] { menu.push(game_page()); } });
 		p.items.push_back({ tr::M_ARCADE, tr::M_ARCADE_HELP, {}, {}, [&] { menu.push(arcade_page()); } });
+		p.items.push_back({ tr::P_PRACTICE, tr::M_PRACTICE_HELP, {}, {}, [&] { menu.push(practice_page()); } });
 		online_at = int(p.items.size());
 		p.items.push_back({ tr::P_ONLINE, tr::M_ONLINE_HELP, {}, {}, [&] { menu.push(online_page()); } });
 		p.items.push_back({ tr::P_CONTROLS, tr::M_CONTROLS_HELP, {}, {}, [&] { menu.push(controls_page()); } });
@@ -5061,7 +5123,62 @@ int main(int argc, char **argv)
 			m.m_sw = ports[input_script::SW];
 			// Cheats > Fight switches, into the game's RAM for the next frame: offline only (this loop isn't a match's,
 			// and never on a match's board, as Debug mode)
-			if (!g_match_board && !online.playing())   // (all off too: Ring back to Normal puts the game's width back)
+			if (prac.phase != practice_state::OFF && (g_match_board || online.playing())) { prac = practice_state(); practice_hide(); }
+			if (prac.phase != practice_state::OFF) {   // Practice: its way into the fight, the dummy, the damage read before the refill
+				prac.frame++;
+				const int mode = m.game_mode(), since = int(prac.frame - prac.phase_at);
+				const bool cpu = prac.dummy.kind == practice::CPU;
+				auto press = [&](uint8_t &port, uint8_t bits) { port = uint8_t(port & ~bits); };   // (active low)
+				if (mode == 9 && prac.phase != practice_state::FIGHT) {
+					prac.phase = practice_state::FIGHT; prac.phase_at = prac.frame;
+					for (auto &d : prac.dmg) d.reset();
+					for (auto &l : prac.log) l.reset();
+					fprintf(stderr, "practice: the fight's on\n");
+				} else if (mode == 7 && prac.phase == practice_state::STARTING) {
+					prac.phase = practice_state::SELECT; prac.phase_at = prac.frame; prac.picked = false;
+				}
+				if (prac.phase == practice_state::STARTING && mode >= 3 && since % 40 < 4) {   // (player 1 in: a coin unless free play, Start)
+					if (!m.free_play() && since % 80 < 4) press(m.m_in0, 0x01);
+					else press(m.m_in0, 0x10);
+				}
+				if (prac.phase == practice_state::SELECT && !cpu && mode == 7) {   // (player 2 in, steered to the dummy's fighter)
+					int col = -1;
+					if (!m.select_cursor(1, col)) {
+						if (!prac.picked && since % 40 < 4) { if (!m.free_play() && since % 80 < 4) press(m.m_in0, 0x02); else press(m.m_in0, 0x20); }
+					} else {
+						int want = -1;
+						for (int k = 0; k < 10; k++) if (m.select_slot_fighter(k) == practice::FIGHTER_ID[cfg.practice_fighter]) { want = k; break; }
+						const int c = since % 12;
+						if (want >= 0 && col != want) { if (c < 2) press(m.m_in2, col < want ? practice::RIGHT : practice::LEFT); }
+						else if (c >= 4 && c < 6) { press(m.m_in2, practice::P); prac.picked = true; }
+					}
+				}
+				if (prac.phase == practice_state::FIGHT && mode == 9) {
+					if (!cpu) {   // (player 2's own pad left out: the dummy's)
+						live[2] = prac.dummy.next();
+						m.m_in2 = ports[input_script::IN2] & ~live[2];
+					}
+					prac.log[0].frame(live[1]);
+					prac.log[1].frame(cpu ? 0 : live[2]);
+					for (int p = 0; p < 2; p++) {
+						int e, full;
+						if (!m.fighter_energy(p, e, full)) continue;
+						const int was = prac.dmg[p].hits;
+						const uint64_t at = prac.dmg[p].at;
+						prac.dmg[p].frame(e, prac.frame);
+						if (prac.dmg[p].at != at || prac.dmg[p].hits != was)
+							fprintf(stderr, "practice: a hit on player %d: %d (%d of %d left; %s)\n", p + 1, prac.dmg[p].hit, e, full, prac.dmg[p].text().c_str());
+					}
+				}
+				m.fight_cheats(3, false, true, 2, cfg.jacky_bird);
+				for (int p = 0; p < 2; p++) { int e, full; if (m.fighter_energy(p, e, full)) prac.dmg[p].refilled(e); }
+				const bool fight = prac.phase == practice_state::FIGHT && mode == 9;
+				for (int p = 0; p < 2; p++) {
+					const bool in = fight && (cfg.practice_inputs == 2 || (cfg.practice_inputs == 1 && p == 0));
+					menu.set_practice(p, in ? prac.log[p].rml() : std::string(),
+					                  fight && cfg.practice_damage && prac.dmg[p].shown(prac.frame) ? prac.dmg[p].text() : std::string());
+				}
+			} else if (!g_match_board && !online.playing())   // (all off too: Ring back to Normal puts the game's width back)
 				m.fight_cheats(cfg.infinite_energy, cfg.one_hit_ko, cfg.no_time_limit, cfg.ring_cheat, cfg.jacky_bird);
 			auto [shot_first, shot_last] = script.shots.equal_range(game_frame);
 			for (auto it = shot_first; it != shot_last; ++it)
