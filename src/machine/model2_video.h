@@ -5,6 +5,7 @@
 // Galibert, ElSemi, Angelo Salese, Matthew Daniels), in a class of their own: model2_video holds
 // the members of model2_state the functions in model2_video.cpp use, under the same names.
 #pragma once
+#include <atomic>
 #include <unordered_map>
 #include <array>
 #include <functional>
@@ -216,6 +217,7 @@ public:
 	// (Practice's test chamber, the board's set_test_chamber in a fight: the stage's 3D not drawn, a grey floor instead;
 	// chamber_note_object, chamber_finish)
 	bool m_chamber = false;
+	std::atomic<int> m_chamber_horizon{ -1 };   // (the chamber's horizon: its row on screen, x16; -1 none)
 	struct ch_obj { u32 first; u8 kind; };   // (kind: 0 the stage's, 1 a fighter's model, 2 a shadow, 3 another window's)
 	std::vector<ch_obj> m_ch_objs;
 	bool m_ch_have_plane = false;

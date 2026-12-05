@@ -3143,7 +3143,7 @@ void model2_video::chamber_finish(raster_state *raster)
 	const size_t n = m_ch_objs.size();
 	int first = -1, last = -1;
 	for (size_t i = 0; i < n; i++) if (m_ch_objs[i].kind == 1) { if (first < 0) first = int(i); last = int(i); }
-	if (first < 0) { m_ch_objs.clear(); return; }   // (no fighters drawn: the game's own picture)
+	if (first < 0) { m_ch_objs.clear(); m_chamber_horizon.store(-1, std::memory_order_relaxed); return; }   // (no fighters drawn: the game's own picture)
 	std::vector<u8> drop(raster->poly_list_index, 0);
 	for (size_t i = 0; i < n; i++) {
 		const u8 k = m_ch_objs[i].kind;
@@ -3161,46 +3161,17 @@ void model2_video::chamber_finish(raster_state *raster)
 		}
 		if (z == 0xffff) break;
 	}
-	// the floor: a square on the ground's plane, far out every way, clipped to the near distance and the window's sides
-	if (!m_ch_have_plane || raster->poly_list_index >= MAX_POLYGONS - 1) return;
-	const float *N = m_ch_n, *P = m_ch_p;
-	float e1[3] = { N[1] * 1 - N[2] * 0, N[2] * 0 - N[0] * 1, 0 };   // (N x z: across the view, on the ground)
+	// the floor: drawn in the 2D backdrop (model2a's), from the ground's horizon down: its row on screen, where the
+	// ground's plane goes to as it goes away from the camera (the projection's y/pz of the direction along it)
+	if (!m_ch_have_plane) { m_chamber_horizon.store(-1, std::memory_order_relaxed); return; }
+	const float *N = m_ch_n;
+	float e1[3] = { N[1], -N[0], 0 };   // (N x z: across the view, on the ground)
 	{ const float l = std::sqrt(e1[0] * e1[0] + e1[1] * e1[1]); if (l < 1e-4f) return; e1[0] /= l; e1[1] /= l; }
-	const float e2[3] = { e1[1] * N[2] - e1[2] * N[1], e1[2] * N[0] - e1[0] * N[2], e1[0] * N[1] - e1[1] * N[0] };   // (e1 x N: along it)
-	constexpr float L = 2000.0f;
-	poly_vertex in[8], out[8];
-	const float sx[4] = { -1, 1, 1, -1 }, sy[4] = { -1, -1, 1, 1 };
-	for (int i = 0; i < 4; i++) {
-		in[i] = poly_vertex();
-		in[i].x = P[0] + L * (sx[i] * e1[0] + sy[i] * e2[0]);
-		in[i].y = P[1] + L * (sx[i] * e1[1] + sy[i] * e2[1]);
-		in[i].pz = P[2] + L * (sx[i] * e1[2] + sy[i] * e2[2]);
-		in[i].pu = in[i].pv = 0;
-		in[i].x *= m_ch_focus[0]; in[i].y *= m_ch_focus[1];   // (the geometrizer's focus, as apply_focus)
-	}
-	int nv = 4;
-	plane near_plane; near_plane.normal.pz = 1.0f; near_plane.distance = 0.05f;
-	nv = clip_polygon(in, nv, out, near_plane);
-	for (int j = 0; j < nv; j++) in[j] = out[j];
-	for (int i = 0; i < 4 && nv > 2; i++) {
-		nv = clip_polygon(in, nv, out, raster->clip_plane[m_ch_center_sel][i]);
-		for (int j = 0; j < nv; j++) in[j] = out[j];
-	}
-	if (nv < 3) return;
-	polygon *poly = &raster->poly_list[raster->poly_list_index++];
-	*poly = polygon();
-	poly->z = 0xffff;
-	poly->texheader[0] = 0;   // (solid)
-	poly->luma = 0xff;
-	poly->build = 4;          // (prepare: the chamber's grey)
-	memcpy(poly->viewport, m_ch_viewport, sizeof poly->viewport);
-	poly->center[0] = m_ch_center[0]; poly->center[1] = m_ch_center[1];
-	poly->window = m_ch_window;
-	poly->num_vertices = u8(nv);
-	for (int i = 0; i < nv; i++) poly->v[i] = in[i];
-	poly->next = raster->poly_sorted_list[0xffff];
-	raster->poly_sorted_list[0xffff] = poly;
-	raster->max_z = 0xffff;
+	float e2[3] = { e1[1] * N[2] - e1[2] * N[1], e1[2] * N[0] - e1[0] * N[2], e1[0] * N[1] - e1[1] * N[0] };   // (e1 x N: along it)
+	if (e2[2] < 0) for (float &c : e2) c = -c;
+	if (e2[2] < 1e-3f) { m_chamber_horizon.store(-1, std::memory_order_relaxed); return; }
+	const float h = float(384 - m_ch_center[1] + m_crtc_yoffset) - e2[1] * m_ch_focus[1] / e2[2];
+	m_chamber_horizon.store(int(std::lround(std::clamp(h, -1.0f, 383.0f) * 16)), std::memory_order_relaxed);
 }
 
 /***********************************************************************************************/

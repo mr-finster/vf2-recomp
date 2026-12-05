@@ -2472,6 +2472,24 @@ void model2a::draw_2d(bool polygons, bool parts)
 			}
 		}
 	});
+	// Practice's test chamber: the floor in the backdrop, from the ground's horizon (the video's, chamber_finish) down: a
+	// grey lighter at the horizon and darker near, the sky over it mirrored in it faintly
+	if (const int h16 = m_video->m_chamber_horizon.load(std::memory_order_relaxed); m_test_chamber.load(std::memory_order_relaxed) && game_mode() == 9 && h16 >= 0) {
+		const int hy = h16 >> 4, H = HEIGHT, W = m_sys24.width();
+		for (int y = std::max(hy, 0); y < H; y++) {
+			const float t = float(y - hy) / float(std::max(H - hy, 1));
+			const int g = int(0xb8 - t * 0x60);   // (0xb8 at the horizon to 0x58 at the bottom)
+			const int my = 2 * hy - y - 1;        // (the row mirrored over the horizon)
+			const float a = my >= 0 ? 0.22f * (1.0f - t) : 0.0f;   // (fainter as it comes near)
+			u32 *row = &m_sys24.pix(y);
+			const u32 *src = my >= 0 ? &m_sys24.pix(my) : nullptr;
+			for (int x = 0; x < W; x++) {
+				const u32 c = src ? src[x] : 0;
+				const int r = int(g + a * (int((c >> 16) & 0xff) - g)), gg = int(g + a * (int((c >> 8) & 0xff) - g)), b = int(g + 4 + a * (int(c & 0xff) - g - 4));
+				row[x] = (row[x] & 0xff000000u) | u32(std::clamp(r, 0, 255)) << 16 | u32(std::clamp(gg, 0, 255)) << 8 | u32(std::clamp(b, 0, 255));
+			}
+		}
+	}
 	if (m_practice_hud.load(std::memory_order_relaxed) && !hud_off && game_mode() == 9) {
 		// (Practice: the clock's box with the round's mark over it, and each side's WIN and its boxes, taken out of the 2D over
 		// and under the 3D; arcade pixels, measured on a fight's HUD)
