@@ -96,13 +96,6 @@ struct Damage {
 		return out;
 	}
 };
-		row(l_total, all);
-		row(l_best, best);
-		row(l_damage, hit);
-		out += "</div>";
-		return out;
-	}
-};
 
 // A player's inputs as lines: one a change, its frames held counted on it, the newest first
 struct InputLog {
