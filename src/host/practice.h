@@ -121,18 +121,16 @@ struct InputLog {
 		if (r) return "\xe2\x86\x92";
 		return "";
 	}
-	// the lines as RML, each: its frames, the buttons as the cabinet's three (G P K, the pressed ones lit; none pressed,
-	// not drawn), the direction's arrow (neutral: none)
+	// the lines as RML, each: the direction's arrow (neutral: none), the buttons pressed as badges, its frames
 	std::string rml() const
 	{
 		std::string out;
 		for (const line &l : lines) {
 			out += "<div class=\"l\"><span class=\"a\">" + arrow(l.bits) + "</span><span class=\"pad\">";
-			if (l.bits & (P | K | G)) {   // (P K G as the buttons' letters, the pressed ones lit)
-				out += std::string("<span class=\"d p") + (l.bits & P ? " on" : "") + "\">P</span>";
-				out += std::string("<span class=\"d k") + (l.bits & K ? " on" : "") + "\">K</span>";
-				out += std::string("<span class=\"d g") + (l.bits & G ? " on" : "") + "\">G</span>";
-			}
+			// (the pressed buttons only, as VF's own badges: P blue, K red, G green)
+			if (l.bits & P) out += "<span class=\"sp\"></span><span class=\"d p\">P</span>";
+			if (l.bits & K) out += "<span class=\"sp\"></span><span class=\"d k\">K</span>";
+			if (l.bits & G) out += "<span class=\"sp\"></span><span class=\"d g\">G</span>";
 			out += "</span><span class=\"n\">" + std::to_string(l.frames) + "</span></div>";
 		}
 		return out;
