@@ -3863,6 +3863,8 @@ int main(int argc, char **argv)
 		uint64_t frame = 0, phase_at = 0;
 		bool picked = false;
 		std::vector<uint8_t> start_state;   // (the machine as the fight began: a ring out goes back to it)
+		bool rush = false;            // (round 1's way in: run at 8 frames a pass)
+		int music = -1;               // (the stage's music as the fight began, the sound board's number)
 		bool ch_set = false;          // (Counter hit: the dummy's counter bit set by us last frame)
 		uint64_t out_at = 0;          // (the frame the round ended, a ring out; 0 none)
 		bool was_recording = false;
@@ -3930,7 +3932,7 @@ int main(int argc, char **argv)
 			static const tr::text PRING[] = { tr::C_RING_NORMAL, tr::C_RING_TINY, tr::C_RING_HUGE };
 			p.items.push_back({ tr::C_RING, tr::C_RING_HELP,   // (live: a ring out puts both back where a round starts)
 				[&] { return std::string(PRING[cfg.practice_ring]); },
-				[&](int d) { cfg.practice_ring = wrap(cfg.practice_ring + d, 3); cfg_dirty = true; } });
+				[&](int d) { cfg.practice_ring = wrap(cfg.practice_ring + d, 3); cfg_dirty = true; if (!prac.start_state.empty() && !prac.out_at) prac.out_at = prac.frame > 60 ? prac.frame - 60 : 1; } });   // (both back to the start: a place outside the new ring's a ring out)
 		}
 		p.items.push_back({ tr::PR_INPUTS, tr::PR_INPUTS_HELP,
 			[&] { return std::string(INPUTS[cfg.practice_inputs]); },
@@ -5059,7 +5061,7 @@ int main(int argc, char **argv)
 		int due = 0;
 		bool draw_into_texture = false;   // the newest frame, drawn straight into the texture after the frames
 		bool held = false;                // the newest frame held back by scene sync
-		const bool ff = !stopped && !online.playing() && SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_TAB];   // Tab held: flat out (never in a match)
+		const bool ff = !stopped && !online.playing() && (SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_TAB] || (prac.rush && !menu.is_open()));   // Tab held: flat out (never in a match); Practice's round 1 way in too
 		const uint64_t work_t0 = SDL_GetTicksNS();
 		bool sound_full = false;   // over 300 ms queued: no frames run this pass
 		if (stopped) restart_clock();
@@ -5266,12 +5268,13 @@ int main(int argc, char **argv)
 				if (prac.phase == practice_state::FIGHT && mode == 9) ram[0x4f] = ram[0x51] = 0;   // (no rounds won, a ring out's either: the match never ends, the stage stays)
 				// (a ring out: no replay, win pose or next round's intro. The machine as the fight began (0x35, the round's
 				// phase: 2 fighting, more after), put back a second after the round ends)
+				prac.rush = prac.phase == practice_state::FIGHT && mode == 9 && ram[0x35] == 0;   // (round 1's sweep in and READY: run through fast)
 				if (prac.phase == practice_state::FIGHT && mode == 9) {
-					if (ram[0x35] == 2 && prac.start_state.empty()) m.save_state(prac.start_state);
+					if (ram[0x35] == 2 && prac.start_state.empty()) { m.save_state(prac.start_state); prac.music = m.last_music(); }
 					if (!prac.start_state.empty() && (ram[0x35] & 0xfc) && !prac.out_at) prac.out_at = prac.frame;
-					if (prac.out_at && prac.frame - prac.out_at >= 60) {
-						const bool ok = m.load_state(prac.start_state.data(), prac.start_state.size());
-						m.scsp().resync();   // (the sound on from now, not silent (and the game raced) till the clock's caught up)
+					if (prac.out_at && prac.frame - prac.out_at >= 60 ) {
+						const bool ok = m.load_state_keep_clock(prac.start_state.data(), prac.start_state.size());   // (the clock kept: the sound carries on)
+						m.play_music(prac.music);   // (the stage's music again: the ring out's tune ended on a note held)
 						prac.out_at = 0;
 						for (auto &d : prac.dmg) d.reset();
 						prac.dummy.stunned = prac.dummy.hit = false; prac.dummy.fire = prac.dummy.rest = 0;
@@ -5331,6 +5334,7 @@ int main(int argc, char **argv)
 			}
 			if (audio && !ff && !m.m_audio_out.empty() && rec.dir.empty()) {
 				SDL_PutAudioStreamData(audio, m.m_audio_out.data(), int(m.m_audio_out.size() * sizeof(int16_t)));
+				if (static FILE *sd = getenv("VF2_TEST_SND") ? fopen(getenv("VF2_TEST_SND"), "wb") : nullptr; sd) fwrite(m.m_audio_out.data(), 2, m.m_audio_out.size(), sd);
 			}
 			m.m_audio_out.clear();
 			game_frame++;

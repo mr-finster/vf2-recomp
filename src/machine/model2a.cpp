@@ -995,6 +995,46 @@ void model2a::save_state(std::vector<uint8_t> &out, std::vector<m2::StateSection
 	m_snap_gen++;   // (writes from now on are after this save)
 }
 
+void model2a::play_music(int nn)
+{
+	if (nn < 0) return;
+	// (as each round's start sends it: the levels, all notes off on the music's two channels: the ring out's notes
+	// left sounding otherwise)
+	static const u8 START[] = { 0xcd, 0x74, 0xf8, 0xca, 0x7e, 0xf8, 0xcb, 0x7f, 0xf8, 0xba, 0x7b, 0x00, 0xbb, 0x7b, 0x00 };
+	for (u8 b : START) m_scsp->midi_in_byte(b);   // (the music itself goes on, as from round to round)
+}
+
+bool model2a::load_state_keep_clock(const uint8_t *p, size_t n)
+{
+	const atime now = m_base;
+	// (the main board's UART, its bits on their way to the SCSP's MIDI input, kept as they are: the SCSP and its
+	// driver aren't in a state, and a byte cut off or sent again there loses a note's end (a note held for seconds))
+	const uart8251 uart = m_uart;
+	const auto link_fast = m_link_fast; const auto link_edge = m_link_mode_edge; const atime link_t0 = m_link_t0;
+	const auto link_del = m_link_delivered; const auto link_in = m_link_in_step; const auto link_byte = m_link_byte;
+	// (and the sound side's clocks: the 68000's, the SCSP's timers, the sound update's, the UART's: the sound board
+	// went on and was never put back, so they stay where they are, not moved on with the rest (else it waited seconds,
+	// a note held))
+	const cpu_sched snd_cpu = m_sched[CPU_68K];
+	timer snd_timers[N_TIMERS]; bool snd[N_TIMERS] = {};
+	for (int t = 0; t < N_TIMERS; t++) if (t == T_UART || (t >= T_SCSP0 && t <= T_SOUND_UPDATE)) { snd[t] = true; snd_timers[t] = m_timer[t]; }
+	if (!load_state(p, n)) return false;
+	m_uart = uart; m_link_fast = link_fast; m_link_mode_edge = link_edge; m_link_t0 = link_t0;
+	m_link_delivered = link_del; m_link_in_step = link_in; m_link_byte = link_byte;
+	if (now <= m_base) { m_sched[CPU_68K] = snd_cpu; for (int t = 0; t < N_TIMERS; t++) if (snd[t]) m_timer[t] = snd_timers[t]; m_head = -1; return true; }
+	const atime d = now - m_base;
+	for (int t = 0; t < N_TIMERS; t++) {
+		if (snd[t]) { m_timer[t] = snd_timers[t]; continue; }
+		if (m_timer[t].expire) m_timer[t].expire += d;
+		if (m_timer[t].start) m_timer[t].start += d;
+	}
+	for (cpu_sched &c : m_sched) c.local += d;
+	m_sched[CPU_68K] = snd_cpu;
+	m_base += d;
+	m_head = -1;
+	return true;
+}
+
 bool model2a::load_state(const uint8_t *p, size_t n)
 {
 	const size_t fixed = fixed_state_size();
@@ -3765,6 +3805,8 @@ void model2a::uart_start_tx()
 		m_link_t0 = m_link_in_step ? time() : link_next_step(time());
 	}
 	if (m_uart_log.size() < 4096) m_uart_log.push_back(m_uart.tx_data);
+	if (m_tx_last[0] == 0xad && m_tx_last[1] == 0x10) m_last_music = m_uart.tx_data;
+	m_tx_last[0] = m_tx_last[1]; m_tx_last[1] = m_uart.tx_data;
 	if (on_uart_tx) on_uart_tx(m_uart.tx_data);
 }
 

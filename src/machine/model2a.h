@@ -66,6 +66,14 @@ public:
 	// Between frames only (after run_frame()).
 	void save_state(std::vector<uint8_t> &out, std::vector<m2::StateSection> *sections = nullptr);
 	bool load_state(const uint8_t *p, size_t n);
+	// Practice's ring out: a state put back with the clock kept where it is now (every time in it moved on by the
+	// difference), not rewound: the sound board, not in a state, carries on rather than waiting for the clock again
+	bool load_state_keep_clock(const uint8_t *p, size_t n);
+	// The music the game last asked the sound board for (its MIDI "ad 10 nn", nn; -1 none yet), and that asked again
+	// straight into the SCSP's MIDI input (Practice: after a ring out's reset, the stage's music back, not the ring
+	// out's tune's last note held)
+	int last_music() const { return m_last_music; }
+	void play_music(int nn);
 	size_t fixed_state_size() const;   // (the memories' part, and its header: a state's least)
 	static constexpr uint32_t STATE_MAGIC = 0x53324656, STATE_VERSION = 1;   // "VF2S"
 	// The state's first bytes are for this board's saves alone (which board, since which reset, which save): two
@@ -812,6 +820,8 @@ private:
 	void link_schedule();
 	void link_event();
 	std::vector<u8> m_uart_log;
+	u8 m_tx_last[2] = {};   // (the two bytes sent before this one: an "ad 10 nn" seen)
+	int m_last_music = -1;
 
 	// the sound board (MAME's model2_snd map, model2_scsp config)
 	std::vector<u16> m_soundram;       // 512 KB shared by the 68000 and the SCSP, 16-bit words
