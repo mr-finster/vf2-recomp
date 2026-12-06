@@ -5238,25 +5238,27 @@ int main(int argc, char **argv)
 				static const long test_record = getenv("VF2_TEST_RECORD") ? atol(getenv("VF2_TEST_RECORD")) : -1;   // (tests: Record dummy that many frames into the fight)
 				if (prac.phase == practice_state::FIGHT && test_record >= 0 && prac.frame - prac.phase_at == uint64_t(test_record)) { prac.dummy.rec.clear(); prac.recording = true; fprintf(stderr, "practice: recording\n"); }
 				if (prac.phase == practice_state::FIGHT && mode == 9) {
+					bool right = false;   // (the dummy facing right: left of player 1, by the records' x (+0x18, a float))
+					{
+						u32 r1 = 0, r2 = 0; memcpy(&r1, &ram[0x804], 4); memcpy(&r2, &ram[0x808], 4);
+						if (r1 >= 0x500000 && r2 >= 0x500000 && r1 - 0x500000 + 0x20 <= ram.size() && r2 - 0x500000 + 0x20 <= ram.size()) {
+							float x1, x2; memcpy(&x1, &ram[r1 - 0x500000 + 0x18], 4); memcpy(&x2, &ram[r2 - 0x500000 + 0x18], 4);
+							right = x2 < x1;
+						}
+					}
 					if (prac.recording) {   // (Record dummy: player 1's controls the dummy's, player 1 held still; 10 s at most)
 						const uint8_t mine = uint8_t(live[1] | uint8_t(~ports[input_script::IN1]));   // (the pad's or a script's)
-						prac.dummy.rec.push_back(mine);
+						prac.dummy.rec.push_back(right ? practice::mirror(mine) : mine);   // (kept as if facing left: played back the way it then faces)
 						live[2] = mine; live[1] = 0;
 						m.m_in1 = 0xff;   // (player 1 still: nothing pressed, a script's or the pad's)
 						m.m_in2 = ports[input_script::IN2] & ~live[2];
 						if (prac.dummy.rec.size() >= practice::RECORD_MAX) prac.recording = false;
 					} else if (!cpu) {   // (player 2's own pad left out: the dummy's)
 						int stun = 0, e, full;
-						bool hurt = false, right = false;
+						bool hurt = false;
 						u32 rec = 0; memcpy(&rec, &ram[0x808], 4);   // (the dummy's record: its stun at +0x1a4)
-						if (rec >= 0x500000 && rec - 0x500000 + 0x228 <= ram.size()) {
+						if (rec >= 0x500000 && rec - 0x500000 + 0x228 <= ram.size())
 							stun = ram[rec - 0x500000 + 0x1a4] & (cfg.practice_counter_hit ? ~1 : ~0);   // (Counter hit's bit 0 left out)
-							u32 r1 = 0; memcpy(&r1, &ram[0x804], 4);   // (facing: the side player 1 is on, by the records' x (+0x18, a float))
-							if (r1 >= 0x500000 && r1 - 0x500000 + 0x20 <= ram.size()) {
-								float x1, x2; memcpy(&x1, &ram[r1 - 0x500000 + 0x18], 4); memcpy(&x2, &ram[rec - 0x500000 + 0x18], 4);
-								right = x2 < x1;
-							}
-						}
 						if (m.fighter_energy(1, e, full)) hurt = prac.dmg[1].last >= 0 && e < prac.dmg[1].last;
 						prac.dummy.counter = cfg.practice_counter;
 						live[2] = prac.dummy.next(stun, hurt, right);

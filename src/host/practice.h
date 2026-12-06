@@ -13,6 +13,7 @@ namespace practice {
 
 // The players' inputs as the host has them (pressed = 1; board.h's IN_*)
 constexpr uint8_t P = 0x01, K = 0x02, G = 0x04, DOWN = 0x10, UP = 0x20, RIGHT = 0x40, LEFT = 0x80;
+inline uint8_t mirror(uint8_t v) { return uint8_t((v & ~(RIGHT | LEFT)) | ((v & RIGHT) ? LEFT : 0) | ((v & LEFT) ? RIGHT : 0)); }   // (left and right swapped)
 
 // The dummy's fighter (Practice's setting 0-9): the select's ten, as the game numbers them (random_fighter.cpp's NAME;
 // Dural, 9, isn't on the select)
@@ -87,10 +88,12 @@ struct DummyInput {
 				hold = 20 + int((rng >> 8) % 60);
 			}
 			return uint8_t(G | (low ? DOWN : 0));
-		case PLAYBACK:
+		case PLAYBACK: {   // (kept as if facing left: turned round when it faces right, so forward stays forward after a switch of sides)
 			if (rec.empty()) return 0;
 			if (at >= rec.size()) at = 0;
-			return rec[at++];
+			const uint8_t v = rec[at++];
+			return facing_right ? mirror(v) : v;
+		}
 		default: return 0;
 		}
 	}
