@@ -3876,7 +3876,8 @@ int main(int argc, char **argv)
 		m.set_test_chamber(false);
 		reset_game();
 	};
-	auto practice_page = [&] {
+	std::function<menu_page()> practice_page;
+	practice_page = [&] {
 		menu_page p{ tr::PR_PAGE, "", {} };
 		static const tr::text DUMMY[] = { tr::PR_D_STAND, tr::PR_D_CROUCH, tr::PR_D_GUARD, tr::PR_D_GUARD_LOW, tr::PR_D_GUARD_ALL, tr::PR_D_CPU, tr::PR_D_COUNTER, tr::PR_D_PLAYBACK };
 		static const tr::text INPUTS[] = { tr::OFF, tr::P_PLAYER_1, tr::C_BOTH };
@@ -3892,7 +3893,10 @@ int main(int argc, char **argv)
 		p.items.push_back({ tr::PR_DUMMY, tr::PR_DUMMY_HELP,
 			[&] { return std::string(DUMMY[cfg.practice_dummy]); },
 			[&](int d) {
+				const bool had_row = cfg.practice_dummy == practice::COUNTER;
 				cfg.practice_dummy = wrap(cfg.practice_dummy + d, practice::N_DUMMY); cfg_dirty = true;
+				if (had_row != (cfg.practice_dummy == practice::COUNTER))   // (the Counter row comes or goes at once, Dummy still selected)
+					menu.replace(practice_page(), prac.phase == practice_state::OFF ? 1 : 0);
 				// (live in a fight; to or from the CPU (the select's), the select again once the menu's closed. Scrolled
 				// past CPU, the one landed on takes over)
 				if (prac.phase == practice_state::OFF) return;
@@ -5259,6 +5263,11 @@ int main(int argc, char **argv)
 				// (the energy bars show the damage: a fighter's refilled once not hit for SHOW frames, or at once when low,
 				// under a third, so no hit or combo ever knocks them out. The ring: Practice's Ring size)
 				m.fight_cheats(0, false, true, cfg.practice_ring, cfg.jacky_bird);
+				static const bool test_ch = getenv("VF2_TEST_CH") != nullptr;
+				if (test_ch && prac.phase == practice_state::FIGHT && mode == 9) {
+					u32 r = 0; memcpy(&r, &ram[0x808], 4);
+					if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) { static const int bits = atoi(getenv("VF2_TEST_CH")); u32 w; memcpy(&w, &ram[r - 0x500000 + 0x1a4], 4); w |= u32(bits); memcpy(&ram[r - 0x500000 + 0x1a4], &w, 4); }
+				}
 				for (int p = 0; p < 2; p++) {
 					int e, full;
 					if (!m.fighter_energy(p, e, full)) continue;

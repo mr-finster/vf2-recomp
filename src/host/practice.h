@@ -42,6 +42,7 @@ struct DummyInput {
 	int hold = 0;               // (GUARD_RANDOM: frames left before it may switch)
 	int counter = 3;            // (COUNTER: its move, COUNTERS')
 	bool stunned = false, hit = false;
+	int rest = 0;               // (COUNTER: frames left with nothing held after its move)
 	int fire = 0;               // (COUNTER: frames left of the move held)
 	// The dummy's input for the next frame (pressed = 1); CPU: none (the game plays it). COUNTER's, from the game: stun,
 	// the dummy's stun now (its record's +0x1a4: 0 free, 3 the impact, then 4 and 2 a guard's, 1 and 5 a hit's); hurt, it
@@ -54,8 +55,9 @@ struct DummyInput {
 				if (!hit) fire = 4;
 				stunned = hit = false;
 			}
+			if (rest > 0) { rest--; return 0; }   // (after the move: no guard till it's over, else G cancels it)
 			if (fire > 0) {   // (the move, held a few frames: the first frame it's free)
-				fire--;
+				if (--fire == 0) rest = 40;
 				const CounterMove &c = COUNTERS[counter];
 				const uint8_t f = facing_right ? RIGHT : LEFT, b = facing_right ? LEFT : RIGHT;
 				const uint8_t d = c.dir == FWD ? f : c.dir == BACK ? b : c.dir == DOWN_ ? DOWN : c.dir == DOWN_FWD ? uint8_t(DOWN | f) : 0;
