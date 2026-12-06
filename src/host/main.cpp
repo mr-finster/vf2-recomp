@@ -5270,6 +5270,7 @@ int main(int argc, char **argv)
 					if (!prac.start_state.empty() && (ram[0x35] & 0xfc) && !prac.out_at) prac.out_at = prac.frame;
 					if (prac.out_at && prac.frame - prac.out_at >= 60) {
 						const bool ok = m.load_state(prac.start_state.data(), prac.start_state.size());
+						m.scsp().resync();   // (the sound on from now, not silent (and the game raced) till the clock's caught up)
 						prac.out_at = 0;
 						for (auto &d : prac.dmg) d.reset();
 						prac.dummy.stunned = prac.dummy.hit = false; prac.dummy.fire = prac.dummy.rest = 0;
@@ -5277,7 +5278,7 @@ int main(int argc, char **argv)
 					}
 				}
 				m.set_practice_hud(prac.phase == practice_state::FIGHT);
-				m.set_test_chamber(false);   // (the stages as they are: the ring's edge seen)
+				m.set_test_chamber(cfg.practice_ring == 2);   // (the stages as they are, the ring's edge seen; Huge, wider than the scenery: the sky over a plain floor)
 				// (the energy bars show the damage: a fighter's refilled once not hit for SHOW frames, or at once when low,
 				// under a third, so no hit or combo ever knocks them out. The ring: Practice's Ring size)
 				m.fight_cheats(0, false, true, cfg.practice_ring, cfg.jacky_bird);

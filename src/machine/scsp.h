@@ -56,6 +56,9 @@ public:
 	std::vector<float> m_out;
 	float output_gain() const { return m_gain; }
 	uint64_t samples_made() const { return m_written; }
+	// after a state put back with the clock rewound (Practice's ring out): the next sample made from now on, not
+	// silence till the clock's back where it was (the host's sound queue running dry, the game raced to fill it)
+	void resync() { if (!m_host.time_is_zero()) m_written = m_host.sample_index() + 1; }
 
 	// Looking in (for working out the game's mix; no effect on the output): each key-on, and
 	// per slot the energy it sent straight out (DISDL) and into the DSP (IMXL), and the energy

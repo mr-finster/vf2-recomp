@@ -99,7 +99,7 @@ struct DummyInput {
 // fighter less than COMBO_GAP frames apart are one combo. Kept too: the damage taken since practice started, and the
 // best combo's
 struct Damage {
-	static constexpr int COMBO_GAP = 24, SHOW = 150;   // (frames: 0.4 s between a combo's hits (a jab every 0.5 s is two hits, not a combo); shown 2.5 s after the last)
+	static constexpr int COMBO_GAP = 24, COMBO_MAX_GAP = 120, SHOW = 150;   // (frames: 0.4 s between a combo's hits (a jab every 0.5 s is two hits, not a combo); shown 2.5 s after the last)
 	int last = -1;              // (the energy last frame; -1 not known yet)
 	int hit = 0, hits = 0, total = 0, all = 0, best = 0;
 	uint64_t at = 0;            // (the frame of the last hit)
@@ -113,7 +113,7 @@ struct Damage {
 		if (stun == 0) free_for++;
 		if (last >= 0 && energy < last) {
 			const int d = last - energy;
-			const bool on = stun >= 0 ? free_for < 3 || now - at <= uint64_t(COMBO_GAP) : now - at <= uint64_t(COMBO_GAP);
+			const bool on = now - at <= uint64_t(COMBO_GAP) || (stun >= 0 && free_for < 3 && now - at <= uint64_t(COMBO_MAX_GAP));   // (not free since, but a 2 s gap at most: a stun byte that never clears doesn't make one combo of everything)
 			free_for = 0;
 			if (any && on) { hits++; total += d; }
 			else { hits = 1; total = d; }
