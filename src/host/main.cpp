@@ -5287,9 +5287,7 @@ int main(int argc, char **argv)
 				if (cfg.practice_counter_hit && prac.phase == practice_state::FIGHT && mode == 9) {
 					u32 r = 0; memcpy(&r, &ram[0x808], 4);
 					if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) {
-						ram[r - 0x500000 + 0x1a5] |= 0x01;
-						const int k = prac.dummy.kind;   // (bit 0 lets a hit through a guard: not for the guarding dummies)
-						if (k != practice::GUARD && k != practice::GUARD_CROUCH && k != practice::GUARD_RANDOM && k != practice::COUNTER) ram[r - 0x500000 + 0x1a4] |= 0x01;
+						if ((ram[r - 0x500000 + 0x1a4] & 0xfe) == 0) ram[r - 0x500000 + 0x1a5] |= 0x01;   // (only while it's free, never down or reeling: pounces and juggles as they are. Bit 0, a throw's x1.25, left out: held on, it broke pounces)
 					}
 				}
 				for (int p = 0; p < 2; p++) {
