@@ -5206,7 +5206,17 @@ int main(int argc, char **argv)
 				}
 				auto &ram = const_cast<std::vector<u8> &>(m.workram());
 				if (prac.phase == practice_state::SELECT && cfg.practice_stage && (mode == 7 || mode == 8))   // (the stage asked for: the first select after Start, as online's random stage)
-					ram[0x5b] = ram[0x64] = u8(cfg.practice_stage == 11 ? 11 : cfg.practice_stage - 1);
+					{ ram[0x64] = u8(cfg.practice_stage == 11 ? 11 : cfg.practice_stage - 1); if (!cpu) ram[0x5b] = ram[0x64]; }   // (CPU: 0x5b is the 1P run's count, its next opponent's: left as it is)
+				// (CPU: the computer's fighter, the Dummy's fighter's: its number in player 2's block (+1b0, +1b1 without the
+				// costume) at the VS screen, as the match loads it from there; the other costume if player 1 has it)
+				if (cpu && (mode == 8 || (mode == 9 && ram[0x31] == 0 && prac.phase != practice_state::FIGHT))) {
+					u32 b1 = 0, b2 = 0; memcpy(&b1, &ram[0x804], 4); memcpy(&b2, &ram[0x808], 4);
+					if (b1 >= 0x500000 && b2 >= 0x500000 && b1 - 0x500000 + 0x200 < ram.size() && b2 - 0x500000 + 0x200 < ram.size()) {
+						const int id = practice::FIGHTER_ID[cfg.practice_fighter];
+						ram[b2 - 0x500000 + 0x1b1] = u8(id);
+						ram[b2 - 0x500000 + 0x1b0] = u8(ram[b1 - 0x500000 + 0x1b1] == id ? id + 13 : id);
+					}
+				}
 				if (prac.phase == practice_state::SELECT && !cpu && mode == 7) {   // (player 2 in, steered to the dummy's fighter)
 					int col = -1;
 					if (!m.select_cursor(1, col)) {
