@@ -5253,7 +5253,7 @@ int main(int argc, char **argv)
 					const bool in = fight && (cfg.practice_inputs == 2 || (cfg.practice_inputs == 1 && p == 0));
 					const std::string L_COMBO = menu_escape(tr::PR_HIT_COMBO), L_DMG = menu_escape(tr::PR_DMG), L_TOTAL = menu_escape(tr::PR_TOTAL), L_BEST = menu_escape(tr::PR_BEST);
 					menu.set_practice(p, in ? prac.log[p].rml() : std::string(),
-					                  fight && cfg.practice_damage && prac.dmg[p].any ? prac.dmg[p].rml(prac.dmg[p].shown(prac.frame), L_COMBO, L_DMG, L_TOTAL, L_BEST) : std::string());
+					                  fight && cfg.practice_damage && prac.dmg[p].shown(prac.frame) ? prac.dmg[p].rml(prac.dmg[p].shown(prac.frame), L_COMBO, L_DMG, L_TOTAL, L_BEST) : std::string());
 				}
 			} else if (!g_match_board && !online.playing())   // (all off too: Ring back to Normal puts the game's width back)
 				m.fight_cheats(cfg.infinite_energy, cfg.one_hit_ko, cfg.no_time_limit, cfg.ring_cheat, cfg.jacky_bird);

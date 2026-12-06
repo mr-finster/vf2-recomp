@@ -16,12 +16,12 @@
 		#pin0, #pin1 { position: absolute; top: 19%; margin-top: 76dp; width: 92dp; font-size: 16dp; font-weight: 700; color: #ffffff; }
 		#pin0 { left: 3%; }   /* (the 1P bar's left edge; 2P's right) */
 		#pin1 { right: 2.8%; }
-		#prac .l { height: 22dp; margin-bottom: 1dp; padding: 0 4dp; background-color: #00000066; text-align: right; white-space: nowrap; }   /* (the frames at the left, the move right justified) */
+		#prac .l { height: 22dp; line-height: 22dp; margin-bottom: 1dp; padding: 0 4dp; background-color: #00000066; text-align: right; white-space: nowrap; }   /* (the frames at the left, the move right justified) */
 		#prac .n { float: left; text-align: left; color: #ffd23f; }
-		#prac .a { display: inline-block; width: 18dp; text-align: center; font-family: "JetBrains Mono"; font-size: 16dp; }   /* (Barlow has no arrows) */
-		#prac .pad { display: inline-block; white-space: nowrap; padding-top: 3dp; }
+		#prac .a { display: inline-block; vertical-align: middle; width: 18dp; text-align: center; font-family: "JetBrains Mono"; font-size: 16dp; }   /* (Barlow has no arrows) */
+		#prac .pad { display: inline-block; white-space: nowrap; vertical-align: middle; }
 		#prac .sp { display: inline-block; width: 2dp; }
-		#prac .d { display: inline-block; width: 17dp; height: 17dp; border-radius: 9dp; text-align: center; font-size: 12dp; line-height: 17dp; color: #ffffff; }   /* (no margin: a margin pushed it past its box, which cut its right side off) */
+		#prac .d { display: inline-block; vertical-align: middle; position: relative; top: -3dp; width: 17dp; height: 17dp; border-radius: 9dp; text-align: center; font-size: 12dp; line-height: 17dp; color: #ffffff; }   /* (no margin: a margin pushed it past its box, which cut its right side off) */
 		#prac .d.p { background-color: #2f7bff; }
 		#prac .d.k { background-color: #e8443a; }
 		#prac .d.g { background-color: #2fb35a; }

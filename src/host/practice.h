@@ -125,7 +125,7 @@ struct Damage {
 		auto row = [&](int n, const std::string &label) { out += "<div class=\"dr\"><span class=\"dv\">" + std::to_string(n) + "</span><span class=\"dl\">" + label + "</span></div>"; };
 		row(total, l_damage);
 		if (hits > 1) row(hits, l_combo);
-		row(best, l_best);
+		(void)l_best;   // (Max Combo Damage: left out for now)
 		return out;
 	}
 };
