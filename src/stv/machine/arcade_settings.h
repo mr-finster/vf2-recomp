@@ -59,7 +59,9 @@ uint16_t eeprom_checksum(const uint8_t *eeprom128);
 //   0x0602B6B8 from 0x06048A44 at VDP2 VRAM 0x11A04): the record's cell list moved to 40 zero bytes at 0x060EA000
 //   and its tile base to 0x40, so every cell is the blank (0x00400040) the layer has around it.
 //   VF Kids: the fight's string "FREE PLAY" at 0x0603C664 (in turn with PRESS START BUTTON) made spaces, and the
-//   attract's FREE PLAY image (0x95 of the table at 0x0609CF68, its cells listed at 0x00239C7C) drawn with blank cells.
+//   attract's FREE PLAY image (0x95 of the table at 0x0609CF68, its cells listed at 0x00239C7C) drawn with blank cells,
+//   and the "WINNERS DON'T USE DRUGS" notice skipped (boot and attract): the two tests that pick it (0x060342DE in the
+//   next screen's setup, 0x060344A8 in the frame loop) made never true, so the SEGA logo goes straight to the title.
 patch_set free_play_notices(game g);
 
 } // namespace stv

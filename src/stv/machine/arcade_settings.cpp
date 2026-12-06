@@ -1,6 +1,8 @@
 // See arcade_settings.h. Ours: the offsets, codes and the checksum's constants were found by changing each setting in
 // the test menus and reading the BIOS's and games' code (docs/cheats.md); no game data is kept here.
 #include "arcade_settings.h"
+
+#include <tuple>
 #include <algorithm>
 
 namespace stv {
@@ -157,6 +159,21 @@ patch_set free_play_notices(game g)
 		q.code = { 0x00, 25, 0x00, 3 };
 		for (int i = 0; i < 25 * 3; i++) { q.code.push_back(0xef); q.code.push_back(0x43); }
 		s.patches.push_back(q);
+		// "WINNERS DON'T USE DRUGS" (at boot and in attract after the SEGA logo): the next screen's setup (0x060342A4)
+		// shows it (setup 0x06047B20, then 0x06047C30 holds it ~190 frames) when the flag byte 0x060B032C is set and the
+		// byte 0x0605F939 is 4; the frame loop (0x06034496) runs its handler on the same test. Both tests' CMP/EQ #4
+		// becomes #-1, which a byte read with EXTU.B never equals, so the setup goes straight to the next screen (the
+		// title) and the handler never runs. The screen stays dark between them as when the notice is cut short.
+		for (auto [at, crc, tail] : { std::tuple{ 0x060342dcu, 0x75d13651u, uint8_t(0x07) }, std::tuple{ 0x060344a6u, 0xecd867ebu, uint8_t(0x04) } })
+		{
+			code_patch n;
+			n.what = "VF Kids: the WINNERS DON'T USE DRUGS notice skipped";
+			n.addr = at;
+			n.len = 6;
+			n.crc = crc;
+			n.code = { 0x60, 0x1c, 0x88, 0xff, 0x8b, tail };   // EXTU.B R1,R0; CMP/EQ #-1,R0; BF (as it was)
+			s.patches.push_back(n);
+		}
 	}
 	return s;
 }
