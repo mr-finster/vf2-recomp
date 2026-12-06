@@ -3862,6 +3862,8 @@ int main(int argc, char **argv)
 		practice::InputLog log[2];
 		uint64_t frame = 0, phase_at = 0;
 		bool picked = false;
+		std::vector<uint8_t> start_state;   // (the machine as the fight began: a ring out goes back to it)
+		uint64_t out_at = 0;          // (the frame the round ended, a ring out; 0 none)
 		bool was_recording = false;
 		bool recording = false;       // (Record dummy: player 1's controls on the dummy, into dummy.rec)
 		bool redo_cpu = false;        // (the dummy to or from the CPU in a fight: the select again too)
@@ -5261,6 +5263,19 @@ int main(int argc, char **argv)
 					}
 				}
 				if (prac.phase == practice_state::FIGHT && mode == 9) ram[0x4f] = ram[0x51] = 0;   // (no rounds won, a ring out's either: the match never ends, the stage stays)
+				// (a ring out: no replay, win pose or next round's intro. The machine as the fight began (0x35, the round's
+				// phase: 2 fighting, more after), put back a second after the round ends)
+				if (prac.phase == practice_state::FIGHT && mode == 9) {
+					if (ram[0x35] == 2 && prac.start_state.empty()) m.save_state(prac.start_state);
+					if (!prac.start_state.empty() && (ram[0x35] & 0xfc) && !prac.out_at) prac.out_at = prac.frame;
+					if (prac.out_at && prac.frame - prac.out_at >= 60) {
+						const bool ok = m.load_state(prac.start_state.data(), prac.start_state.size());
+						prac.out_at = 0;
+						for (auto &d : prac.dmg) d.reset();
+						prac.dummy.stunned = prac.dummy.hit = false; prac.dummy.fire = prac.dummy.rest = 0;
+						fprintf(stderr, "practice: the round over (a ring out): back to the start%s\n", ok ? "" : " (failed)");
+					}
+				}
 				m.set_practice_hud(prac.phase == practice_state::FIGHT);
 				m.set_test_chamber(false);   // (the stages as they are: the ring's edge seen)
 				// (the energy bars show the damage: a fighter's refilled once not hit for SHOW frames, or at once when low,
