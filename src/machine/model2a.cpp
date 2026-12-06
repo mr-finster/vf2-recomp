@@ -458,7 +458,7 @@ void model2a::fight_cheats(int infinite, bool one_hit, bool no_time, int ring, i
 	}
 	// The ring: its half width each frame of a fight (a replay's too: its record holds the width it was played on). The
 	// game sets it only as a match starts, so the width it set is kept (any not a cheat's), and Normal again puts it back
-	static const float HALF[2] = { 3.25f, 25.0f };   // (Tiny 650: half the smallest ring, 1300; Huge 5000: far past the stage's floor)
+	static const float HALF[2] = { 3.25f, 1000.0f };   // (Tiny 650: half the smallest ring, 1300; Huge: no ring out ever, the floor is endless in the chamber)
 	u8 *width = at(0x50a00c, 4);
 	const bool cheat_width = !memcmp(width, &HALF[0], 4) || !memcmp(width, &HALF[1], 4);
 	if (ring == 1 || ring == 2) {
@@ -2521,7 +2521,11 @@ void model2a::draw_2d(bool polygons, bool parts)
 			double sum[3] = {}; int n = 0;
 			for (int y = 0; y < std::min(hy, H); y += 3)
 				for (int x = 0; x < W; x += 7) { const u32 c = (&m_sys24.pix(y))[x]; sum[0] += (c >> 16) & 0xff; sum[1] += (c >> 8) & 0xff; sum[2] += c & 0xff; n++; }
-			if (n) for (int k = 0; k < 3; k++) sky[k] = float(sum[k] / n);
+			// (a sky only a few rows tall (the horizon near the top: round 1's sweep) is the screen's dark top, not the
+			// sky: the last tall sky's colour kept, eased toward each new one so the floor never jumps)
+			static float kept[3] = { 0x90, 0x90, 0x98 };
+			if (n && hy >= 60) for (int k = 0; k < 3; k++) kept[k] += (float(sum[k] / n) - kept[k]) * 0.15f;
+			for (int k = 0; k < 3; k++) sky[k] = kept[k];
 		}
 		float top[3], bot[3];
 		for (int k = 0; k < 3; k++) {
