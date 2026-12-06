@@ -3868,6 +3868,9 @@ int main(int argc, char **argv)
 		bool ch_throw = false;        // (Counter hit: the dummy's bit 0 set by us for a throw pressed)
 		uint64_t out_at = 0;          // (the frame the round ended, a ring out; 0 none)
 		bool was_recording = false;
+		bool dummy_left = false;   // (the dummy on the left of the screen, facing right: after a crossing)
+		float sep[2] = {};         // (player 1 to the dummy, x and z, last frame)
+		bool sep_known = false;
 		bool recording = false;       // (Record dummy: player 1's controls on the dummy, into dummy.rec)
 		bool redo_cpu = false;        // (the dummy to or from the CPU in a fight: the select again too)
 		bool redo = false;            // (the dummy's fighter or the stage changed in a fight: the select again once the menu's closed)
@@ -5197,6 +5200,7 @@ int main(int argc, char **argv)
 					prac.phase = practice_state::FIGHT; prac.phase_at = prac.frame;
 					for (auto &d : prac.dmg) d.reset();
 					for (auto &l : prac.log) l.reset();
+					prac.dummy_left = prac.sep_known = false;
 					fprintf(stderr, "practice: the fight's on\n");
 				} else if (mode == 7 && prac.phase == practice_state::STARTING) {
 					prac.phase = practice_state::SELECT; prac.phase_at = prac.frame; prac.picked = false;
@@ -5238,14 +5242,20 @@ int main(int argc, char **argv)
 				static const long test_record = getenv("VF2_TEST_RECORD") ? atol(getenv("VF2_TEST_RECORD")) : -1;   // (tests: Record dummy that many frames into the fight)
 				if (prac.phase == practice_state::FIGHT && test_record >= 0 && prac.frame - prac.phase_at == uint64_t(test_record)) { prac.dummy.rec.clear(); prac.recording = true; fprintf(stderr, "practice: recording\n"); }
 				if (prac.phase == practice_state::FIGHT && mode == 9) {
-					bool right = false;   // (the dummy facing right: left of player 1, by the records' x (+0x18, a float))
+					// (which way the dummy faces on screen: right as a round starts (or by x when first seen); the fighters'
+					// line (their places, +0x18 x and +0x20 z) turns with the camera, which keeps their sides, but a crossing
+					// (a throw, a jump over) turns it round in a frame: the sides swapped. As VF1's)
 					{
 						u32 r1 = 0, r2 = 0; memcpy(&r1, &ram[0x804], 4); memcpy(&r2, &ram[0x808], 4);
-						if (r1 >= 0x500000 && r2 >= 0x500000 && r1 - 0x500000 + 0x20 <= ram.size() && r2 - 0x500000 + 0x20 <= ram.size()) {
-							float x1, x2; memcpy(&x1, &ram[r1 - 0x500000 + 0x18], 4); memcpy(&x2, &ram[r2 - 0x500000 + 0x18], 4);
-							right = x2 < x1;
+						if (r1 >= 0x500000 && r2 >= 0x500000 && r1 - 0x500000 + 0x24 <= ram.size() && r2 - 0x500000 + 0x24 <= ram.size()) {
+							float a3[3], b3[3]; memcpy(a3, &ram[r1 - 0x500000 + 0x18], 12); memcpy(b3, &ram[r2 - 0x500000 + 0x18], 12);
+							const float sx = b3[0] - a3[0], sz = b3[2] - a3[2];
+							if (!prac.sep_known) prac.dummy_left = sx < 0;
+							else if (sx * prac.sep[0] + sz * prac.sep[1] < 0) { prac.dummy_left = !prac.dummy_left; fprintf(stderr, "practice: the fighters crossed: the dummy on the %s\n", prac.dummy_left ? "left" : "right"); }
+							if (sx * sx + sz * sz > 1e-6f) { prac.sep[0] = sx; prac.sep[1] = sz; prac.sep_known = true; }
 						}
 					}
+					const bool right = prac.dummy_left;
 					if (prac.recording) {   // (Record dummy: player 1's controls the dummy's, player 1 held still; 10 s at most)
 						const uint8_t mine = uint8_t(live[1] | uint8_t(~ports[input_script::IN1]));   // (the pad's or a script's)
 						prac.dummy.rec.push_back(right ? practice::mirror(mine) : mine);   // (kept as if facing left: played back the way it then faces)
