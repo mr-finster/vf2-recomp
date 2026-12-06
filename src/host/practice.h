@@ -48,7 +48,7 @@ struct DummyInput {
 	size_t at = 0;
 	int hold = 0;               // (GUARD_RANDOM: frames left before it may switch)
 	int counter = 3;            // (COUNTER: its move, COUNTERS')
-	bool stunned = false, hit = false;
+	bool stunned = false, guarded = false, hit = false;
 	int rest = 0;               // (COUNTER: frames left with nothing held after its move)
 	int fire = 0;               // (COUNTER: frames left of the move held)
 	// The dummy's input for the next frame (pressed = 1); CPU: none (the game plays it). COUNTER's, from the game: stun,
@@ -58,9 +58,9 @@ struct DummyInput {
 	{
 		switch (kind) {
 		case COUNTER: {
-			if (fire == 0 && stunned && stun == 0) {   // (free again: after a guard, the counter at once, the first frame it can; after a hit, guard on)
-				if (!hit) fire = 4;
-				stunned = hit = false;
+			if (fire == 0 && stunned && stun == 0) {   // (free again: after a guard (its 2 seen, no hit), the counter at once, the first frame it can; anything else (a hit, a throw), guard on)
+				if (guarded && !hit) fire = 4;
+				stunned = guarded = hit = false;
 			}
 			if (rest > 0) { rest--; return 0; }   // (after the move: no guard till it's over, else G cancels it)
 			if (fire > 0) {   // (the move, held a few frames: the first frame it's free)
@@ -72,8 +72,9 @@ struct DummyInput {
 				const uint8_t d = uint8_t(v | h);
 				return uint8_t(c.buttons | d);
 			}
-			if (stun == 3 || stun == 4) stunned = true;
-			if (stunned && hurt) hit = true;
+			if (stun == 3) stunned = true;   // (an impact on it: a guard's or a hit's)
+			if (stunned && stun == 2) guarded = true;   // (a guard's own step; a throw has neither)
+			if (stunned && hurt) hit = true;   // (a hit: energy lost (1 and 5 come in a guard too))
 			return G;
 		}
 		case CROUCH: return DOWN;

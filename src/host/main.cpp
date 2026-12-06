@@ -3865,6 +3865,7 @@ int main(int argc, char **argv)
 		std::vector<uint8_t> start_state;   // (the machine as the fight began: a ring out goes back to it)
 		int music = -1;               // (the stage's music as the fight began, the sound board's number)
 		bool ch_set = false;          // (Counter hit: the dummy's counter bit set by us last frame)
+		bool ch_throw = false;        // (Counter hit: the dummy's bit 0 set by us for a throw pressed)
 		uint64_t out_at = 0;          // (the frame the round ended, a ring out; 0 none)
 		bool was_recording = false;
 		bool recording = false;       // (Record dummy: player 1's controls on the dummy, into dummy.rec)
@@ -5247,11 +5248,14 @@ int main(int argc, char **argv)
 					} else if (!cpu) {   // (player 2's own pad left out: the dummy's)
 						int stun = 0, e, full;
 						bool hurt = false, right = false;
-						u32 rec = 0; memcpy(&rec, &ram[0x808], 4);   // (the dummy's record: its stun at +0x1a4, its facing at +0x224, a float under 0 facing right)
+						u32 rec = 0; memcpy(&rec, &ram[0x808], 4);   // (the dummy's record: its stun at +0x1a4)
 						if (rec >= 0x500000 && rec - 0x500000 + 0x228 <= ram.size()) {
 							stun = ram[rec - 0x500000 + 0x1a4] & (cfg.practice_counter_hit ? ~1 : ~0);   // (Counter hit's bit 0 left out)
-							float f; memcpy(&f, &ram[rec - 0x500000 + 0x224], 4);
-							right = f < 0;
+							u32 r1 = 0; memcpy(&r1, &ram[0x804], 4);   // (facing: the side player 1 is on, by the records' x (+0x18, a float))
+							if (r1 >= 0x500000 && r1 - 0x500000 + 0x20 <= ram.size()) {
+								float x1, x2; memcpy(&x1, &ram[r1 - 0x500000 + 0x18], 4); memcpy(&x2, &ram[rec - 0x500000 + 0x18], 4);
+								right = x2 < x1;
+							}
 						}
 						if (m.fighter_energy(1, e, full)) hurt = prac.dmg[1].last >= 0 && e < prac.dmg[1].last;
 						prac.dummy.counter = cfg.practice_counter;
@@ -5285,7 +5289,7 @@ int main(int argc, char **argv)
 						m.play_music(prac.music);   // (the stage's music again: the ring out's tune ended on a note held)
 						prac.out_at = 0;
 						for (auto &d : prac.dmg) d.reset();
-						prac.dummy.stunned = prac.dummy.hit = false; prac.dummy.fire = prac.dummy.rest = 0;
+						prac.dummy.stunned = prac.dummy.guarded = prac.dummy.hit = false; prac.dummy.fire = prac.dummy.rest = 0;
 						fprintf(stderr, "practice: the round over (a ring out): back to the start%s\n", ok ? "" : " (failed)");
 					}
 				}
@@ -5302,12 +5306,15 @@ int main(int argc, char **argv)
 					if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) {
 						// (only while player 1's attack is out (its own +0x1a4 bit 0: 0x123 starting, 0x121 able to hit) and the dummy's
 						// free: held on all the time, the game took the dummy as forever attacking (player 1's crouch walked, pounces
-						// failed). Bit 0, a throw's x1.25, left out: it hurt the dummy with nothing landing)
+						// failed). Bit 0, a throw's x1.25: held on, it hurt the dummy with nothing landing; only while player 1 attacks it doesn't)
 						u32 r1 = 0; memcpy(&r1, &ram[0x804], 4);
 						const bool p1_attacking = r1 >= 0x500000 && r1 - 0x500000 + 0x1a8 <= ram.size() && (ram[r1 - 0x500000 + 0x1a4] & 0x01);
 						u8 &w0 = ram[r - 0x500000 + 0x1a4], &w1 = ram[r - 0x500000 + 0x1a5];
-						if (p1_attacking && (w0 & 0xfe) == 0) { w1 |= 0x01; prac.ch_set = true; }
-						else if (prac.ch_set) { if (!(w0 & 0x01)) w1 &= u8(~0x01); prac.ch_set = false; }   // (ours taken off again, not the dummy's own attack's)
+						const uint8_t in1 = uint8_t(~m.m_in1);   // (a throw pressed now, G with P or K: bit 0 for the frame it's read, a throw's x1.25 taken as the grab starts)
+						const bool throwing = (in1 & practice::G) && (in1 & (practice::P | practice::K));
+						if ((p1_attacking || throwing) && (w0 & 0xfe) == 0) { w1 |= 0x01; if (throwing && !(w0 & 0x01)) { w0 |= 0x01; prac.ch_throw = true; } prac.ch_set = true; }
+						else if (prac.ch_set) { if (!(w0 & 0x01) || prac.ch_throw) w1 &= u8(~0x01); prac.ch_set = false; }   // (ours taken off again, not the dummy's own attack's)
+						if (prac.ch_throw && !throwing) { if ((w0 & 0xfe) == 0) w0 &= u8(~0x01); prac.ch_throw = false; }
 					}
 				}
 				for (int p = 0; p < 2; p++) {
