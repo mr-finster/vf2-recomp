@@ -3898,7 +3898,7 @@ int main(int argc, char **argv)
 			[&] { return std::string(DUMMY[cfg.practice_dummy]); },
 			[&](int d) {
 				const bool had_row = cfg.practice_dummy == practice::COUNTER;
-				cfg.practice_dummy = wrap(cfg.practice_dummy + d, practice::N_DUMMY); cfg_dirty = true;
+				cfg.practice_dummy = wrap(cfg.practice_dummy + d, practice::N_DUMMY); if (cfg.practice_dummy == practice::CPU) cfg.practice_dummy = wrap(cfg.practice_dummy + d, practice::N_DUMMY); cfg_dirty = true;   // (CPU left out: the arcade's opponent and stage can't be chosen cleanly)
 				if (had_row != (cfg.practice_dummy == practice::COUNTER))   // (the Counter row comes or goes at once, Dummy still selected)
 					menu.replace(practice_page(), prac.phase == practice_state::OFF ? 1 : 0);
 				// (live in a fight; to or from the CPU (the select's), the select again once the menu's closed. Scrolled

@@ -543,6 +543,7 @@ struct settings
 		num("jacky_bird", jacky_bird, 0, 2);
 		{ int km = kage_mask; num("kage_mask", km, 0, 1); kage_mask = km; }
 		num("practice_dummy", practice_dummy, 0, 6);   // (not Playback: a recording isn't kept)
+		if (practice_dummy == 5) practice_dummy = 2;   // (CPU, no longer offered: Guard)
 		num("practice_counter", practice_counter, 0, 53);
 		num("practice_ring", practice_ring, 0, 2);
 		num("practice_fighter", practice_fighter, 0, 9);
