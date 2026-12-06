@@ -50,6 +50,10 @@ struct DummyInput {
 	{
 		switch (kind) {
 		case COUNTER: {
+			if (fire == 0 && stunned && stun == 0) {   // (free again: after a guard, the counter at once, the first frame it can; after a hit, guard on)
+				if (!hit) fire = 4;
+				stunned = hit = false;
+			}
 			if (fire > 0) {   // (the move, held a few frames: the first frame it's free)
 				fire--;
 				const CounterMove &c = COUNTERS[counter];
@@ -59,10 +63,6 @@ struct DummyInput {
 			}
 			if (stun == 3 || stun == 4) stunned = true;
 			if (stunned && hurt) hit = true;
-			if (stunned && stun == 0) {   // (free again: after a guard, the counter; after a hit, guard on)
-				if (!hit) fire = 4;
-				stunned = hit = false;
-			}
 			return G;
 		}
 		case CROUCH: return DOWN;

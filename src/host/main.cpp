@@ -3864,6 +3864,7 @@ int main(int argc, char **argv)
 		bool picked = false;
 		bool was_recording = false;
 		bool recording = false;       // (Record dummy: player 1's controls on the dummy, into dummy.rec)
+		bool redo_cpu = false;        // (the dummy to or from the CPU in a fight: the select again too)
 		bool redo = false;            // (the dummy's fighter or the stage changed in a fight: the select again once the menu's closed)
 	} prac;
 	auto practice_hide = [&] { for (int p = 0; p < 2; p++) menu.set_practice(p, "", ""); };
@@ -3891,10 +3892,12 @@ int main(int argc, char **argv)
 		p.items.push_back({ tr::PR_DUMMY, tr::PR_DUMMY_HELP,
 			[&] { return std::string(DUMMY[cfg.practice_dummy]); },
 			[&](int d) {
-				const bool was_cpu = cfg.practice_dummy == practice::CPU;
 				cfg.practice_dummy = wrap(cfg.practice_dummy + d, practice::N_DUMMY); cfg_dirty = true;
-				// (live in a fight, but the CPU or not is the select's: for that, Start practice again)
-				if (prac.phase != practice_state::OFF && !was_cpu && cfg.practice_dummy != practice::CPU) { prac.dummy.kind = cfg.practice_dummy; prac.dummy.at = 0; }
+				// (live in a fight; to or from the CPU (the select's), the select again once the menu's closed. Scrolled
+				// past CPU, the one landed on takes over)
+				if (prac.phase == practice_state::OFF) return;
+				prac.redo_cpu = (cfg.practice_dummy == practice::CPU) != (prac.dummy.kind == practice::CPU);
+				if (!prac.redo_cpu) { prac.dummy.kind = cfg.practice_dummy; prac.dummy.at = 0; }
 			} });
 		if (cfg.practice_dummy == practice::COUNTER)
 			p.items.push_back({ tr::PR_COUNTER, tr::PR_COUNTER_HELP,
@@ -3913,6 +3916,12 @@ int main(int argc, char **argv)
 		p.items.push_back({ tr::PR_STAGE, tr::PR_STAGE_HELP,
 			[&] { return cfg.practice_stage ? tr::fill(tr::PR_STAGE_N, { { "n", std::to_string(cfg.practice_stage) } }) : std::string(tr::FIGHTER_RANDOM); },
 			[&](int d) { cfg.practice_stage = wrap(cfg.practice_stage + d, 12); cfg_dirty = true; if (prac.phase != practice_state::OFF) prac.redo = true; } });
+		{
+			static const tr::text PRING[] = { tr::C_RING_NORMAL, tr::C_RING_TINY, tr::C_RING_HUGE };
+			p.items.push_back({ tr::C_RING, tr::C_RING_HELP,   // (live: a ring out puts both back where a round starts)
+				[&] { return std::string(PRING[cfg.practice_ring]); },
+				[&](int d) { cfg.practice_ring = wrap(cfg.practice_ring + d, 3); cfg_dirty = true; } });
+		}
 		p.items.push_back({ tr::PR_INPUTS, tr::PR_INPUTS_HELP,
 			[&] { return std::string(INPUTS[cfg.practice_inputs]); },
 			[&](int d) { cfg.practice_inputs = wrap(cfg.practice_inputs + d, 3); cfg_dirty = true; } });
@@ -4885,7 +4894,7 @@ int main(int argc, char **argv)
 		SDL_Event e;
 		if (prac.phase != practice_state::OFF) {   // (Practice: its overlay hidden while paused; the dummy's fighter or the stage changed: the select again once the menu's closed, the recording kept)
 			if (menu.is_open()) practice_hide();
-			else if (prac.redo) {
+			else if (prac.redo || prac.redo_cpu) {
 				const auto rec = prac.dummy.rec;
 				reset_game();
 				prac = practice_state();
@@ -5158,6 +5167,11 @@ int main(int argc, char **argv)
 			m.m_in0 = ports[input_script::IN0] & ~live[0];
 			m.m_in1 = ports[input_script::IN1] & ~live[1];
 			m.m_in2 = ports[input_script::IN2] & ~live[2];
+			if (prac.phase != practice_state::OFF && !g_match_board && !online.playing() && live[2]) {   // (Practice: a pad set to 2P plays player 1 too: the dummy's player 2)
+				live[1] = uint8_t(live[1] | live[2]); live[2] = 0;
+				m.m_in1 = ports[input_script::IN1] & ~live[1];
+				m.m_in2 = ports[input_script::IN2];
+			}
 			m.m_sw = ports[input_script::SW];
 			// Cheats > Fight switches, into the game's RAM for the next frame: offline only (this loop isn't a match's,
 			// and never on a match's board, as Debug mode)
@@ -5221,7 +5235,7 @@ int main(int argc, char **argv)
 						if (m.fighter_energy(1, e, full)) hurt = prac.dmg[1].last >= 0 && e < prac.dmg[1].last;
 						prac.dummy.counter = cfg.practice_counter;
 						live[2] = prac.dummy.next(stun, hurt, right);
-						if (prac.dummy.kind == practice::COUNTER && prac.dummy.fire == 4) fprintf(stderr, "practice: the dummy guarded, counters with %s\n", practice::COUNTERS[prac.dummy.counter].name);
+						if (prac.dummy.kind == practice::COUNTER && prac.dummy.fire == 3) fprintf(stderr, "practice: the dummy guarded, counters with %s\n", practice::COUNTERS[prac.dummy.counter].name);
 						m.m_in2 = ports[input_script::IN2] & ~live[2];
 					}
 					prac.log[0].frame(uint8_t(~m.m_in1));   // (what the game reads: the pad's, a script's, the dummy's)
@@ -5238,10 +5252,10 @@ int main(int argc, char **argv)
 				}
 				if (prac.phase == practice_state::FIGHT && mode == 9) ram[0x4f] = ram[0x51] = 0;   // (no rounds won, a ring out's either: the match never ends, the stage stays)
 				m.set_practice_hud(prac.phase == practice_state::FIGHT);
-				m.set_test_chamber(true);   // (every practice stage: its sky over a plain floor, no scenery)
+				m.set_test_chamber(false);   // (the stages as they are: the ring's edge seen)
 				// (the energy bars show the damage: a fighter's refilled once not hit for SHOW frames, or at once when low,
-				// under a third, so no hit or combo ever knocks them out)
-				m.fight_cheats(0, false, true, 2, cfg.jacky_bird);
+				// under a third, so no hit or combo ever knocks them out. The ring: Practice's Ring size)
+				m.fight_cheats(0, false, true, cfg.practice_ring, cfg.jacky_bird);
 				for (int p = 0; p < 2; p++) {
 					int e, full;
 					if (!m.fighter_energy(p, e, full)) continue;
