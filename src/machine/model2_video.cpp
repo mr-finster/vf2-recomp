@@ -3174,12 +3174,12 @@ void model2_video::chamber_finish(raster_state *raster)
 	if (!m_ch_have_plane) { m_chamber_horizon.store(-1, std::memory_order_relaxed); return; }
 	const float *N = m_ch_n;
 	float e1[3] = { N[1], -N[0], 0 };   // (N x z: across the view, on the ground)
-	{ const float l = std::sqrt(e1[0] * e1[0] + e1[1] * e1[1]); if (l < 1e-4f) return; e1[0] /= l; e1[1] /= l; }
+	{ const float l = std::sqrt(e1[0] * e1[0] + e1[1] * e1[1]); if (l < 1e-4f) { m_chamber_horizon.store(0, std::memory_order_relaxed); return; } e1[0] /= l; e1[1] /= l; }   // (looking straight down: the floor everywhere)
 	float e2[3] = { e1[1] * N[2] - e1[2] * N[1], e1[2] * N[0] - e1[0] * N[2], e1[0] * N[1] - e1[1] * N[0] };   // (e1 x N: along it)
 	if (e2[2] < 0) for (float &c : e2) c = -c;
-	if (e2[2] < 1e-3f) { m_chamber_horizon.store(-1, std::memory_order_relaxed); return; }
+	if (e2[2] < 1e-3f) { m_chamber_horizon.store(0, std::memory_order_relaxed); return; }   // (the ground's far end off the top (round 1's sweep from above): the floor everywhere)
 	const float h = float(384 - m_ch_center[1] + m_crtc_yoffset) - e2[1] * m_ch_focus[1] / e2[2];
-	m_chamber_horizon.store(int(std::lround(std::clamp(h, -1.0f, 383.0f) * 16)), std::memory_order_relaxed);
+	m_chamber_horizon.store(int(std::lround(std::clamp(h, 0.0f, 383.0f) * 16)), std::memory_order_relaxed);
 }
 
 /***********************************************************************************************/
