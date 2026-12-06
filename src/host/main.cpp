@@ -3863,6 +3863,7 @@ int main(int argc, char **argv)
 		uint64_t frame = 0, phase_at = 0;
 		bool picked = false;
 		std::vector<uint8_t> start_state;   // (the machine as the fight began: a ring out goes back to it)
+		bool ch_set = false;          // (Counter hit: the dummy's counter bit set by us last frame)
 		uint64_t out_at = 0;          // (the frame the round ended, a ring out; 0 none)
 		bool was_recording = false;
 		bool recording = false;       // (Record dummy: player 1's controls on the dummy, into dummy.rec)
@@ -5287,7 +5288,14 @@ int main(int argc, char **argv)
 				if (cfg.practice_counter_hit && prac.phase == practice_state::FIGHT && mode == 9) {
 					u32 r = 0; memcpy(&r, &ram[0x808], 4);
 					if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) {
-						if ((ram[r - 0x500000 + 0x1a4] & 0xfe) == 0) ram[r - 0x500000 + 0x1a5] |= 0x01;   // (only while it's free, never down or reeling: pounces and juggles as they are. Bit 0, a throw's x1.25, left out: held on, it broke pounces)
+						// (only while player 1's attack is out (its own +0x1a4 bit 0: 0x123 starting, 0x121 able to hit) and the dummy's
+						// free: held on all the time, the game took the dummy as forever attacking (player 1's crouch walked, pounces
+						// failed). Bit 0, a throw's x1.25, left out: it hurt the dummy with nothing landing)
+						u32 r1 = 0; memcpy(&r1, &ram[0x804], 4);
+						const bool p1_attacking = r1 >= 0x500000 && r1 - 0x500000 + 0x1a8 <= ram.size() && (ram[r1 - 0x500000 + 0x1a4] & 0x01);
+						u8 &w0 = ram[r - 0x500000 + 0x1a4], &w1 = ram[r - 0x500000 + 0x1a5];
+						if (p1_attacking && (w0 & 0xfe) == 0) { w1 |= 0x01; prac.ch_set = true; }
+						else if (prac.ch_set) { if (!(w0 & 0x01)) w1 &= u8(~0x01); prac.ch_set = false; }   // (ours taken off again, not the dummy's own attack's)
 					}
 				}
 				for (int p = 0; p < 2; p++) {
