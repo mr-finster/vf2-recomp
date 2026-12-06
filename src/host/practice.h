@@ -118,15 +118,14 @@ struct Damage {
 	// totals under them. Labels: the menu language's "Hit Combo", "Damage", "Total Damage", "Max Combo Damage" (escaped)
 	std::string rml(bool combo_on, const std::string &l_combo, const std::string &l_damage, const std::string &l_total, const std::string &l_best) const
 	{
-		// Rows like the input list's: the label at the left, the number at the right
+		// Rows like the input list's, the number first: the last combo's damage always on top, its hits under it (over 1),
+		// then the best combo's damage
+		(void)combo_on; (void)l_total;
 		std::string out;
-		auto row = [&](const std::string &label, int n) { out += "<div class=\"dr\"><span class=\"dl\">" + label + "</span><span class=\"dv\">" + std::to_string(n) + "</span></div>"; };
-		if (combo_on) {
-			if (hits > 1) row(l_combo, hits);
-			row(l_damage, total);
-		}
-		row(l_total, all);
-		row(l_best, best);
+		auto row = [&](int n, const std::string &label) { out += "<div class=\"dr\"><span class=\"dv\">" + std::to_string(n) + "</span><span class=\"dl\">" + label + "</span></div>"; };
+		row(total, l_damage);
+		if (hits > 1) row(hits, l_combo);
+		row(best, l_best);
 		return out;
 	}
 };
@@ -140,6 +139,13 @@ struct InputLog {
 	{
 		bits &= uint8_t(P | K | G | DOWN | UP | RIGHT | LEFT);
 		if (!lines.empty() && lines.front().bits == bits) { if (lines.front().frames < 999) lines.front().frames++; return; }
+		// (buttons pressed together by hand land a frame or two apart: P then P+K within 2 frames is one P+K line, as
+		// fighting games' input displays show it; the direction the same, only buttons added)
+		constexpr uint8_t BTN = P | K | G;
+		if (!lines.empty() && lines.front().frames <= 2 && (bits & ~BTN) == (lines.front().bits & ~BTN) &&
+		    (bits & BTN) != (lines.front().bits & BTN) && (bits & lines.front().bits & BTN) == (lines.front().bits & BTN) && (lines.front().bits & BTN)) {
+			lines.front().bits = bits; lines.front().frames++; return;
+		}
 		lines.push_front({ bits, 1 });
 		while (lines.size() > LINES) lines.pop_back();
 	}

@@ -3864,6 +3864,7 @@ int main(int argc, char **argv)
 		bool picked = false;
 		bool was_recording = false;
 		bool recording = false;       // (Record dummy: player 1's controls on the dummy, into dummy.rec)
+		bool redo = false;            // (the dummy's fighter or the stage changed in a fight: the select again once the menu's closed)
 	} prac;
 	auto practice_hide = [&] { for (int p = 0; p < 2; p++) menu.set_practice(p, "", ""); };
 	auto practice_stop = [&] {
@@ -3908,10 +3909,10 @@ int main(int argc, char **argv)
 			} });
 		p.items.push_back({ tr::PR_FIGHTER, tr::PR_FIGHTER_HELP,
 			[&] { return std::string(practice::FIGHTER_NAME[cfg.practice_fighter]); },
-			[&](int d) { cfg.practice_fighter = wrap(cfg.practice_fighter + d, practice::N_FIGHTERS); cfg_dirty = true; } });
+			[&](int d) { cfg.practice_fighter = wrap(cfg.practice_fighter + d, practice::N_FIGHTERS); cfg_dirty = true; if (prac.phase != practice_state::OFF) prac.redo = true; } });
 		p.items.push_back({ tr::PR_STAGE, tr::PR_STAGE_HELP,
 			[&] { return cfg.practice_stage ? tr::fill(tr::PR_STAGE_N, { { "n", std::to_string(cfg.practice_stage) } }) : std::string(tr::FIGHTER_RANDOM); },
-			[&](int d) { cfg.practice_stage = wrap(cfg.practice_stage + d, 12); cfg_dirty = true; } });
+			[&](int d) { cfg.practice_stage = wrap(cfg.practice_stage + d, 12); cfg_dirty = true; if (prac.phase != practice_state::OFF) prac.redo = true; } });
 		p.items.push_back({ tr::PR_INPUTS, tr::PR_INPUTS_HELP,
 			[&] { return std::string(INPUTS[cfg.practice_inputs]); },
 			[&](int d) { cfg.practice_inputs = wrap(cfg.practice_inputs + d, 3); cfg_dirty = true; } });
@@ -4882,6 +4883,18 @@ int main(int argc, char **argv)
 		if (window_rescale) { window_rescale = false; apply_window_scale(); menu.refresh(); }   // (the last pass's events asked)
 		if (window_moved) { window_moved = false; remember_window(); }
 		SDL_Event e;
+		if (prac.phase != practice_state::OFF) {   // (Practice: its overlay hidden while paused; the dummy's fighter or the stage changed: the select again once the menu's closed, the recording kept)
+			if (menu.is_open()) practice_hide();
+			else if (prac.redo) {
+				const auto rec = prac.dummy.rec;
+				reset_game();
+				prac = practice_state();
+				prac.phase = practice_state::STARTING;
+				prac.dummy.kind = cfg.practice_dummy;
+				prac.dummy.rec = rec;
+				fprintf(stderr, "practice: again (dummy %d, fighter %d, stage %d)\n", cfg.practice_dummy, cfg.practice_fighter, cfg.practice_stage);
+			}
+		}
 		const bool menu_was_open = menu.is_open();
 		while (SDL_PollEvent(&e)) {
 			// (a Rooms 2 room's ready check on this player: Start, the keyboard's or a pad's, says ready, whatever's on:
