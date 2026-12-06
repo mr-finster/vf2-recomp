@@ -5245,7 +5245,10 @@ int main(int argc, char **argv)
 						if (!m.fighter_energy(p, e, full)) continue;
 						const int was = prac.dmg[p].hits;
 						const uint64_t at = prac.dmg[p].at;
-						prac.dmg[p].frame(e, prac.frame);
+						int st = -1;   // (the fighter's stun: its record's +0x1a4)
+						u32 r = 0; memcpy(&r, &ram[p ? 0x808 : 0x804], 4);
+						if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) st = ram[r - 0x500000 + 0x1a4];
+						prac.dmg[p].frame(e, prac.frame, st);
 						if (prac.dmg[p].at != at || prac.dmg[p].hits != was)
 							fprintf(stderr, "practice: a hit on player %d: %d (%d of %d left; %s)\n", p + 1, prac.dmg[p].hit, e, full, prac.dmg[p].text().c_str());
 					}

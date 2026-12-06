@@ -94,11 +94,17 @@ struct Damage {
 	uint64_t at = 0;            // (the frame of the last hit)
 	bool any = false;
 	// a frame's energy: a fall is a hit
-	void frame(int energy, uint64_t now)
+	int free_for = 0;           // (frames the fighter's been free (its stun 0) since the last hit)
+	// a frame's energy: a fall is a hit. stun: the fighter's stun byte (-1 not known); a hit before it's been free again
+	// (launched, juggled, knocked down) carries the combo on, however long since the last
+	void frame(int energy, uint64_t now, int stun = -1)
 	{
+		if (stun == 0) free_for++;
 		if (last >= 0 && energy < last) {
 			const int d = last - energy;
-			if (any && now - at <= uint64_t(COMBO_GAP)) { hits++; total += d; }
+			const bool on = stun >= 0 ? free_for < 3 || now - at <= uint64_t(COMBO_GAP) : now - at <= uint64_t(COMBO_GAP);
+			free_for = 0;
+			if (any && on) { hits++; total += d; }
 			else { hits = 1; total = d; }
 			hit = d; at = now; any = true; all += d;
 			if (total > best) best = total;
