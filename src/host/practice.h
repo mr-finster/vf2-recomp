@@ -24,11 +24,18 @@ constexpr const char *FIGHTER_NAME[N_FIGHTERS] = { "Akira", "Jacky", "Sarah", "K
 enum Dummy { STAND, CROUCH, GUARD, GUARD_CROUCH, GUARD_RANDOM, CPU, COUNTER, PLAYBACK, N_DUMMY };   // (COUNTER: guards, then counters; PLAYBACK: a recording, on a loop)
 
 // COUNTER's moves (Practice's Counter): the buttons, and a direction as the dummy faces (f toward the other fighter)
-enum Dir { NONE, FWD, BACK, DOWN_, DOWN_FWD };
+enum Dir { NONE, FWD, BACK, DOWN_, DOWN_FWD, DOWN_BACK, UP_, UP_FWD, UP_BACK };
 struct CounterMove { const char *name; Dir dir; uint8_t buttons; };
-constexpr CounterMove COUNTERS[] = {
-	{ "P", NONE, 0x01 }, { "K", NONE, 0x02 }, { "P+K", NONE, 0x03 }, { "d+P", DOWN_, 0x01 }, { "d+K", DOWN_, 0x02 },
-	{ "f+P", FWD, 0x01 }, { "f+K", FWD, 0x02 }, { "df+P", DOWN_FWD, 0x01 }, { "b+P", BACK, 0x01 }, { "P+G", NONE, 0x05 },
+constexpr CounterMove COUNTERS[] = {   // (every direction with every button; 18: d+P, the default)
+	{ "P", NONE, 0x01 }, { "K", NONE, 0x02 }, { "P+K", NONE, 0x03 }, { "P+G", NONE, 0x05 }, { "K+G", NONE, 0x06 }, { "P+K+G", NONE, 0x07 },
+	{ "f+P", FWD, 0x01 }, { "f+K", FWD, 0x02 }, { "f+P+K", FWD, 0x03 }, { "f+P+G", FWD, 0x05 }, { "f+K+G", FWD, 0x06 }, { "f+P+K+G", FWD, 0x07 },
+	{ "b+P", BACK, 0x01 }, { "b+K", BACK, 0x02 }, { "b+P+K", BACK, 0x03 }, { "b+P+G", BACK, 0x05 }, { "b+K+G", BACK, 0x06 }, { "b+P+K+G", BACK, 0x07 },
+	{ "d+P", DOWN_, 0x01 }, { "d+K", DOWN_, 0x02 }, { "d+P+K", DOWN_, 0x03 }, { "d+P+G", DOWN_, 0x05 }, { "d+K+G", DOWN_, 0x06 }, { "d+P+K+G", DOWN_, 0x07 },
+	{ "df+P", DOWN_FWD, 0x01 }, { "df+K", DOWN_FWD, 0x02 }, { "df+P+K", DOWN_FWD, 0x03 }, { "df+P+G", DOWN_FWD, 0x05 }, { "df+K+G", DOWN_FWD, 0x06 }, { "df+P+K+G", DOWN_FWD, 0x07 },
+	{ "db+P", DOWN_BACK, 0x01 }, { "db+K", DOWN_BACK, 0x02 }, { "db+P+K", DOWN_BACK, 0x03 }, { "db+P+G", DOWN_BACK, 0x05 }, { "db+K+G", DOWN_BACK, 0x06 }, { "db+P+K+G", DOWN_BACK, 0x07 },
+	{ "u+P", UP_, 0x01 }, { "u+K", UP_, 0x02 }, { "u+P+K", UP_, 0x03 }, { "u+P+G", UP_, 0x05 }, { "u+K+G", UP_, 0x06 }, { "u+P+K+G", UP_, 0x07 },
+	{ "uf+P", UP_FWD, 0x01 }, { "uf+K", UP_FWD, 0x02 }, { "uf+P+K", UP_FWD, 0x03 }, { "uf+P+G", UP_FWD, 0x05 }, { "uf+K+G", UP_FWD, 0x06 }, { "uf+P+K+G", UP_FWD, 0x07 },
+	{ "ub+P", UP_BACK, 0x01 }, { "ub+K", UP_BACK, 0x02 }, { "ub+P+K", UP_BACK, 0x03 }, { "ub+P+G", UP_BACK, 0x05 }, { "ub+K+G", UP_BACK, 0x06 }, { "ub+P+K+G", UP_BACK, 0x07 },
 };
 constexpr int N_COUNTERS = int(sizeof COUNTERS / sizeof COUNTERS[0]);
 constexpr size_t RECORD_MAX = 600;   // (a recording's frames: 10 s)
@@ -60,7 +67,9 @@ struct DummyInput {
 				if (--fire == 0) rest = 40;
 				const CounterMove &c = COUNTERS[counter];
 				const uint8_t f = facing_right ? RIGHT : LEFT, b = facing_right ? LEFT : RIGHT;
-				const uint8_t d = c.dir == FWD ? f : c.dir == BACK ? b : c.dir == DOWN_ ? DOWN : c.dir == DOWN_FWD ? uint8_t(DOWN | f) : 0;
+				const uint8_t v = c.dir == DOWN_ || c.dir == DOWN_FWD || c.dir == DOWN_BACK ? DOWN : c.dir == UP_ || c.dir == UP_FWD || c.dir == UP_BACK ? UP : 0;
+				const uint8_t h = c.dir == FWD || c.dir == DOWN_FWD || c.dir == UP_FWD ? f : c.dir == BACK || c.dir == DOWN_BACK || c.dir == UP_BACK ? b : 0;
+				const uint8_t d = uint8_t(v | h);
 				return uint8_t(c.buttons | d);
 			}
 			if (stun == 3 || stun == 4) stunned = true;

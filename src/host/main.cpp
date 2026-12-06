@@ -3914,6 +3914,9 @@ int main(int argc, char **argv)
 				menu.close();
 				menu.toast(tr::PR_RECORDING, 3);
 			} });
+		p.items.push_back({ tr::PR_COUNTER_HIT, tr::PR_COUNTER_HIT_HELP,
+			[&] { return on_off(cfg.practice_counter_hit); },
+			[&](int) { cfg.practice_counter_hit = !cfg.practice_counter_hit; cfg_dirty = true; } });
 		p.items.push_back({ tr::PR_FIGHTER, tr::PR_FIGHTER_HELP,
 			[&] { return std::string(practice::FIGHTER_NAME[cfg.practice_fighter]); },
 			[&](int d) { cfg.practice_fighter = wrap(cfg.practice_fighter + d, practice::N_FIGHTERS); cfg_dirty = true; if (prac.phase != practice_state::OFF) prac.redo = true; } });
@@ -5232,7 +5235,7 @@ int main(int argc, char **argv)
 						bool hurt = false, right = false;
 						u32 rec = 0; memcpy(&rec, &ram[0x808], 4);   // (the dummy's record: its stun at +0x1a4, its facing at +0x224, a float under 0 facing right)
 						if (rec >= 0x500000 && rec - 0x500000 + 0x228 <= ram.size()) {
-							stun = ram[rec - 0x500000 + 0x1a4];
+							stun = ram[rec - 0x500000 + 0x1a4] & (cfg.practice_counter_hit ? ~1 : ~0);   // (Counter hit's bit 0 left out)
 							float f; memcpy(&f, &ram[rec - 0x500000 + 0x224], 4);
 							right = f < 0;
 						}
@@ -5251,7 +5254,7 @@ int main(int argc, char **argv)
 						const uint64_t at = prac.dmg[p].at;
 						int st = -1;   // (the fighter's stun: its record's +0x1a4)
 						u32 r = 0; memcpy(&r, &ram[p ? 0x808 : 0x804], 4);
-						if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) st = ram[r - 0x500000 + 0x1a4];
+						if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) st = ram[r - 0x500000 + 0x1a4] & (p && cfg.practice_counter_hit ? ~1 : ~0);
 						prac.dmg[p].frame(e, prac.frame, st);
 						if (prac.dmg[p].at != at || prac.dmg[p].hits != was)
 							fprintf(stderr, "practice: a hit on player %d: %d (%d of %d left; %s)\n", p + 1, prac.dmg[p].hit, e, full, prac.dmg[p].text().c_str());
@@ -5263,10 +5266,15 @@ int main(int argc, char **argv)
 				// (the energy bars show the damage: a fighter's refilled once not hit for SHOW frames, or at once when low,
 				// under a third, so no hit or combo ever knocks them out. The ring: Practice's Ring size)
 				m.fight_cheats(0, false, true, cfg.practice_ring, cfg.jacky_bird);
-				static const bool test_ch = getenv("VF2_TEST_CH") != nullptr;
-				if (test_ch && prac.phase == practice_state::FIGHT && mode == 9) {
+				// Counter hit: the dummy's record's +0x1a4 word, bit 8 (the game's "counter": a strike's damage x1.5, at 0x22a28)
+				// and bit 0 (a throw's x1.25, at 0x14598), set for the next frame as if it were starting a move of its own
+				if (cfg.practice_counter_hit && prac.phase == practice_state::FIGHT && mode == 9) {
 					u32 r = 0; memcpy(&r, &ram[0x808], 4);
-					if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) { static const int bits = atoi(getenv("VF2_TEST_CH")); u32 w; memcpy(&w, &ram[r - 0x500000 + 0x1a4], 4); w |= u32(bits); memcpy(&ram[r - 0x500000 + 0x1a4], &w, 4); }
+					if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) {
+						ram[r - 0x500000 + 0x1a5] |= 0x01;
+						const int k = prac.dummy.kind;   // (bit 0 lets a hit through a guard: not for the guarding dummies)
+						if (k != practice::GUARD && k != practice::GUARD_CROUCH && k != practice::GUARD_RANDOM && k != practice::COUNTER) ram[r - 0x500000 + 0x1a4] |= 0x01;
+					}
 				}
 				for (int p = 0; p < 2; p++) {
 					int e, full;

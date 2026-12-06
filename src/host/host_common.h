@@ -346,10 +346,11 @@ struct settings
 	int jacky_bird = 0;             // Jacky's stage's bird: 0 the arcade's code (both players), 1 one player's, 2 always
 	int practice_dummy = 2;         // Practice: the dummy (practice::Dummy: 0 stand, 1 crouch, 2 guard, 3 guard crouching, 4 guard at random, 5 the CPU, 6 guard then counter)
 	int practice_ring = 0;          // Practice: the ring (0 the game's, 1 tiny, 2 huge), as Cheats' Ring
-	int practice_counter = 3;       // Practice: Guard, then counter's move (practice::COUNTERS: 3 d+P)
+	int practice_counter = 18;      // Practice: Guard, then counter's move (practice::COUNTERS: 18 d+P)
 	int practice_fighter = 0;       // Practice: the dummy's fighter, the select's column 0-9
 	int practice_inputs = 2;        // Practice: the input display: 0 off, 1 player 1, 2 both
 	bool practice_damage = true;    // Practice: each hit's damage shown
+	bool practice_counter_hit = false;   // Practice: every hit on the dummy a counter hit (its record's +0x1a4 bits 8 and 0 set each frame), throws too
 	bool practice_chamber = false;  // Practice: the test chamber (a flat grey floor, no scenery; the stage's sky and music)
 	int practice_stage = 0;         // Practice: the stage, 0 the game's pick, 1-10 stages 0-9, 11 Dural's (work RAM 0x64: 11)
 	bool debug_mode = false;        // Arcade settings: Debug mode, the arcade's own (model2a::set_debug_mode), offline only
@@ -542,11 +543,12 @@ struct settings
 		num("jacky_bird", jacky_bird, 0, 2);
 		{ int km = kage_mask; num("kage_mask", km, 0, 1); kage_mask = km; }
 		num("practice_dummy", practice_dummy, 0, 6);   // (not Playback: a recording isn't kept)
-		num("practice_counter", practice_counter, 0, 9);
+		num("practice_counter", practice_counter, 0, 53);
 		num("practice_ring", practice_ring, 0, 2);
 		num("practice_fighter", practice_fighter, 0, 9);
 		num("practice_inputs", practice_inputs, 0, 2);
 		flag("practice_damage", practice_damage);
+		flag("practice_counter_hit", practice_counter_hit);
 		num("practice_stage", practice_stage, 0, 11);
 		flag("practice_chamber", practice_chamber);
 		flag("debug_mode", debug_mode);
@@ -662,7 +664,7 @@ struct settings
 		if (ring_cheat) fprintf(f, "ring_cheat = %d\n", ring_cheat);
 		if (jacky_bird) fprintf(f, "jacky_bird = %d\n", jacky_bird);
 		if (kage_mask) fprintf(f, "kage_mask = 1\n");
-		fprintf(f, "practice_dummy = %d\npractice_fighter = %d\npractice_inputs = %d\npractice_damage = %d\npractice_stage = %d\npractice_chamber = %d\npractice_counter = %d\npractice_ring = %d\n", practice_dummy, practice_fighter, practice_inputs, int(practice_damage), practice_stage, int(practice_chamber), practice_counter, practice_ring);
+		fprintf(f, "practice_dummy = %d\npractice_fighter = %d\npractice_inputs = %d\npractice_damage = %d\npractice_stage = %d\npractice_chamber = %d\npractice_counter = %d\npractice_ring = %d\npractice_counter_hit = %d\n", practice_dummy, practice_fighter, practice_inputs, int(practice_damage), practice_stage, int(practice_chamber), practice_counter, practice_ring, int(practice_counter_hit));
 		if (debug_mode) fprintf(f, "debug_mode = 1\n");
 		if (stage >= 0) fprintf(f, "stage_select = %d\n", stage);
 		fprintf(f, "crt_colours = %d\nbrightness = %d\ngamma = %d\n", crt_colours, brightness, gamma);
