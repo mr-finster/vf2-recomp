@@ -70,6 +70,7 @@ struct RoomMember
 	int last_n = -1;
 	std::vector<Who> line;
 	int pos = -1;                   // (0 at the table, 1.. in the line, -1 not known yet or a watcher)
+	double ready_at = -1e9;         // (when this player last said READY: a mashed Start after it isn't READY: off)
 	bool me_ready = true;           // (this member READY, or AWAY)
 	double away_asked = -1e9;       // (when this player last set READY or AWAY: a change the lobby made itself is said)
 	bool watcher = false;           // (in the room watching, no place in the line: Leave line; Join the line puts them back)
