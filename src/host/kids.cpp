@@ -1666,7 +1666,9 @@ int run(const start &s)
 		p.items.push_back({ tr::M_ARCADE, tr::KD_ARCADE_HELP, {}, {}, [&] { menu.push(arcade_page()); } });
 		p.items.push_back({ tr::P_CONTROLS, tr::M_CONTROLS_HELP, {}, {}, [&] { menu.push(controls_page()); } });
 		p.items.push_back({ tr::P_CHEATS, tr::KD_CHEATS_HELP, {}, {}, [&] { menu.push(cheats_page()); } });
-		p.items.push_back({ tr::M_QUIT, tr::M_QUIT_HELP, {}, {}, [&] { running = false; } });
+		p.items.push_back({ tr::M_QUIT, tr::M_QUIT_HELP, {}, {}, [&] {   // (asked first, Back selected: the menu wraps, so one Up from Resume is Quit)
+			menu.push(menu_page{ tr::M_QUIT, "", { back_item(), { tr::M_QUIT, tr::M_QUIT_HELP, {}, {}, [&] { fprintf(stderr, "%s: quit from the menu\n", "Kids"); running = false; } } } });
+		} });
 		return p;
 	};
 	menus_relabelled = [&] {   // (Game > Language: the menus made again in it, Language selected)
@@ -1753,7 +1755,7 @@ int run(const start &s)
 		const bool menu_was_open = menu.is_open();
 		SDL_Event e;
 		while (SDL_PollEvent(&e)) {
-			if (e.type == SDL_EVENT_QUIT) running = false;
+			if (e.type == SDL_EVENT_QUIT) { fprintf(stderr, "Kids: the window was closed (quit event)\n"); running = false; }
 			if (e.type == SDL_EVENT_WINDOW_MOVED || e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_MAXIMIZED || e.type == SDL_EVENT_WINDOW_RESTORED)
 				window_moved = true;
 			if ((e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || e.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) && !fs_win_on &&

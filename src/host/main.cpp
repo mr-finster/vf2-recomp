@@ -3967,7 +3967,9 @@ int main(int argc, char **argv)
 				} });
 			if (cfg.update_seen != cfg.update_tag) { p.start = int(p.items.size()) - 1; cfg.update_seen = cfg.update_tag; cfg_dirty = true; }
 		}
-		p.items.push_back({ tr::M_QUIT, tr::M_QUIT_HELP, {}, {}, [&] { running = false; } });
+		p.items.push_back({ tr::M_QUIT, tr::M_QUIT_HELP, {}, {}, [&] {   // (asked first, Back selected: the menu wraps, so one Up from Resume is Quit)
+			menu.push(menu_page{ tr::M_QUIT, "", { back_item(), { tr::M_QUIT, tr::M_QUIT_HELP, {}, {}, [&] { fprintf(stderr, "%s: quit from the menu\n", "vf2"); running = false; } } } });
+		} });
 		return p;
 	};
 	// the menu pauses the game and its sound: however it opened (Esc, the pad's View, the frames'
@@ -4917,7 +4919,7 @@ int main(int argc, char **argv)
 					menu.refresh();
 				}
 			}
-			if (e.type == SDL_EVENT_QUIT) running = false;
+			if (e.type == SDL_EVENT_QUIT) { fprintf(stderr, "vf2: the window was closed (quit event)\n"); running = false; }
 			else if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {   // (Android: nothing runs in the background)
 				suspended = true;
 				touch.release();   // (a lift may not come: the app is going away)
