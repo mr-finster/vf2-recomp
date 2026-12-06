@@ -5279,6 +5279,7 @@ int main(int argc, char **argv)
 					}
 				}
 				m.set_practice_hud(prac.phase == practice_state::FIGHT);
+				if (cfg.practice_ring == 2 && prac.phase == practice_state::FIGHT && mode == 9) memset(&ram[0xa024], 0, 4);   // (Huge, the plain floor: Shun's raft (0xa024, the rocking's count, only moved on his stage) held level)
 				m.set_test_chamber(cfg.practice_ring == 2);   // (the stages as they are, the ring's edge seen; Huge, wider than the scenery: the sky over a plain floor)
 				// (the energy bars show the damage: a fighter's refilled once not hit for SHOW frames, or at once when low,
 				// under a third, so no hit or combo ever knocks them out. The ring: Practice's Ring size)
