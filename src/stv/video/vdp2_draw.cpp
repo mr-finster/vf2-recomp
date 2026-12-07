@@ -2043,14 +2043,23 @@ void vdp2_draw::compose(const frame_packet &p, const vdp1_draw &v1, workers &poo
 		// (not one behind the floor: with RBG0 on, an NBG under it in priority is the stage's backdrop, still for a
 		// while (VF Remix's night city in Sarah's round intros, its scroll 0): kept in the middle it left the sides to
 		// the wing fill, each line's edge dot drawn on, streaks. A HUD is drawn over the floor)
+		auto fixed_across = [&](int n) {
+			if (nb[n].scrollx != 0 || nb[n].fracx != 0) return false;
+			if (!nb[n].ls_x) return true;
+			for (const int64_t x : ns[n].x16)
+				if (x != 0) return false;
+			return true;
+		};
 		auto behind_floor = [&](int n) {
 			const int pn = (f.R(n < 2 ? 0x0f8 : 0x0fa) >> ((n & 1) * 8)) & 7, pr = f.R(0x0fc) & 7;
 			return (f.R(0x020) & 0x10) && pr > 0 && pn > 0 && pn < pr;
 		};
 		// widescreen: HUD layers stay in the 4:3 middle: the ones named, or else any NBG fixed to the screen
-		// across (no horizontal scroll, fraction included, and no horizontal line scroll)
+		// across (no horizontal scroll on any line, fraction and line scroll included: a line scroll table of zeros
+		// is fixed too: VF Kids' PLAYER SELECT after a game over, its checkerboard's line scroll left on from an
+		// earlier screen, its table all zeros; drawn on past the edges it showed the map's junk there, issue 46)
 		if (f.ml || f.mr)
-			nb[k].hud = hud_layers >= 0 ? bool((hud_layers >> k) & 1) : (nb[k].scrollx == 0 && nb[k].fracx == 0 && !nb[k].ls_x && !(k == 0 && (f.R(0x020) & 0x20)) && !behind_floor(k));
+			nb[k].hud = hud_layers >= 0 ? bool((hud_layers >> k) & 1) : (fixed_across(k) && !(k == 0 && (f.R(0x020) & 0x20)) && !behind_floor(k));
 	}
 	const bool rbg1 = f.R(0x020) & 0x20;
 	if (rbg1) note("VDP2 RBG1");
