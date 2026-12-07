@@ -197,6 +197,7 @@
 //                        in then (not at the start); "1": no presses. Player 1's controls logged as they change
 //   VF2_TEST_RAM_LOG=f   the game's work RAM hashed every 30 game frames to f (a display setting changes no frame)
 //   VF2_TEST_RAM_DUMP=d  the game's work RAM to d/ram_<frame>.bin every 10 game frames (tests: finding a place)
+//   VF2_TEST_HITBOXES=1  Practice > Hitboxes on (with VF2_TEST_PRACTICE: the spheres drawn over the fight)
 //   VF2_TEST_POKE=a=v@f  the work RAM's byte a (hex, from 0x500000) set to v (hex) at game frame f (tests)
 //   VF2_TEST_CHIME_WAV=f the match found chime's sound (the game's coin, made at the start) to f, a .wav
 //   VF2_TEST_ADD_KIDS=a.zip,b.zip  Game > Add Virtua Fighter Kids' file picker answering with these at pass 60
@@ -3875,6 +3876,69 @@ int main(int argc, char **argv)
 		bool redo_cpu = false;        // (the dummy to or from the CPU in a fight: the select again too)
 		bool redo = false;            // (the dummy's fighter or the stage changed in a fight: the select again once the menu's closed)
 	} prac;
+	// Practice's hitboxes (Practice > Hitboxes): each fighter's collision spheres as the game tests them (the board's
+	// hitbox_frame: its record's 30, the world's) put on the picture through the game's camera of that list, as see-through
+	// discs: player 1's green, player 2's blue, a sphere the move on hits with red while it can hit. Only the picture's:
+	// the game's RAM is only read, and never online, nor with the free camera (another camera's picture)
+	auto draw_hitboxes = [&] {
+		if (prac.phase != practice_state::FIGHT || !cfg.practice_hitboxes || freecam || online.phase() != Online::Phase::off || g_match_board) return;
+		const model2a::hitboxes h = m.hitbox_frame();
+		if (!h.ok || h.width <= 0) return;
+		int lw = 0, lh = 0;
+		SDL_RendererLogicalPresentation mode;
+		SDL_GetRenderLogicalPresentation(ren, &lw, &lh, &mode);
+		if (lw <= 0 || lh <= 0) return;
+		const float sx = float(lw) / float(h.width), sy = float(lh) / float(model2a::HEIGHT);
+		const float *c = h.cam;
+		struct disc { float x, y, r, z; SDL_FColor fill, edge; };
+		std::vector<disc> ds;
+		for (int p = 0; p < 2; p++)
+			for (const auto &q : h.s[p]) {
+				if (q.r <= 0) continue;
+				const float vx = q.x * c[0] + q.y * c[3] + q.z * c[6] + c[9];
+				const float vy = q.x * c[1] + q.y * c[4] + q.z * c[7] + c[10];
+				const float vz = q.x * c[2] + q.y * c[5] + q.z * c[8] + c[11];
+				if (vz < 0.1f) continue;   // (behind the camera, or at it)
+				disc d;
+				d.x = (h.origin[0] + vx * h.focus[0] / vz) * sx;
+				d.y = (h.origin[1] - vy * h.focus[1] / vz) * sy;
+				d.r = q.r * h.focus[0] / vz * sx;
+				d.z = vz;
+				const SDL_FColor col = q.attack ? SDL_FColor{ 1.0f, 0.12f, 0.1f, 1 } : p == 0 ? SDL_FColor{ 0.15f, 1.0f, 0.3f, 1 } : SDL_FColor{ 0.2f, 0.55f, 1.0f, 1 };
+				d.fill = col; d.fill.a = q.attack ? 0.45f : 0.22f;
+				d.edge = col; d.edge.a = 0.9f;
+				ds.push_back(d);
+			}
+		// (the far ones first; the attack's last, on top)
+		std::stable_sort(ds.begin(), ds.end(), [](const disc &a, const disc &b) { return (a.fill.r > 0.9f) != (b.fill.r > 0.9f) ? b.fill.r > 0.9f : a.z > b.z; });
+		constexpr int N = 24;
+		std::vector<SDL_Vertex> v;
+		std::vector<int> ix;
+		for (const disc &d : ds) {
+			const int b = int(v.size());
+			v.push_back({ { d.x, d.y }, d.fill, { 0, 0 } });
+			for (int k = 0; k < N; k++) {
+				const float a = float(k) * 6.2831853f / N;
+				v.push_back({ { d.x + d.r * std::cos(a), d.y + d.r * std::sin(a) }, d.fill, { 0, 0 } });
+			}
+			for (int k = 0; k < N; k++) { ix.push_back(b); ix.push_back(b + 1 + k); ix.push_back(b + 1 + (k + 1) % N); }
+			// (the edge: a ring a pixel wide)
+			const int e = int(v.size());
+			const float w = 0.9f;
+			for (int k = 0; k < N; k++) {
+				const float a = float(k) * 6.2831853f / N, ca = std::cos(a), sa = std::sin(a);
+				v.push_back({ { d.x + d.r * ca, d.y + d.r * sa }, d.edge, { 0, 0 } });
+				v.push_back({ { d.x + (d.r - w) * ca, d.y + (d.r - w) * sa }, d.edge, { 0, 0 } });
+			}
+			for (int k = 0; k < N; k++) {
+				const int o0 = e + 2 * k, o1 = e + 2 * ((k + 1) % N);
+				ix.insert(ix.end(), { o0, o0 + 1, o1, o1, o0 + 1, o1 + 1 });
+			}
+		}
+		if (v.empty()) return;
+		SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+		SDL_RenderGeometry(ren, nullptr, v.data(), int(v.size()), ix.data(), int(ix.size()));
+	};
 	auto practice_hide = [&] { for (int p = 0; p < 2; p++) menu.set_practice(p, "", ""); };
 	practice_restarted = [&] {
 		if (prac.phase == practice_state::OFF) return;
@@ -3933,6 +3997,9 @@ int main(int argc, char **argv)
 		p.items.push_back({ tr::PR_COUNTER_HIT, tr::PR_COUNTER_HIT_HELP,
 			[&] { return on_off(cfg.practice_counter_hit); },
 			[&](int) { cfg.practice_counter_hit = !cfg.practice_counter_hit; cfg_dirty = true; } });
+		p.items.push_back({ tr::PR_HITBOXES, tr::PR_HITBOXES_HELP,
+			[&] { return on_off(cfg.practice_hitboxes); },
+			[&](int) { cfg.practice_hitboxes = !cfg.practice_hitboxes; cfg_dirty = true; } });
 		p.items.push_back({ tr::PR_FIGHTER, tr::PR_FIGHTER_HELP,
 			[&] { return std::string(practice::FIGHTER_NAME[cfg.practice_fighter]); },
 			[&](int d) { cfg.practice_fighter = wrap(cfg.practice_fighter + d, practice::N_FIGHTERS); cfg_dirty = true; if (prac.phase != practice_state::OFF) prac.redo = true; } });
@@ -3957,6 +4024,7 @@ int main(int argc, char **argv)
 		return p;
 	};
 	if (getenv("VF2_CHAMBER")) cfg.practice_chamber = true;   // (tests: Practice's test chamber)
+	if (getenv("VF2_TEST_HITBOXES")) cfg.practice_hitboxes = true;   // (tests: Practice's hitboxes)
 	if (const char *tp = getenv("VF2_TEST_PRACTICE")) {   // (tests: practice from the start: "dummy,fighter")
 		int d = 2, f = 0;
 		sscanf(tp, "%d,%d", &d, &f);
@@ -5206,6 +5274,7 @@ int main(int argc, char **argv)
 			// and never on a match's board, as Debug mode)
 			if (prac.phase != practice_state::OFF && (g_match_board || online.playing())) { prac = practice_state(); practice_hide(); }
 			m.set_side_watch(prac.phase == practice_state::FIGHT);   // (Practice: the fighters' sides on screen, the picture's)
+			m.set_hitbox_watch(prac.phase == practice_state::FIGHT && cfg.practice_hitboxes);   // (Practice's hitboxes: the picture's, never online)
 			if (prac.phase != practice_state::OFF) {   // Practice: its way into the fight, the dummy, the damage read before the refill
 				prac.frame++;
 				const int mode = m.game_mode(), since = int(prac.frame - prac.phase_at);
@@ -5805,6 +5874,7 @@ int main(int argc, char **argv)
 		if (!select_hidden)
 			crt_paint.draw(ren, gpu.shown ? gpu_pic.target() : tex, nullptr, cfg.crt_colours, cfg.brightness, cfg.gamma);   // (CRT colours, brightness, gamma: the picture only)
 		if (!select_hidden) draw_hud_flags();
+		if (!select_hidden) draw_hitboxes();
 		draw_filter();
 		if (touch_shown()) touch.draw(ren);
 		menu.render(true);   // (the FPS too: set_fps above leaves it empty while Show FPS is off)
