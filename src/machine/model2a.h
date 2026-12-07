@@ -342,6 +342,12 @@ public:
 	// Practice's test chamber: in a fight, the stage's 3D left out and a flat grey floor drawn (model2_video's chamber_*)
 	void set_test_chamber(bool on) { m_test_chamber.store(on, std::memory_order_relaxed); }
 	std::atomic<bool> m_test_chamber{ false };
+	// Practice: each side's fighter's place in the game's camera (x right, y, z ahead), from the last list set up in a
+	// fight while set_side_watch is on (the picture's, model2_video's side_*: the board's state only read); false if
+	// that list didn't have both
+	void set_side_watch(bool on) { m_side_watch = on; }
+	bool m_side_watch = false;
+	bool fighters_in_view(float (&at)[2][3]) const { if (!m_video->m_side_ok) return false; memcpy(at, m_video->m_side_at, sizeof at); return true; }
 	void set_practice_hud(bool on) { m_practice_hud.store(on, std::memory_order_relaxed); }
 	// The free camera (model2_video's freecam_*: the picture only, never the board's state): on, the 3D of a stage's
 	// scene (its backdrop up: a fight, the attract's) seen from it, the 2D of maps 0 and 1 (the HUD) not drawn and

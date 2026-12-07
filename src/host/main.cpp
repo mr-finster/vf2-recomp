@@ -3870,9 +3870,7 @@ int main(int argc, char **argv)
 		bool ch_throw = false;        // (Counter hit: the dummy's bit 0 set by us for a throw pressed)
 		uint64_t out_at = 0;          // (the frame the round ended, a ring out; 0 none)
 		bool was_recording = false;
-		bool dummy_left = false;   // (the dummy on the left of the screen, facing right: after a crossing)
-		float sep[2] = {};         // (player 1 to the dummy, x and z, last frame)
-		bool sep_known = false;
+		bool dummy_left = false;   // (the dummy on the left of the screen, facing right: the sides switched)
 		bool recording = false;       // (Record dummy: player 1's controls on the dummy, into dummy.rec)
 		bool redo_cpu = false;        // (the dummy to or from the CPU in a fight: the select again too)
 		bool redo = false;            // (the dummy's fighter or the stage changed in a fight: the select again once the menu's closed)
@@ -5201,6 +5199,7 @@ int main(int argc, char **argv)
 			// Cheats > Fight switches, into the game's RAM for the next frame: offline only (this loop isn't a match's,
 			// and never on a match's board, as Debug mode)
 			if (prac.phase != practice_state::OFF && (g_match_board || online.playing())) { prac = practice_state(); practice_hide(); }
+			m.set_side_watch(prac.phase == practice_state::FIGHT);   // (Practice: the fighters' sides on screen, the picture's)
 			if (prac.phase != practice_state::OFF) {   // Practice: its way into the fight, the dummy, the damage read before the refill
 				prac.frame++;
 				const int mode = m.game_mode(), since = int(prac.frame - prac.phase_at);
@@ -5210,7 +5209,7 @@ int main(int argc, char **argv)
 					prac.phase = practice_state::FIGHT; prac.phase_at = prac.frame;
 					for (auto &d : prac.dmg) d.reset();
 					for (auto &l : prac.log) l.reset();
-					prac.dummy_left = prac.sep_known = false;
+					prac.dummy_left = false;
 					fprintf(stderr, "practice: the fight's on\n");
 				} else if (mode == 7 && prac.phase == practice_state::STARTING) {
 					prac.phase = practice_state::SELECT; prac.phase_at = prac.frame; prac.picked = false;
@@ -5252,17 +5251,20 @@ int main(int argc, char **argv)
 				static const long test_record = getenv("VF2_TEST_RECORD") ? atol(getenv("VF2_TEST_RECORD")) : -1;   // (tests: Record dummy that many frames into the fight)
 				if (prac.phase == practice_state::FIGHT && test_record >= 0 && prac.frame - prac.phase_at == uint64_t(test_record)) { prac.dummy.rec.clear(); prac.recording = true; fprintf(stderr, "practice: recording\n"); }
 				if (prac.phase == practice_state::FIGHT && mode == 9) {
-					// (which way the dummy faces on screen: right as a round starts (or by x when first seen); the fighters'
-					// line (their places, +0x18 x and +0x20 z) turns with the camera, which keeps their sides, but a crossing
-					// (a throw, a jump over) turns it round in a frame: the sides swapped. As VF1's)
+					// (which side of the screen the dummy is on: the two fighters' places in the game's camera, as the picture
+					// was last set up (the board's fighters_in_view), the dummy's x against player 1's, each over its depth;
+					// kept while one stands nearly in front of the other (their x apart less than a fifth of their distance:
+					// no flicker). The game's own side bit (each record's +0 bit 1) follows a throw's switch but not a jump
+					// over; the old test (the fighters' line turned round in a frame) missed a throw's slow turn)
 					{
-						u32 r1 = 0, r2 = 0; memcpy(&r1, &ram[0x804], 4); memcpy(&r2, &ram[0x808], 4);
-						if (r1 >= 0x500000 && r2 >= 0x500000 && r1 - 0x500000 + 0x24 <= ram.size() && r2 - 0x500000 + 0x24 <= ram.size()) {
-							float a3[3], b3[3]; memcpy(a3, &ram[r1 - 0x500000 + 0x18], 12); memcpy(b3, &ram[r2 - 0x500000 + 0x18], 12);
-							const float sx = b3[0] - a3[0], sz = b3[2] - a3[2];
-							if (!prac.sep_known) prac.dummy_left = sx < 0;
-							else if (sx * prac.sep[0] + sz * prac.sep[1] < 0) { prac.dummy_left = !prac.dummy_left; fprintf(stderr, "practice: the fighters crossed: the dummy on the %s\n", prac.dummy_left ? "left" : "right"); }
-							if (sx * sx + sz * sz > 1e-6f) { prac.sep[0] = sx; prac.sep[1] = sz; prac.sep_known = true; }
+						float at[2][3];
+						if (m.fighters_in_view(at) && at[0][2] > 0 && at[1][2] > 0) {
+							const float dx = at[1][0] - at[0][0], dz = at[1][2] - at[0][2];
+							const float sx = at[1][0] / at[1][2] - at[0][0] / at[0][2];   // (on screen)
+							if (std::abs(dx) > 0.2f * std::sqrt(dx * dx + dz * dz) && (sx < 0) != prac.dummy_left) {
+								prac.dummy_left = sx < 0;
+								fprintf(stderr, "practice: the sides switched: the dummy on the %s\n", prac.dummy_left ? "left" : "right");
+							}
 						}
 					}
 					const bool right = prac.dummy_left;

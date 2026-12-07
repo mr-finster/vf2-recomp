@@ -225,6 +225,14 @@ public:
 	u8 m_ch_window = 0; u16 m_ch_center_sel = 0; int16_t m_ch_viewport[4] = {}, m_ch_center[2] = {};
 	void chamber_note_object(u32 oba, const float *m, raster_state *raster, float fx, float fy);
 	void chamber_finish(raster_state *raster);
+	// (Practice: which side of the screen each fighter is on: each side's fighter's models' places in the game's camera
+	// (the full-screen window's, as the list is set up: m_fc_fighters'), the middle one of each of x, y, z; m_side_ok
+	// for a list that had both. The board's fighters_on_screen)
+	bool m_side_watch = false, m_side_ok = false;
+	float m_side_at[2][3] = {};
+	std::vector<float> m_sw_at[2][3];
+	void side_note_object(u32 oba, const float *m, raster_state *raster);
+	void side_finish();
 	// (each side's random fighter's hair hue in 1/1000ths (-1 none: a cast fighter, Dural's head): its head's models' polygons
 	// that aren't skin, eyes or a mouth drawn in it, as VF1 Recomp's: hair, hoods, bands; m_build_parts' group 8 by side.
 	// At the select (m_portraits), a side's by where it's drawn: player 1's portrait the left)

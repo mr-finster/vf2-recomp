@@ -2421,6 +2421,7 @@ u32 *model2_video::geo_object_data(geo_state *geo, u32 opcode, u32 *input)
 			swapped = true;
 		}
 	}
+	if (m_side_watch) side_note_object(oba, geo->matrix, raster);
 	// the free camera (only in a list set up again for a picture, and only the full-screen window's objects): the
 	// object's matrix (blended) put through F, the light turned with it, and the near plane
 	poly_vertex light_kept = geo->light;
@@ -3095,6 +3096,28 @@ void model2_video::geo_run(u32 *buffer, u32 start, geo_state *geo, raster_state 
 		input = geo_process_command(geo, opcode, input, &end_code);
 	}
 	if (m_chamber) chamber_finish(raster);
+	if (m_side_watch) side_finish();
+}
+
+void model2_video::side_note_object(u32 oba, const float *m, raster_state *raster)
+{
+	if (raster->viewport[2] - raster->viewport[0] < 495 || std::abs(raster->viewport[3] - raster->viewport[1]) < 383) return;   // (another window's)
+	for (int pl = 0; pl < 2; pl++)
+		if (std::find(m_fc_fighters[pl].begin(), m_fc_fighters[pl].end(), oba) != m_fc_fighters[pl].end()) {
+			if (m[11] > 0) for (int r = 0; r < 3; r++) m_sw_at[pl][r].push_back(m[9 + r]);   // (in front of the camera: not one put out of the way)
+			return;
+		}
+}
+
+void model2_video::side_finish()
+{
+	m_side_ok = m_sw_at[0][0].size() >= 4 && m_sw_at[1][0].size() >= 4;
+	for (int pl = 0; pl < 2; pl++)
+		for (int r = 0; r < 3; r++) {
+			auto &v = m_sw_at[pl][r];
+			if (m_side_ok) { std::nth_element(v.begin(), v.begin() + std::ptrdiff_t(v.size() / 2), v.end()); m_side_at[pl][r] = v[v.size() / 2]; }
+			v.clear();
+		}
 }
 
 // Practice's test chamber (the picture only): the objects of the full-screen window noted as they're set up (their
