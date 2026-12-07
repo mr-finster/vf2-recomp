@@ -1271,14 +1271,23 @@ bool gpu_vdp2::setup(const frame_packet &p, int n, const mame_quirks &q, frame_d
 			return (f.R(0x020) & 0x10) && pr > 0 && pn > 0 && pn < pr;
 		};
 		// widescreen: HUD layers stay in the 4:3 middle: the ones named, or else any NBG fixed to the screen across (no
-		// horizontal scroll, fraction included, and no horizontal line scroll)
+		// horizontal scroll on any line, fraction and line scroll included: a line scroll table of zeros is fixed too,
+		// as VF Kids' PLAYER SELECT after a game over; vdp2_draw.cpp's fixed_across)
+		const line_scroll ls = L.enabled ? f.scrolls(L) : line_scroll{};
+		auto fixed_across = [&] {
+			if (L.scrollx != 0 || L.fracx != 0) return false;
+			if (!L.ls_x) return true;
+			for (const int64_t x : ls.x16)
+				if (x != 0) return false;
+			return true;
+		};
 		if (f.ml || f.mr)
-			L.hud = hud_layers >= 0 ? bool((hud_layers >> k) & 1) : (L.scrollx == 0 && L.fracx == 0 && !L.ls_x && !(k == 0 && (f.R(0x020) & 0x20)) && !behind_floor(k));
+			L.hud = hud_layers >= 0 ? bool((hud_layers >> k) & 1) : (fixed_across() && !(k == 0 && (f.R(0x020) & 0x20)) && !behind_floor(k));
 		F.layer[k] = to_gpu(L);
 		if (L.enabled)
 		{
 			F.layer[k].lines = int32_t(out.lines.size());
-			f.line_table(L, f.scrolls(L), out.lines);
+			f.line_table(L, ls, out.lines);
 		}
 	}
 	F.rbg1 = (f.R(0x020) & 0x20) ? 1 : 0;
