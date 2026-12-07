@@ -104,7 +104,7 @@ struct DummyInput {
 
 // Each hit's damage and a combo's total, read off a fighter's energy each frame before it's refilled. A hit carries
 // the combo on only while the fighter has been in a hit's stun, in the air or in a throw every frame since the one
-// before. Its record's +0x1a5, the game's state: 0 in a hit's stun (+0x1a4 3, 1, 5, 4), 0x40 knocked off its feet
+// before. Its record's +0x1a5, the game's state: 0 in a hit's stun (+0x1a4 3, 1, 5; then 4, its recovery, guardable), 0x40 knocked off its feet
 // (+0x1a4 bit 4 while in the air, bit 6 while thrown; neither once it's landed), 0x80 lying down, 0x88 getting up
 // from it, 8 crouching or getting up, 2 standing free, 16 moving or attacking, 32 guarding. Landed, down, free,
 // guarding or acting ends it: a hit on a fighter on the ground or getting up starts a new one. Kept too: the damage
@@ -116,8 +116,10 @@ struct Damage {
 	uint64_t at = 0;            // (the frame of the last hit)
 	bool any = false;
 	bool free = true;           // (the fighter's been out of a hit's stun or the air since the last hit: the next starts a combo)
-	// a state (+0x1a5, and +0x1a4 in bits 8-15) that keeps a combo going: in a hit's stun, in the air, in a throw
-	static bool helpless(int state) { return (state & 0xff) == 0 || ((state & 0xc0) == 0x40 && (state & 0x5000)); }
+	// a state (+0x1a5, and +0x1a4 in bits 8-15) that keeps a combo going: in a hit's stun, in the air, in a throw. The
+	// stun's last step, +0x1a4 4, is its recovery: a fighter holding Guard blocks a jab landing in it (from its first
+	// frame), so a hit then isn't a true combo; 3, 1, 5 before it can't be guarded
+	static bool helpless(int state) { return ((state & 0xff) == 0 && (state >> 8) != 4) || ((state & 0xc0) == 0x40 && (state & 0x5000)); }
 	// a frame's energy: a fall is a hit. state: the fighter's record's +0x1a5 | +0x1a4 << 8 (-1 not known: hits COMBO_GAP apart at most)
 	void frame(int energy, uint64_t now, int state = -1)
 	{
