@@ -2735,6 +2735,16 @@ u32 *model2_video::geo_matrix_write(geo_state *geo, u32 opcode, u32 *input)
 	/* read in the transformation matrix */
 	for (i = 0; i < 12; i++)
 		geo->matrix[i] = u2f(GEO_NEXT(input));
+	if (m_hb_watch && !m_hb_ok && !m_replay) {   // (Practice's hitboxes: the full-screen window's first matrix, the camera)
+		const raster_state *r = geo->raster;
+		if (r->viewport[2] - r->viewport[0] >= 495 && std::abs(r->viewport[3] - r->viewport[1]) >= 383) {
+			memcpy(m_hb_cam, geo->matrix, sizeof m_hb_cam);
+			m_hb_focus[0] = geo->focus.x; m_hb_focus[1] = geo->focus.y;
+			m_hb_origin[0] = float(m_crtc_xoffset + m_ext + r->center[r->center_sel][0]);
+			m_hb_origin[1] = float(384 - r->center[r->center_sel][1] + m_crtc_yoffset);
+			m_hb_ok = true;
+		}
+	}
 
 	return input;
 }

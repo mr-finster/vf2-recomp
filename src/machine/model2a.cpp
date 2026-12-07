@@ -410,6 +410,51 @@ bool model2a::fighter_energy(int p, int &energy, int &full) const
 	return true;
 }
 
+// Practice's hitboxes. VF2's hit test (0x23524, each frame of a fight): each fighter's 30 spheres are put in its record
+// at +0xd00 (0x2396c: x, y, z, radius as floats, 16 bytes each; the places the TGP's bones, the radii from the data ROM's
+// table at 0x20078a8), and the TGP tests the attacker's spheres against the other's (command 0x1d803b3b; its answers at
+// buffer RAM 0x91f880, a mask of the other's spheres for each), turned into a table of the parts that touched at
+// 0x510040 (0x238f8). The attacker's spheres (0x238a4): none unless the move's hit is live (+0x1a4 bit 8, its frame
+// +0x1aa at least +0x808, the move +0x820 not 41); then every sphere whose part (the program's byte 0x23284 + sphere)
+// is in the move's mask (the data ROM's word at 0x2007aca + 4 x move). The parts' table is in the bones' order: bone b's
+// sphere is the record's (byte 0x2394c + b)th. A hit (0x22404) is a touch on a part the
+// defender doesn't have out of reach (+0x6dc) that the move hasn't already hit
+void model2a::hitbox_snapshot()
+{
+	hitboxes h;
+	h.ok = m_video->m_hb_ok && m_rom.size() > 0x232a4;
+	memcpy(h.cam, m_video->m_hb_cam, sizeof h.cam);
+	memcpy(h.focus, m_video->m_hb_focus, sizeof h.focus);
+	memcpy(h.origin, m_video->m_hb_origin, sizeof h.origin);
+	h.width = width();
+	auto rd = [&](u32 a, int n) -> s64 {
+		if (a < 0x500000 || a - 0x500000 + n > m_workram.size()) return -1;
+		u32 v = 0; for (int k = 0; k < n; k++) v |= u32(m_workram[a - 0x500000 + k]) << (8 * k);
+		return s64(v);
+	};
+	for (int p = 0; p < 2 && h.ok; p++) {
+		const s64 rec = rd(p ? 0x500808 : 0x500804, 4);
+		if (rec < 0x500000 || rd(u32(rec) + 0xd00 + 30 * 16 - 4, 4) < 0) { h.ok = false; break; }
+		const u32 r = u32(rec);
+		u32 mask = 0;
+		const s64 state = rd(r + 0x1a4, 4), at = rd(r + 0x1aa, 2), from = rd(r + 0x808, 2), move = rd(r + 0x820, 1);
+		if ((state & 0x100) && at >= from && move != 41) {
+			const size_t o = 0x7aca + 4 * size_t(move);
+			if (o + 4 <= m_data.size()) memcpy(&mask, &m_data[o], 4);
+		}
+		for (int b = 0; b < 30; b++) {   // (the bones' order, the parts' table's; each one's sphere where 0x2396c put it)
+			const u8 i = m_rom[0x2394c + b], part = m_rom[0x23284 + b];
+			if (i >= 30) continue;
+			hitboxes::sphere &q = h.s[p][i];
+			memcpy(&q, &m_workram[r - 0x500000 + 0xd00 + 16 * i], 16);
+			q.attack = part < 32 && (mask >> part & 1);
+			if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) || !(q.r > 0 && q.r < 2)) q.r = 0;
+		}
+	}
+	std::lock_guard<std::mutex> lk(m_hitbox_mx);
+	m_hitbox = h;
+}
+
 void model2a::set_fighter_energy(int p, int energy)
 {
 	int e, full;
@@ -1333,7 +1378,11 @@ void model2a::timer_fired(int id)
 			m_video->m_side_watch = m_side_watch && game_mode() == 9;
 			if (!m_video->m_side_watch) m_video->m_side_ok = false;
 			if (m_video->m_chamber || m_video->m_side_watch) freecam_fighters();
+			const bool hb = m_hitbox_watch.load(std::memory_order_relaxed) && game_mode() == 9;
+			m_video->m_hb_watch = hb; m_video->m_hb_ok = false;
 			m_video->geo_parse();
+			if (hb) hitbox_snapshot();
+			else if (m_hitbox.ok) { std::lock_guard<std::mutex> lk(m_hitbox_mx); m_hitbox.ok = false; }
 		}
 		const u32 line = 1 << 0;
 		if (m_intena & line) {

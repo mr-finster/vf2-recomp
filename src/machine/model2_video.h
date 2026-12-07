@@ -233,6 +233,11 @@ public:
 	std::vector<float> m_sw_at[2][3];
 	void side_note_object(u32 oba, const float *m, raster_state *raster);
 	void side_finish();
+	// (Practice's hitboxes: the game's camera as the list is set up, the full-screen window's first matrix (the stage's,
+	// placed in the world as it is: the world to the camera), its focal lengths and where the camera's axis meets the
+	// picture (in the picture's pixels: x across from its left, y down from its top), for the board's hitboxes)
+	bool m_hb_watch = false, m_hb_ok = false;
+	float m_hb_cam[12] = {}, m_hb_focus[2] = {}, m_hb_origin[2] = {};
 	// (each side's random fighter's hair hue in 1/1000ths (-1 none: a cast fighter, Dural's head): its head's models' polygons
 	// that aren't skin, eyes or a mouth drawn in it, as VF1 Recomp's: hair, hoods, bands; m_build_parts' group 8 by side.
 	// At the select (m_portraits), a side's by where it's drawn: player 1's portrait the left)

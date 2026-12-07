@@ -33,6 +33,7 @@
 #include <map>
 #include <vector>
 #include <mutex>
+#include <cmath>
 
 class random_fighters;
 
@@ -266,6 +267,7 @@ public:
 	// Memory, as the i960 sees it (no side effects for RAM; devices are read as the CPU would).
 	u32 peek32(u32 a) { return read_dword(a); }
 	const std::vector<u8> &workram() const { return m_workram; }
+	const std::vector<u8> &bufferram() const { return m_bufferram; }
 	const segas24_tile &tiles() const { return m_tiles; }
 	// Online play's names under the energy bars (hud_names.h), in the 2D picture only, and their flags: "" none
 	// tags: each player's Rooms 2 room run of wins ("" none; "3 WINS"), over their bar where the game's CHAMPION is
@@ -348,6 +350,23 @@ public:
 	void set_side_watch(bool on) { m_side_watch = on; }
 	bool m_side_watch = false;
 	bool fighters_in_view(float (&at)[2][3]) const { if (!m_video->m_side_ok) return false; memcpy(at, m_video->m_side_at, sizeof at); return true; }
+	// Practice's hitboxes (the picture's, the board only read): each fighter's 30 collision spheres as the game has them
+	// when a fight's list is set up (its record's +0xd00: x, y, z, radius, the world's; put there each frame by 0x2396c
+	// from the bones' places the TGP worked out), which of them the move on hits with now (the attack's), and the
+	// game's camera of that list (model2_video's m_hb_*) to put them on the picture. See hitbox_snapshot
+	struct hitboxes {
+		bool ok = false;
+		float cam[12] = {}, focus[2] = {}, origin[2] = {};   // (the world to the camera, as model2_video's matrices; the projection)
+		struct sphere { float x, y, z, r; bool attack; };
+		sphere s[2][30] = {};
+		int width = 0;   // (the picture's width then, in arcade pixels)
+	};
+	void set_hitbox_watch(bool on) { m_hitbox_watch.store(on, std::memory_order_relaxed); }
+	hitboxes hitbox_frame() const { std::lock_guard<std::mutex> lk(m_hitbox_mx); return m_hitbox; }
+	std::atomic<bool> m_hitbox_watch{ false };
+	mutable std::mutex m_hitbox_mx;
+	hitboxes m_hitbox;
+	void hitbox_snapshot();
 	void set_practice_hud(bool on) { m_practice_hud.store(on, std::memory_order_relaxed); }
 	// The free camera (model2_video's freecam_*: the picture only, never the board's state): on, the 3D of a stage's
 	// scene (its backdrop up: a fight, the attract's) seen from it, the 2D of maps 0 and 1 (the HUD) not drawn and
