@@ -3937,7 +3937,7 @@ int main(int argc, char **argv)
 			[&] { return std::string(practice::FIGHTER_NAME[cfg.practice_fighter]); },
 			[&](int d) { cfg.practice_fighter = wrap(cfg.practice_fighter + d, practice::N_FIGHTERS); cfg_dirty = true; if (prac.phase != practice_state::OFF) prac.redo = true; } });
 		p.items.push_back({ tr::PR_STAGE, tr::PR_STAGE_HELP,
-			[&] { return cfg.practice_stage ? tr::fill(tr::PR_STAGE_N, { { "n", std::to_string(cfg.practice_stage) } }) : std::string(tr::FIGHTER_RANDOM); },
+			[&] { return cfg.practice_stage ? tr::fill(tr::PR_STAGE_OF, { { "fighter", practice::STAGE_FIGHTER[cfg.practice_stage - 1] } }) : std::string(tr::FIGHTER_RANDOM); },
 			[&](int d) { cfg.practice_stage = wrap(cfg.practice_stage + d, 12); cfg_dirty = true; if (prac.phase != practice_state::OFF) prac.redo = true; } });
 		{
 			static const tr::text PRING[] = { tr::C_RING_NORMAL, tr::C_RING_TINY, tr::C_RING_HUGE };
@@ -5221,9 +5221,9 @@ int main(int argc, char **argv)
 				auto &ram = const_cast<std::vector<u8> &>(m.workram());
 				if (prac.phase == practice_state::SELECT && cfg.practice_stage && (mode == 7 || mode == 8))   // (the stage asked for: the first select after Start, as online's random stage)
 					{ ram[0x64] = u8(cfg.practice_stage == 11 ? 11 : cfg.practice_stage - 1); if (!cpu) ram[0x5b] = ram[0x64]; }   // (CPU: 0x5b is the 1P run's count, its next opponent's: left as it is)
-				// (CPU: the computer's fighter, the Dummy's fighter's: its number in player 2's block (+1b0, +1b1 without the
+				// (CPU, or Dural (not on the select): the Dummy's fighter: its number in player 2's block (+1b0, +1b1 without the
 				// costume) at the VS screen, as the match loads it from there; the other costume if player 1 has it)
-				if (cpu && (mode == 8 || (mode == 9 && ram[0x31] == 0 && prac.phase != practice_state::FIGHT))) {
+				if ((cpu || practice::FIGHTER_ID[cfg.practice_fighter] == practice::DURAL) && (mode == 8 || (mode == 9 && ram[0x31] == 0 && prac.phase != practice_state::FIGHT))) {
 					u32 b1 = 0, b2 = 0; memcpy(&b1, &ram[0x804], 4); memcpy(&b2, &ram[0x808], 4);
 					if (b1 >= 0x500000 && b2 >= 0x500000 && b1 - 0x500000 + 0x200 < ram.size() && b2 - 0x500000 + 0x200 < ram.size()) {
 						const int id = practice::FIGHTER_ID[cfg.practice_fighter];
@@ -5294,9 +5294,9 @@ int main(int argc, char **argv)
 						if (!m.fighter_energy(p, e, full)) continue;
 						const int was = prac.dmg[p].hits;
 						const uint64_t at = prac.dmg[p].at;
-						int st = -1;   // (the fighter's stun: its record's +0x1a4)
+						int st = -1;   // (the fighter's state: its record's +0x1a5, see practice::Damage)
 						u32 r = 0; memcpy(&r, &ram[p ? 0x808 : 0x804], 4);
-						if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) st = ram[r - 0x500000 + 0x1a4] & (p && prac.ch_throw ? ~1 : ~0);
+						if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) st = ram[r - 0x500000 + 0x1a5];
 						prac.dmg[p].frame(e, prac.frame, st);
 						if (prac.dmg[p].at != at || prac.dmg[p].hits != was)
 							fprintf(stderr, "practice: a hit on player %d: %d (%d of %d left; %s)\n", p + 1, prac.dmg[p].hit, e, full, prac.dmg[p].text().c_str());

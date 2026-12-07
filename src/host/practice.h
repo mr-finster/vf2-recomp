@@ -15,11 +15,14 @@ namespace practice {
 constexpr uint8_t P = 0x01, K = 0x02, G = 0x04, DOWN = 0x10, UP = 0x20, RIGHT = 0x40, LEFT = 0x80;
 inline uint8_t mirror(uint8_t v) { return uint8_t((v & ~(RIGHT | LEFT)) | ((v & RIGHT) ? LEFT : 0) | ((v & LEFT) ? RIGHT : 0)); }   // (left and right swapped)
 
-// The dummy's fighter (Practice's setting 0-9): the select's ten, as the game numbers them (random_fighter.cpp's NAME;
-// Dural, 9, isn't on the select)
-constexpr int N_FIGHTERS = 10;
-constexpr int FIGHTER_ID[N_FIGHTERS] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 10 };
-constexpr const char *FIGHTER_NAME[N_FIGHTERS] = { "Akira", "Jacky", "Sarah", "Kage", "Lau", "Jeffry", "Pai", "Wolf", "Shun", "Lion" };
+// The dummy's fighter (Practice's setting 0-10): the select's ten, as the game numbers them (random_fighter.cpp's NAME),
+// then Dural (9: not on the select, put in player 2's record at the VS screen as the CPU's fighter is)
+constexpr int N_FIGHTERS = 11, DURAL = 9;
+constexpr int FIGHTER_ID[N_FIGHTERS] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, DURAL };
+constexpr const char *FIGHTER_NAME[N_FIGHTERS] = { "Akira", "Jacky", "Sarah", "Kage", "Lau", "Jeffry", "Pai", "Wolf", "Shun", "Lion", "Dural" };
+// Practice > Stage's 1-11 (work RAM 0x64 0-9, 11): whose stage each is, the arcade's order of opponents (1P, each fought
+// on its own stage: 0x64 0 Lau, 1 Sarah, ... 9 Akira; Dural's 11, as 10 in the arcade's run)
+constexpr const char *STAGE_FIGHTER[11] = { "Lau", "Sarah", "Shun", "Pai", "Lion", "Jeffry", "Kage", "Jacky", "Wolf", "Akira", "Dural" };
 
 // The dummy: what player 2 does. Guard is VF's own button: standing it guards highs and mids, crouching (Down) lows
 enum Dummy { STAND, CROUCH, GUARD, GUARD_CROUCH, GUARD_RANDOM, CPU, COUNTER, PLAYBACK, N_DUMMY };   // (COUNTER: guards, then counters; PLAYBACK: a recording, on a loop)
@@ -99,31 +102,32 @@ struct DummyInput {
 	}
 };
 
-// Each hit's damage and a combo's total, read off a fighter's energy each frame before it's refilled. Hits on one
-// fighter less than COMBO_GAP frames apart are one combo. Kept too: the damage taken since practice started, and the
-// best combo's
+// Each hit's damage and a combo's total, read off a fighter's energy each frame before it's refilled. A hit carries
+// the combo on only while the fighter hasn't been able to act since the one before: its record's +0x1a5, the game's
+// state (2 standing free, 8 crouching or getting up, 16 moving or attacking, 32 guarding; 0 in a hit's stun (+0x1a4 3,
+// 1, 5, 4), 0x40 launched, juggled or thrown, 0x80 lying down, 0x88 starting to get up). Free once that's none of the
+// last three: got up, or out of the stun and able to guard or act. Kept too: the damage taken since practice
+// started, and the best combo's
 struct Damage {
-	static constexpr int COMBO_GAP = 24, COMBO_MAX_GAP = 120, SHOW = 150;   // (frames: 0.4 s between a combo's hits (a jab every 0.5 s is two hits, not a combo); shown 2.5 s after the last)
+	static constexpr int COMBO_GAP = 24, SHOW = 150;   // (frames: a combo's hits apart at most when the state isn't known; shown 2.5 s after the last)
 	int last = -1;              // (the energy last frame; -1 not known yet)
 	int hit = 0, hits = 0, total = 0, all = 0, best = 0;
 	uint64_t at = 0;            // (the frame of the last hit)
 	bool any = false;
-	// a frame's energy: a fall is a hit
-	int free_for = 0;           // (frames the fighter's been free (its stun 0) since the last hit)
-	// a frame's energy: a fall is a hit. stun: the fighter's stun byte (-1 not known); a hit before it's been free again
-	// (launched, juggled, knocked down) carries the combo on, however long since the last
-	void frame(int energy, uint64_t now, int stun = -1)
+	bool free = true;           // (the fighter's been able to act since the last hit)
+	// the hit's state: still in a hit's stun, in the air or down (not getting up)
+	static bool helpless(int state) { return state == 0 || (state & 0x40) || ((state & 0x80) && !(state & 0x08)); }
+	// a frame's energy: a fall is a hit. state: the fighter's record's +0x1a5 (-1 not known: hits COMBO_GAP apart at most)
+	void frame(int energy, uint64_t now, int state = -1)
 	{
-		if (stun == 0) free_for++;
 		if (last >= 0 && energy < last) {
 			const int d = last - energy;
-			const bool on = now - at <= uint64_t(COMBO_GAP) || (stun >= 0 && free_for < 3 && now - at <= uint64_t(COMBO_MAX_GAP));   // (not free since, but a 2 s gap at most: a stun byte that never clears doesn't make one combo of everything)
-			free_for = 0;
+			const bool on = state >= 0 ? !free : now - at <= uint64_t(COMBO_GAP);   // (free: as the frame before had it)
 			if (any && on) { hits++; total += d; }
 			else { hits = 1; total = d; }
-			hit = d; at = now; any = true; all += d;
+			hit = d; at = now; any = true; all += d; free = false;
 			if (total > best) best = total;
-		}
+		} else if (state >= 0 && !helpless(state)) free = true;
 		last = energy;
 	}
 	void refilled(int energy) { last = energy; }   // (Infinite energy put it back: not a hit)

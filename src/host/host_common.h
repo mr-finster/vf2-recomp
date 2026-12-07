@@ -348,12 +348,12 @@ struct settings
 	int practice_dummy = 2;         // Practice: the dummy (practice::Dummy: 0 stand, 1 crouch, 2 guard, 3 guard crouching, 4 guard at random, 5 the CPU, 6 guard then counter)
 	int practice_ring = 0;          // Practice: the ring (0 the game's, 1 tiny, 2 huge), as Cheats' Ring
 	int practice_counter = 18;      // Practice: Guard, then counter's move (practice::COUNTERS: 18 d+P)
-	int practice_fighter = 0;       // Practice: the dummy's fighter, the select's column 0-9
+	int practice_fighter = 0;       // Practice: the dummy's fighter, practice::FIGHTER_ID's 0-10 (10 Dural)
 	int practice_inputs = 2;        // Practice: the input display: 0 off, 1 player 1, 2 both
 	bool practice_damage = true;    // Practice: each hit's damage shown
 	bool practice_counter_hit = false;   // Practice: every hit on the dummy a counter hit (its record's +0x1a4 bits 8 and 0 set each frame), throws too
 	bool practice_chamber = false;  // Practice: the test chamber (a flat grey floor, no scenery; the stage's sky and music)
-	int practice_stage = 0;         // Practice: the stage, 0 the game's pick, 1-10 stages 0-9, 11 Dural's (work RAM 0x64: 11)
+	int practice_stage = 0;         // Practice: the stage, 0 the game's pick, 1-10 stages 0-9, 11 Dural's (work RAM 0x64: 11; whose: practice::STAGE_FIGHTER)
 	bool debug_mode = false;        // Arcade settings: Debug mode, the arcade's own (model2a::set_debug_mode), offline only
 	// settings.ini's version: 2 from v0.1.2 (none before), 3 from the GPU's failures forgotten once
 	// (v0.1.15) or the phone's fullscreen, 4 from Rounds to win (vs player) 3 (v0.1.17), 5 the same
@@ -548,7 +548,7 @@ struct settings
 		if (practice_dummy == 5) practice_dummy = 2;   // (CPU, no longer offered: Guard)
 		num("practice_counter", practice_counter, 0, 53);
 		num("practice_ring", practice_ring, 0, 2);
-		num("practice_fighter", practice_fighter, 0, 9);
+		num("practice_fighter", practice_fighter, 0, 10);
 		num("practice_inputs", practice_inputs, 0, 2);
 		flag("practice_damage", practice_damage);
 		flag("practice_counter_hit", practice_counter_hit);
