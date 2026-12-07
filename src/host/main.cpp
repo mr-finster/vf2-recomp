@@ -3981,16 +3981,15 @@ int main(int argc, char **argv)
 			return p;
 		}
 		p.items.push_back({ tr::M_RESUME, tr::M_RESUME_HELP, {}, {}, [&] { menu.close(); } });
-		if (prac.phase != practice_state::OFF) p.items.push_back({ tr::PR_STOP, tr::PR_STOP_HELP, {}, {}, [&] { practice_stop(); } });
 		p.items.push_back({ tr::P_DISPLAY, tr::M_DISPLAY_HELP, {}, {}, [&] { menu.push(display_page()); } });
 		p.items.push_back({ tr::P_SOUND, tr::M_SOUND_HELP, {}, {}, [&] { menu.push(sound_page()); } });
 		p.items.push_back({ tr::P_GAME, tr::M_GAME_HELP, {}, {}, [&] { menu.push(game_page()); } });
-		p.items.push_back({ tr::M_ARCADE, tr::M_ARCADE_HELP, {}, {}, [&] { menu.push(arcade_page()); } });
 		p.items.push_back({ tr::P_PRACTICE, tr::M_PRACTICE_HELP, {}, {}, [&] { menu.push(practice_page()); } });
 		online_at = int(p.items.size());
 		p.items.push_back({ tr::P_ONLINE, tr::M_ONLINE_HELP, {}, {}, [&] { menu.push(online_page()); } });
 		p.items.push_back({ tr::P_CONTROLS, tr::M_CONTROLS_HELP, {}, {}, [&] { menu.push(controls_page()); } });
 		p.items.push_back({ tr::P_CHEATS, tr::M_CHEATS_HELP, {}, {}, [&] { menu.push(cheats_page()); } });
+		p.items.push_back({ tr::M_ARCADE, tr::M_ARCADE_HELP, {}, {}, [&] { menu.push(arcade_page()); } });   // (VF2's own, after the pages all three games have: Display, Sound, Game, Practice, Online, Controls, Cheats)
 		if (update_out()) {   // (Version X is out: Get it opens the release's page; selected the first time it's seen)
 			const std::string url = cfg.update_url;
 			p.items.push_back({ tr::fill(tr::UPD_OUT, { { "v", update_check::shown(cfg.update_tag) } }), tr::UPD_OUT_HELP, [] { return std::string(tr::UPD_GET); }, {},
@@ -4058,7 +4057,14 @@ int main(int argc, char **argv)
 		touch.release();
 		finish_async(false);
 		menu.set_title(menu_title());
-		if (menu.ready() && !menu.is_open()) menu.open(main_page());
+		if (menu.ready() && !menu.is_open()) {
+			menu_page root = main_page();
+			int prac_row = -1;   // (practice on: straight to its page, the main page under it (Back))
+			if (prac.phase != practice_state::OFF && !online.playing() && !g_match_board)
+				for (size_t i = 0; i < root.items.size(); i++) if (root.items[i].label == tr::P_PRACTICE.c_str()) prac_row = int(i);
+			menu.open(std::move(root));
+			if (prac_row >= 0) { menu.select_row(prac_row); menu.push(practice_page()); }
+		}
 		sync_menu_sound();
 	};
 	pad_state pstate[2];
