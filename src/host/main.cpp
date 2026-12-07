@@ -3866,8 +3866,8 @@ int main(int argc, char **argv)
 		bool picked = false;
 		std::vector<uint8_t> start_state;   // (the machine as the fight began: a ring out goes back to it)
 		int music = -1;               // (the stage's music as the fight began, the sound board's number)
-		bool ch_set = false;          // (Counter hit: the dummy's counter bit set by us last frame)
-		bool ch_throw = false;        // (Counter hit: the dummy's bit 0 set by us for a throw pressed)
+		int ch_prev = -1;             // (Counter hit: the dummy's state (its record's +0x1a5) last frame)
+		int ch_grab = 0;              // (Counter hit: the dummy grabbed by a throw (its state 0x48): 1 free when grabbed, 2 not; 0 none)
 		uint64_t out_at = 0;          // (the frame the round ended, a ring out; 0 none)
 		bool was_recording = false;
 		bool dummy_left = false;   // (the dummy on the left of the screen, facing right: the sides switched)
@@ -5280,7 +5280,7 @@ int main(int argc, char **argv)
 						bool hurt = false;
 						u32 rec = 0; memcpy(&rec, &ram[0x808], 4);   // (the dummy's record: its stun at +0x1a4)
 						if (rec >= 0x500000 && rec - 0x500000 + 0x228 <= ram.size())
-							stun = ram[rec - 0x500000 + 0x1a4] & (prac.ch_throw ? ~1 : ~0);   // (Counter hit's throw bit 0, ours, left out; not the game's own: its guard stuns are 3, 1, 5)
+							stun = ram[rec - 0x500000 + 0x1a4];   // (its guard stuns are 3, 1, 5, 4, 2)
 						if (m.fighter_energy(1, e, full)) hurt = prac.dmg[1].last >= 0 && e < prac.dmg[1].last;
 						prac.dummy.counter = cfg.practice_counter;
 						live[2] = prac.dummy.next(stun, hurt, right);
@@ -5297,6 +5297,23 @@ int main(int argc, char **argv)
 						int st = -1;   // (the fighter's state: its record's +0x1a5, +0x1a4 over it; see practice::Damage)
 						u32 r = 0; memcpy(&r, &ram[p ? 0x808 : 0x804], 4);
 						if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) st = ram[r - 0x500000 + 0x1a5] | ram[r - 0x500000 + 0x1a4] << 8;
+						// Counter hit: the first hit on the dummy while it's free (a combo's first, or a throw's first damage when it
+						// was free as it was grabbed) made a counter hit's, as the game's own (a strike x1.5, a throw x1.25, 0x22a28
+						// and 0x14598), by taking the extra off its energy; not when it was in an attack of its own (its state's bit 0,
+						// last frame: the game's counter already). Not by setting the dummy's +0x1a4 bits 8 and 0 (the game's
+						// "attacking") as before: with them on, the dummy's last attack hit player 1 again, unseen, as player 1 struck
+						if (p == 1 && st >= 0 && cfg.practice_counter_hit) {
+							if ((st & 0xff) == 0x48 && !prac.ch_grab) prac.ch_grab = prac.dmg[1].free && !(prac.ch_prev & 1) ? 1 : 2;
+							if (prac.dmg[1].last >= 0 && e < prac.dmg[1].last) {
+								const int d = prac.dmg[1].last - e;
+								const bool counter = prac.ch_grab ? prac.ch_grab == 1 : prac.dmg[1].free && prac.ch_prev >= 0 && !(prac.ch_prev & 1);
+								const int extra = counter ? (prac.ch_grab ? d / 4 : d / 2) : 0;
+								if (extra) { e = std::max(0, e - extra); m.set_fighter_energy(1, e); }
+								if (prac.ch_grab) prac.ch_grab = 2;   // (a throw's later damage: plain)
+							}
+							if (!practice::Damage::helpless(st)) prac.ch_grab = 0;
+							prac.ch_prev = st;
+						}
 						prac.dmg[p].frame(e, prac.frame, st);
 						if (prac.dmg[p].at != at || prac.dmg[p].hits != was)
 							fprintf(stderr, "practice: a hit on player %d: %d (%d of %d left; %s)\n", p + 1, prac.dmg[p].hit, e, full, prac.dmg[p].text().c_str());
@@ -5323,24 +5340,6 @@ int main(int argc, char **argv)
 				// (the energy bars show the damage: a fighter's refilled once not hit for SHOW frames, or at once when low,
 				// under a third, so no hit or combo ever knocks them out. The ring: Practice's Ring size)
 				m.fight_cheats(0, false, true, cfg.practice_ring, cfg.jacky_bird);
-				// Counter hit: the dummy's record's +0x1a4 word, bit 8 (the game's "counter": a strike's damage x1.5, at 0x22a28)
-				// and bit 0 (a throw's x1.25, at 0x14598), set for the next frame as if it were starting a move of its own
-				if (cfg.practice_counter_hit && prac.phase == practice_state::FIGHT && mode == 9) {
-					u32 r = 0; memcpy(&r, &ram[0x808], 4);
-					if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) {
-						// (only while player 1's attack is out (its own +0x1a4 bit 0: 0x123 starting, 0x121 able to hit) and the dummy's
-						// free: held on all the time, the game took the dummy as forever attacking (player 1's crouch walked, pounces
-						// failed). Bit 0, a throw's x1.25: held on, it hurt the dummy with nothing landing; only while player 1 attacks it doesn't)
-						u32 r1 = 0; memcpy(&r1, &ram[0x804], 4);
-						const bool p1_attacking = r1 >= 0x500000 && r1 - 0x500000 + 0x1a8 <= ram.size() && (ram[r1 - 0x500000 + 0x1a4] & 0x01);
-						u8 &w0 = ram[r - 0x500000 + 0x1a4], &w1 = ram[r - 0x500000 + 0x1a5];
-						const uint8_t in1 = uint8_t(~m.m_in1);   // (a throw pressed now, G with P or K: bit 0 for the frame it's read, a throw's x1.25 taken as the grab starts)
-						const bool throwing = (in1 & practice::G) && (in1 & (practice::P | practice::K));
-						if ((p1_attacking || throwing) && (w0 & 0xfe) == 0) { w1 |= 0x01; if (throwing && !(w0 & 0x01)) { w0 |= 0x01; prac.ch_throw = true; } prac.ch_set = true; }
-						else if (prac.ch_set) { if (!(w0 & 0x01) || prac.ch_throw) w1 &= u8(~0x01); prac.ch_set = false; }   // (ours taken off again, not the dummy's own attack's)
-						if (prac.ch_throw && !throwing) { if ((w0 & 0xfe) == 0) w0 &= u8(~0x01); prac.ch_throw = false; }
-					}
-				}
 				for (int p = 0; p < 2; p++) {
 					int e, full;
 					if (!m.fighter_energy(p, e, full)) continue;
