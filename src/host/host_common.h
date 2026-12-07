@@ -342,6 +342,7 @@ struct settings
 	int infinite_energy = 0;        // bit 0 player 1, bit 1 player 2
 	bool one_hit_ko = false, no_time_limit = false;
 	int ring_cheat = 0;             // 0 the game's (Arcade settings' Ring size), 1 tiny (650), 2 huge (5000: no ring outs)
+	int kids_ring_cheat = 0;        // VF Kids' own, as ring_cheat (not shared: VF2's Tiny gave Kids a ring out on every knockdown, #45)
 	int jacky_bird = 0;             // Jacky's stage's bird: 0 the arcade's code (both players), 1 one player's, 2 always
 	bool debug_mode = false;        // Arcade settings: Debug mode, the arcade's own (model2a::set_debug_mode), offline only
 	// settings.ini's version: 2 from v0.1.2 (none before), 3 from the GPU's failures forgotten once
@@ -530,6 +531,7 @@ struct settings
 		flag("one_hit_ko", one_hit_ko);
 		flag("no_time_limit", no_time_limit);
 		num("ring_cheat", ring_cheat, 0, 2);
+		num("kids_ring_cheat", kids_ring_cheat, 0, 2);
 		num("jacky_bird", jacky_bird, 0, 2);
 		flag("debug_mode", debug_mode);
 		num("stage_select", stage, -1, vf2net::STAGES);
@@ -642,6 +644,7 @@ struct settings
 		if (one_hit_ko) fprintf(f, "one_hit_ko = 1\n");
 		if (no_time_limit) fprintf(f, "no_time_limit = 1\n");
 		if (ring_cheat) fprintf(f, "ring_cheat = %d\n", ring_cheat);
+		if (kids_ring_cheat) fprintf(f, "kids_ring_cheat = %d\n", kids_ring_cheat);
 		if (jacky_bird) fprintf(f, "jacky_bird = %d\n", jacky_bird);
 		if (debug_mode) fprintf(f, "debug_mode = 1\n");
 		if (stage >= 0) fprintf(f, "stage_select = %d\n", stage);
