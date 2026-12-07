@@ -352,7 +352,6 @@ struct settings
 	int practice_inputs = 2;        // Practice: the input display: 0 off, 1 player 1, 2 both
 	bool practice_damage = true;    // Practice: each hit's damage shown
 	bool practice_counter_hit = false;   // Practice: every hit on the dummy a counter hit (a combo's first: strikes x1.5, throws x1.25, as the game's), by the host
-	bool practice_chamber = false;  // Practice: the test chamber (a flat grey floor, no scenery; the stage's sky and music)
 	int practice_stage = 0;         // Practice: the stage, 0 the game's pick, 1-10 stages 0-9, 11 Dural's (work RAM 0x64: 11; whose: practice::STAGE_FIGHTER)
 	bool debug_mode = false;        // Arcade settings: Debug mode, the arcade's own (model2a::set_debug_mode), offline only
 	// settings.ini's version: 2 from v0.1.2 (none before), 3 from the GPU's failures forgotten once
@@ -553,7 +552,6 @@ struct settings
 		flag("practice_damage", practice_damage);
 		flag("practice_counter_hit", practice_counter_hit);
 		num("practice_stage", practice_stage, 0, 11);
-		flag("practice_chamber", practice_chamber);
 		flag("debug_mode", debug_mode);
 		num("stage_select", stage, -1, vf2net::STAGES);
 		if (stage == 0) stage = -1;   // (the versus order's first: the game's own)
@@ -668,7 +666,7 @@ struct settings
 		if (kids_ring_cheat) fprintf(f, "kids_ring_cheat = %d\n", kids_ring_cheat);
 		if (jacky_bird) fprintf(f, "jacky_bird = %d\n", jacky_bird);
 		if (kage_mask) fprintf(f, "kage_mask = 1\n");
-		fprintf(f, "practice_dummy = %d\npractice_fighter = %d\npractice_inputs = %d\npractice_damage = %d\npractice_stage = %d\npractice_chamber = %d\npractice_counter = %d\npractice_ring = %d\npractice_counter_hit = %d\n", practice_dummy, practice_fighter, practice_inputs, int(practice_damage), practice_stage, int(practice_chamber), practice_counter, practice_ring, int(practice_counter_hit));
+		fprintf(f, "practice_dummy = %d\npractice_fighter = %d\npractice_inputs = %d\npractice_damage = %d\npractice_stage = %d\npractice_counter = %d\npractice_ring = %d\npractice_counter_hit = %d\n", practice_dummy == 7 ? 2 : practice_dummy, practice_fighter, practice_inputs, int(practice_damage), practice_stage, practice_counter, practice_ring, int(practice_counter_hit));
 		if (debug_mode) fprintf(f, "debug_mode = 1\n");
 		if (stage >= 0) fprintf(f, "stage_select = %d\n", stage);
 		fprintf(f, "crt_colours = %d\nbrightness = %d\ngamma = %d\n", crt_colours, brightness, gamma);

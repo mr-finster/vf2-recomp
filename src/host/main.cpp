@@ -3822,6 +3822,7 @@ int main(int argc, char **argv)
 		paused = false;
 		shown_pic.reset();
 		g_test_frames = 0;
+		if (practice_restarted) practice_restarted();   // (a match ends Practice: its board switches off)
 	};
 	online.adapter.sound_out = [&](const std::vector<uint8_t> &b) { msound.put(b); };
 	// (a watcher's: its sound board started as its first frame runs, not at its first picture, so the frames it catches
@@ -3878,11 +3879,12 @@ int main(int argc, char **argv)
 	auto practice_hide = [&] { for (int p = 0; p < 2; p++) menu.set_practice(p, "", ""); };
 	practice_restarted = [&] {
 		if (prac.phase == practice_state::OFF) return;
-		fprintf(stderr, "practice: off (the game restarted)\n");
+		fprintf(stderr, "practice: off\n");
 		prac = practice_state();
 		practice_hide();
 		m.set_practice_hud(false);
 		m.set_test_chamber(false);
+		m.set_side_watch(false);
 	};
 	auto practice_stop = [&] {
 		if (prac.phase == practice_state::OFF) return;
@@ -3890,6 +3892,7 @@ int main(int argc, char **argv)
 		practice_hide();
 		m.set_practice_hud(false);
 		m.set_test_chamber(false);
+		m.set_side_watch(false);
 		reset_game();
 	};
 	std::function<menu_page()> practice_page;
@@ -3956,7 +3959,6 @@ int main(int argc, char **argv)
 		p.items.push_back(back_item());
 		return p;
 	};
-	if (getenv("VF2_CHAMBER")) cfg.practice_chamber = true;   // (tests: Practice's test chamber)
 	if (const char *tp = getenv("VF2_TEST_PRACTICE")) {   // (tests: practice from the start: "dummy,fighter")
 		int d = 2, f = 0;
 		sscanf(tp, "%d,%d", &d, &f);
@@ -4925,6 +4927,7 @@ int main(int argc, char **argv)
 			if (menu.is_open()) practice_hide();
 			else if (prac.redo || prac.redo_cpu) {
 				const auto rec = prac.dummy.rec;
+				if (prac.recording && !rec.empty()) cfg.practice_dummy = practice::PLAYBACK;   // (a recording cut off: played back, as one stopped)
 				reset_game();
 				prac = practice_state();
 				prac.phase = practice_state::STARTING;
@@ -5204,7 +5207,7 @@ int main(int argc, char **argv)
 			m.m_sw = ports[input_script::SW];
 			// Cheats > Fight switches, into the game's RAM for the next frame: offline only (this loop isn't a match's,
 			// and never on a match's board, as Debug mode)
-			if (prac.phase != practice_state::OFF && (g_match_board || online.playing())) { prac = practice_state(); practice_hide(); }
+			if (prac.phase != practice_state::OFF && (g_match_board || online.playing())) practice_restarted();
 			m.set_side_watch(prac.phase == practice_state::FIGHT);   // (Practice: the fighters' sides on screen, the picture's)
 			if (prac.phase != practice_state::OFF) {   // Practice: its way into the fight, the dummy, the damage read before the refill
 				prac.frame++;
@@ -5314,7 +5317,7 @@ int main(int argc, char **argv)
 								const int d = prac.dmg[1].last - e;
 								const bool counter = prac.ch_grab ? prac.ch_grab == 1 : prac.dmg[1].free && prac.ch_prev >= 0 && !(prac.ch_prev & 1);
 								const int extra = counter ? (prac.ch_grab ? d / 4 : d / 2) : 0;
-								if (extra) { e = std::max(0, e - extra); m.set_fighter_energy(1, e); }
+								if (extra) { e = std::max(1, e - extra); m.set_fighter_energy(1, e); }
 								if (prac.ch_grab) prac.ch_grab = 2;   // (a throw's later damage: plain)
 							}
 							if (!practice::Damage::helpless(st)) prac.ch_grab = 0;
@@ -5344,12 +5347,12 @@ int main(int argc, char **argv)
 				if (cfg.practice_ring == 2 && prac.phase == practice_state::FIGHT && mode == 9) memset(&ram[0xa024], 0, 4);   // (Huge, the plain floor: Shun's raft (0xa024, the rocking's count, only moved on his stage) held level)
 				m.set_test_chamber(cfg.practice_ring == 2);   // (the stages as they are, the ring's edge seen; Huge, wider than the scenery: the sky over a plain floor)
 				// (the energy bars show the damage: a fighter's refilled once not hit for SHOW frames, or at once when low,
-				// under a third, so no hit or combo ever knocks them out. The ring: Practice's Ring size)
-				m.fight_cheats(0, false, true, cfg.practice_ring, cfg.jacky_bird);
+				// under two thirds (more than any one hit, a counter hit's too), so no hit or combo ever knocks them out. The ring: Practice's Ring size)
+				m.fight_cheats(0, false, true, cfg.practice_ring == 2 ? 3 : cfg.practice_ring, cfg.jacky_bird);   // (Huge: Practice's own, endless)
 				for (int p = 0; p < 2; p++) {
 					int e, full;
 					if (!m.fighter_energy(p, e, full)) continue;
-					if (e < full && (e * 3 < full || !prac.dmg[p].shown(prac.frame))) { m.set_fighter_energy(p, full); e = full; }
+					if (e < full && (e * 3 < full * 2 || !prac.dmg[p].shown(prac.frame))) { m.set_fighter_energy(p, full); e = full; }
 					prac.dmg[p].refilled(e);
 				}
 				const bool fight = prac.phase == practice_state::FIGHT && mode == 9;

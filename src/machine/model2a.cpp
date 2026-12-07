@@ -458,10 +458,10 @@ void model2a::fight_cheats(int infinite, bool one_hit, bool no_time, int ring, i
 	}
 	// The ring: its half width each frame of a fight (a replay's too: its record holds the width it was played on). The
 	// game sets it only as a match starts, so the width it set is kept (any not a cheat's), and Normal again puts it back
-	static const float HALF[2] = { 3.25f, 1000.0f };   // (Tiny 650: half the smallest ring, 1300; Huge: no ring out ever, the floor is endless in the chamber)
+	static const float HALF[3] = { 3.25f, 25.0f, 1000.0f };   // (Tiny 650: half the smallest ring, 1300; Huge 5000: far past the stage's floor; Practice's Huge: no ring out ever, the floor is endless in the chamber)
 	u8 *width = at(0x50a00c, 4);
-	const bool cheat_width = !memcmp(width, &HALF[0], 4) || !memcmp(width, &HALF[1], 4);
-	if (ring == 1 || ring == 2) {
+	const bool cheat_width = !memcmp(width, &HALF[0], 4) || !memcmp(width, &HALF[1], 4) || !memcmp(width, &HALF[2], 4);
+	if (ring >= 1 && ring <= 3) {
 		if (!cheat_width) { memcpy(&m_ring_own, width, 4); m_ring_own_kept = true; }
 		memcpy(width, &HALF[ring - 1], 4);
 	} else if (cheat_width && m_ring_own_kept)
