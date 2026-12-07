@@ -5268,7 +5268,7 @@ int main(int argc, char **argv)
 						bool hurt = false;
 						u32 rec = 0; memcpy(&rec, &ram[0x808], 4);   // (the dummy's record: its stun at +0x1a4)
 						if (rec >= 0x500000 && rec - 0x500000 + 0x228 <= ram.size())
-							stun = ram[rec - 0x500000 + 0x1a4] & (cfg.practice_counter_hit ? ~1 : ~0);   // (Counter hit's bit 0 left out)
+							stun = ram[rec - 0x500000 + 0x1a4] & (prac.ch_throw ? ~1 : ~0);   // (Counter hit's throw bit 0, ours, left out; not the game's own: its guard stuns are 3, 1, 5)
 						if (m.fighter_energy(1, e, full)) hurt = prac.dmg[1].last >= 0 && e < prac.dmg[1].last;
 						prac.dummy.counter = cfg.practice_counter;
 						live[2] = prac.dummy.next(stun, hurt, right);
@@ -5284,7 +5284,7 @@ int main(int argc, char **argv)
 						const uint64_t at = prac.dmg[p].at;
 						int st = -1;   // (the fighter's stun: its record's +0x1a4)
 						u32 r = 0; memcpy(&r, &ram[p ? 0x808 : 0x804], 4);
-						if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) st = ram[r - 0x500000 + 0x1a4] & (p && cfg.practice_counter_hit ? ~1 : ~0);
+						if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) st = ram[r - 0x500000 + 0x1a4] & (p && prac.ch_throw ? ~1 : ~0);
 						prac.dmg[p].frame(e, prac.frame, st);
 						if (prac.dmg[p].at != at || prac.dmg[p].hits != was)
 							fprintf(stderr, "practice: a hit on player %d: %d (%d of %d left; %s)\n", p + 1, prac.dmg[p].hit, e, full, prac.dmg[p].text().c_str());
