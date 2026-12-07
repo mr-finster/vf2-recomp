@@ -103,21 +103,22 @@ struct DummyInput {
 };
 
 // Each hit's damage and a combo's total, read off a fighter's energy each frame before it's refilled. A hit carries
-// the combo on only while the fighter hasn't been able to act since the one before: its record's +0x1a5, the game's
-// state (2 standing free, 8 crouching or getting up, 16 moving or attacking, 32 guarding; 0 in a hit's stun (+0x1a4 3,
-// 1, 5, 4), 0x40 launched, juggled or thrown, 0x80 lying down, 0x88 starting to get up). Free once that's none of the
-// last three: got up, or out of the stun and able to guard or act. Kept too: the damage taken since practice
-// started, and the best combo's
+// the combo on only while the fighter has been in a hit's stun, in the air or in a throw every frame since the one
+// before. Its record's +0x1a5, the game's state: 0 in a hit's stun (+0x1a4 3, 1, 5, 4), 0x40 knocked off its feet
+// (+0x1a4 bit 4 while in the air, bit 6 while thrown; neither once it's landed), 0x80 lying down, 0x88 getting up
+// from it, 8 crouching or getting up, 2 standing free, 16 moving or attacking, 32 guarding. Landed, down, free,
+// guarding or acting ends it: a hit on a fighter on the ground or getting up starts a new one. Kept too: the damage
+// taken since practice started, and the best combo's
 struct Damage {
 	static constexpr int COMBO_GAP = 24, SHOW = 150;   // (frames: a combo's hits apart at most when the state isn't known; shown 2.5 s after the last)
 	int last = -1;              // (the energy last frame; -1 not known yet)
 	int hit = 0, hits = 0, total = 0, all = 0, best = 0;
 	uint64_t at = 0;            // (the frame of the last hit)
 	bool any = false;
-	bool free = true;           // (the fighter's been able to act since the last hit)
-	// the hit's state: still in a hit's stun, in the air or down (not getting up)
-	static bool helpless(int state) { return state == 0 || (state & 0x40) || ((state & 0x80) && !(state & 0x08)); }
-	// a frame's energy: a fall is a hit. state: the fighter's record's +0x1a5 (-1 not known: hits COMBO_GAP apart at most)
+	bool free = true;           // (the fighter's been out of a hit's stun or the air since the last hit: the next starts a combo)
+	// a state (+0x1a5, and +0x1a4 in bits 8-15) that keeps a combo going: in a hit's stun, in the air, in a throw
+	static bool helpless(int state) { return (state & 0xff) == 0 || ((state & 0xc0) == 0x40 && (state & 0x5000)); }
+	// a frame's energy: a fall is a hit. state: the fighter's record's +0x1a5 | +0x1a4 << 8 (-1 not known: hits COMBO_GAP apart at most)
 	void frame(int energy, uint64_t now, int state = -1)
 	{
 		if (last >= 0 && energy < last) {

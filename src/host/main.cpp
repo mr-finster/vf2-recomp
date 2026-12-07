@@ -5294,9 +5294,9 @@ int main(int argc, char **argv)
 						if (!m.fighter_energy(p, e, full)) continue;
 						const int was = prac.dmg[p].hits;
 						const uint64_t at = prac.dmg[p].at;
-						int st = -1;   // (the fighter's state: its record's +0x1a5, see practice::Damage)
+						int st = -1;   // (the fighter's state: its record's +0x1a5, +0x1a4 over it; see practice::Damage)
 						u32 r = 0; memcpy(&r, &ram[p ? 0x808 : 0x804], 4);
-						if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) st = ram[r - 0x500000 + 0x1a5];
+						if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) st = ram[r - 0x500000 + 0x1a5] | ram[r - 0x500000 + 0x1a4] << 8;
 						prac.dmg[p].frame(e, prac.frame, st);
 						if (prac.dmg[p].at != at || prac.dmg[p].hits != was)
 							fprintf(stderr, "practice: a hit on player %d: %d (%d of %d left; %s)\n", p + 1, prac.dmg[p].hit, e, full, prac.dmg[p].text().c_str());
