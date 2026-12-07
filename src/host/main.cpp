@@ -2861,6 +2861,7 @@ int main(int argc, char **argv)
 		m.backup_ram() = backup;
 		memcpy(m.eeprom_cells(), eeprom, sizeof eeprom);
 	};
+	std::function<void()> practice_restarted;   // (Practice ended by a restart: set with practice_state below)
 	auto reset_game = [&] {
 		// (never on a match's board: the host's settings booted, the same on both sides; end_match gives this player's
 		// back first)
@@ -2883,6 +2884,7 @@ int main(int argc, char **argv)
 		gpu.shown = false;
 		new_picture = false;
 		restart_clock();
+		if (practice_restarted) practice_restarted();   // (any restart (a setting changed, F3, ...) ends Practice; its own Start sets it up again after)
 	};
 	// the settings as the player chose them (not what the governor lowered them to for now)
 	auto save_settings = [&] {
@@ -3876,6 +3878,14 @@ int main(int argc, char **argv)
 		bool redo = false;            // (the dummy's fighter or the stage changed in a fight: the select again once the menu's closed)
 	} prac;
 	auto practice_hide = [&] { for (int p = 0; p < 2; p++) menu.set_practice(p, "", ""); };
+	practice_restarted = [&] {
+		if (prac.phase == practice_state::OFF) return;
+		fprintf(stderr, "practice: off (the game restarted)\n");
+		prac = practice_state();
+		practice_hide();
+		m.set_practice_hud(false);
+		m.set_test_chamber(false);
+	};
 	auto practice_stop = [&] {
 		if (prac.phase == practice_state::OFF) return;
 		prac = practice_state();
