@@ -343,6 +343,7 @@ struct settings
 	bool one_hit_ko = false, no_time_limit = false;
 	int ring_cheat = 0;             // 0 the game's (Arcade settings' Ring size), 1 tiny (650), 2 huge (5000: no ring outs)
 	bool kage_mask = false;         // Cheats: Kage's mask off whenever he's knocked down (the arcade's 20-win flag, work RAM 0x230)
+	int kids_ring_cheat = 0;        // VF Kids' own, as ring_cheat (not shared: VF2's Tiny gave Kids a ring out on every knockdown, #45)
 	int jacky_bird = 0;             // Jacky's stage's bird: 0 the arcade's code (both players), 1 one player's, 2 always
 	int practice_dummy = 2;         // Practice: the dummy (practice::Dummy: 0 stand, 1 crouch, 2 guard, 3 guard crouching, 4 guard at random, 5 the CPU, 6 guard then counter)
 	int practice_ring = 0;          // Practice: the ring (0 the game's, 1 tiny, 2 huge), as Cheats' Ring
@@ -540,6 +541,7 @@ struct settings
 		flag("one_hit_ko", one_hit_ko);
 		flag("no_time_limit", no_time_limit);
 		num("ring_cheat", ring_cheat, 0, 2);
+		num("kids_ring_cheat", kids_ring_cheat, 0, 2);
 		num("jacky_bird", jacky_bird, 0, 2);
 		{ int km = kage_mask; num("kage_mask", km, 0, 1); kage_mask = km; }
 		num("practice_dummy", practice_dummy, 0, 6);   // (not Playback: a recording isn't kept)
@@ -663,6 +665,7 @@ struct settings
 		if (one_hit_ko) fprintf(f, "one_hit_ko = 1\n");
 		if (no_time_limit) fprintf(f, "no_time_limit = 1\n");
 		if (ring_cheat) fprintf(f, "ring_cheat = %d\n", ring_cheat);
+		if (kids_ring_cheat) fprintf(f, "kids_ring_cheat = %d\n", kids_ring_cheat);
 		if (jacky_bird) fprintf(f, "jacky_bird = %d\n", jacky_bird);
 		if (kage_mask) fprintf(f, "kage_mask = 1\n");
 		fprintf(f, "practice_dummy = %d\npractice_fighter = %d\npractice_inputs = %d\npractice_damage = %d\npractice_stage = %d\npractice_chamber = %d\npractice_counter = %d\npractice_ring = %d\npractice_counter_hit = %d\n", practice_dummy, practice_fighter, practice_inputs, int(practice_damage), practice_stage, int(practice_chamber), practice_counter, practice_ring, int(practice_counter_hit));
