@@ -27,8 +27,7 @@ This licence covers the code in this repository written for this project. It doe
 - code from or ported from MAME, which stays under MAME's BSD-3-Clause licence with its copyright
   holders: third_party/mame/ and the files in src/ whose headers say they come from or are ported
   from MAME (third_party/mame/README.md lists them);
-- the rest of third_party/ (RmlUi, stb_image) and assets/fonts/ (Barlow Condensed, SIL Open Font
-  License 1.1): each under its own licence, in its folder or at the top of its files;
+- the rest of third_party/ (RmlUi, SLJIT, stb_image) and assets/fonts/ (Barlow Condensed, JetBrains Mono and Noto Sans, SIL Open Font License 1.1): each under its own licence, in its folder or at the top of its files;
 - the art: assets/backgrounds/select.png (the player select's painted widescreen sides) and the app
   icon (assets/icon/: icon.png, VF2.icns, VF2.ico, and what tools/release/make_icon.py draws) are by
   Mr Finster under the Creative Commons Attribution 4.0 International licence (CC BY 4.0,
