@@ -59,6 +59,7 @@ std::vector<std::string> rom_folders(const start &s)
 	const std::string own = (fs::path(s.data) / "roms").string();
 	add(s.roms.empty() ? own : s.roms);
 	add(own);                                                    // (as VF2's: the ROM folder's, else the data folder's)
+	add(s.old_roms);                                             // (then an earlier install's, read in place: VF2's `also`)
 	return v;
 }
 

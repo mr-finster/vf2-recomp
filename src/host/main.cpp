@@ -1061,6 +1061,7 @@ int main(int argc, char **argv)
 		// files gone: Virtua Fighter 2 this time. (Not for a link, --host or --join: online play is VF2's for now, and a
 		// link that comes while Kids runs starts VF2 by itself: Kids isn't the copy links are handed to.)
 		kids_start = { data, roms_folder, find_assets(data), argc, argv, arg_scale, arg_aspect, arg_full, show_boot, arg_arcade, arg_volume, arg_music, arg_effects, sound, arg_interp || getenv("VF2_INTERP") };
+		kids_start.old_roms = where.old_roms;
 		if ((arg_game.empty() ? cfg.game : arg_game) == "kids" && arg_link.empty() && !arg_host && arg_join.empty()) {
 			links::stopped(data);
 			const int r = kids::run(kids_start);
