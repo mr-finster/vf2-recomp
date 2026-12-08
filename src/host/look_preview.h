@@ -60,8 +60,9 @@ public:
 	// The player shown (0 player 1, on the left as a round starts; 1 player 2, on the right), the other never drawn: set
 	// before start (tests: either side the same picture). Either side in either costume: VF2's select gives the costumes
 	// itself, whatever's pressed (player 1 the first, player 2 the second, the other for a pair it holds too alike: Akira
-	// and Lion), so the fighter's made in the one asked for at READY (model2a::wear_look_now)
-	void set_side(int side) { m_side = side & 1; }
+	// and Lion), so the fighter's made in the one asked for at READY (model2a::wear_look_now). Changed after the start: the
+	// next show replays from the select (Customize: player 2's profile previewed as player 2, Lion in his own record)
+	void set_side(int side) { if ((side & 1) != m_side) m_ready.clear(); m_side = side & 1; }
 	// A moves row demonstrated (Customize's Moves): from READY, the round let go, the shown look given the script's inputs,
 	// then a rest, then again (READY's state with the look worn, saved as it's demonstrated first). The script: steps
 	// separated by spaces, each MASK:FRAMES (held by the fighter shown: f b d u forward, back, down, up as they face the

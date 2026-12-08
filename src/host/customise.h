@@ -32,7 +32,7 @@ struct Host
 	game_menu &menu;
 	looks::Book &book;                                             // (the profiles' looks: the one edited, chosen on the screen)
 	std::function<void()> changed;                                // a look changed: saved, and the game's
-	std::function<void(int fighter, int costume, const looks::Look &look)> show;   // what the picture's to show
+	std::function<void(int fighter, int costume, int side, const looks::Look &look)> show;   // what the picture's to show (side: 1 as player 2)
 	std::function<int()> status;                                  // the picture: 0 none yet, 1 loading, 2 showing, 3 none to be had
 	std::function<void(SDL_Renderer *, const SDL_FRect &)> picture;
 	// the picture's camera (customise_preview.h): nearer than PICTURE_AT the 3D camera stays there and the picture's

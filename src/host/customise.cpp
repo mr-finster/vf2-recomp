@@ -107,11 +107,15 @@ int wrap(int i, int n) { return ((i % n) + n) % n; }
 int fighter() { return std::clamp(at, 0, FIGHTERS - 1); }   // (always in range: wrap)
 // The costume tabs: Type A the costume the fighter wears as player 1 (and as player 2 but against themselves), Type B the
 // other. The game's select gives it (whatever's pressed): its first record for every fighter but Lion, who comes in as
-// player 1 in his second (fighter 23; as player 2, his first), so his tabs show his records the other way round: the
-// picture as a match shows him (30 Nov: Lion with a main colour, a match's green trousers and the preview's blue ones,
-// the record the select never gives player 1). Checked in matches, each fighter as player 1 and as player 2
+// player 1 in his second (fighter 23; as player 2, his first), so his tabs show his records the other way round for
+// player 1's profile: the picture as a match shows him (30 Nov: Lion with a main colour, a match's green trousers and the
+// preview's blue ones, the record the select never gives player 1). Player 2's profile (and not player 1's too): Lion's
+// Type A his first record, as player 2 wears him (8 Dec; VF3's preview shows player 2's outfit too). Checked in matches,
+// each fighter as player 1 and as player 2: Lion the only one whose record differs by side
+int p2_prof = 1;                    // (player 2's profile, when not player 1's too; else -1)
 int shown_tab() { return G.cast[G.index_of(at)].costumes > 1 ? costume : 0; }
-int shown_costume() { return G.cast[G.index_of(at)].costumes > 1 ? costume ^ int(fighter() == 10) : 0; }   // (the record's costume: 0 its first)
+int shown_costume() { return G.cast[G.index_of(at)].costumes > 1 ? costume ^ int(fighter() == 10 && prof != p2_prof) : 0; }   // (the record's costume: 0 its first)
+int shown_side() { return prof == p2_prof ? 1 : 0; }   // (the preview's side: player 2's profile previewed as player 2)
 std::string E(const std::string &s) { return menu_escape(s); }
 std::string two(int n) { return (n < 10 ? "0" : "") + std::to_string(n); }
 std::string hex6(uint32_t c) { char b[8]; snprintf(b, sizeof b, "%06X", unsigned(c) & 0xFFFFFF); return b; }
@@ -258,7 +262,7 @@ constexpr uint64_t SETTLE_NS = 150'000'000;
 int hover = -1;
 uint64_t hover_since = 0;
 Look sent{};
-int sent_fighter = -1, sent_costume = -1;
+int sent_fighter = -1, sent_costume = -1, sent_side = -1;
 uint64_t cam_last = 0;
 
 // A row's move list (A on a moves row: every move of the row from its fighter, ROW_MOVES): the row open (MV_MOVE..), -1
@@ -457,6 +461,7 @@ void test_show(int f, int c, int t, int k)
 menu_page page(Host &h)
 {
 	prof = std::clamp(h.book.player[0], 0, looks::PROFILES - 1);
+	p2_prof = h.book.player[1] != h.book.player[0] ? h.book.player[1] : -1;
 	auto profile = [&h]() -> looks::Profile & { return h.book.profiles[size_t(prof)]; };
 	auto look = [profile]() -> Look & { return profile().worn(fighter()); };
 	auto slot = [profile]() -> looks::Slot & { looks::Profile &p = profile(); return p.slots[size_t(fighter())][p.active[size_t(fighter())]]; };
@@ -542,9 +547,9 @@ menu_page page(Host &h)
 		return g.lost ? std::string(tr::CU_NO_ROOM) : std::string();
 	};
 	auto send = [&h](const Look &l) {
-		if (sent_fighter == fighter() && sent_costume == shown_costume() && sent == l) return;
-		sent = l, sent_fighter = fighter(), sent_costume = shown_costume();
-		if (h.show) h.show(fighter(), shown_costume(), l);
+		if (sent_fighter == fighter() && sent_costume == shown_costume() && sent_side == shown_side() && sent == l) return;
+		sent = l, sent_fighter = fighter(), sent_costume = shown_costume(), sent_side = shown_side();
+		if (h.show) h.show(fighter(), shown_costume(), shown_side(), l);
 	};
 	// (the look as kept, nothing tried on; but in Moves, where nothing's tried on by resting, the row rested on goes on
 	// being demonstrated: a row turned, the preset, Random, another fighter, the picture shows it with the new moves)

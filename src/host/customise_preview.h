@@ -27,8 +27,9 @@ public:
 	// lives (main's sound_roms). (Not a zip path: the player's own game has none on the command line, and its preview
 	// was "No preview" (19 Nov).)
 	void open(const romset::result &roms);
-	// What to show (the fighter 0-10, costume 0 / 1, the look): returns the request's number
-	uint64_t want(int fighter, int costume, const looks::Look &look);
+	// What to show (the fighter 0-10, costume 0 / 1, the look; side 1: as player 2, look_preview::set_side): returns the
+	// request's number
+	uint64_t want(int fighter, int costume, const looks::Look &look, int side = 0);
 	// The stage behind them (0-9, look_preview::set_stage): a change replays from the select
 	uint64_t stage(int number);
 	// The camera round the fighter (look_preview::camera: VF4's meaning, from the fighter's own facing), and where the

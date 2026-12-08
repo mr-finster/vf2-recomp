@@ -20,7 +20,7 @@ struct Preview::Impl
 	const romset::result *roms = nullptr;   // (the game's: copied by the thread for its board)
 	// (asked for: the newest look, the stage, the camera, the shape)
 	uint64_t gen = 0, shown = 0;
-	int fighter = 0, costume = 0, stage = 0;
+	int fighter = 0, costume = 0, side = 0, stage = 0;
 	looks::Look look;
 	float yaw = look_preview::YAW, distance = look_preview::DISTANCE, height = 0, ax = 0, ay = 0, aspect = 16.0f / 9;
 	float zoom = 1, zx = 0.5f, zy = 0.5f;
@@ -60,11 +60,12 @@ void Preview::open(const romset::result &roms)
 	d->th = std::thread([this] { run(); });
 }
 
-uint64_t Preview::want(int fighter, int costume, const looks::Look &look)
+uint64_t Preview::want(int fighter, int costume, const looks::Look &look, int side)
 {
 	std::lock_guard<std::mutex> lk(d->mx);
 	d->fighter = fighter;
 	d->costume = costume;
+	d->side = side & 1;
 	d->look = look;
 	d->cv.notify_all();
 	return ++d->gen;
@@ -179,7 +180,7 @@ void Preview::run()
 	auto next = clock_::now();
 	for (;;) {
 		uint64_t g;
-		int f, c, st;
+		int f, c, sd, st;
 		looks::Look l;
 		float yaw, dist, height, ax, ay, aspect, zoom, zx, zy;
 		int scale, avg;
@@ -191,7 +192,7 @@ void Preview::run()
 			std::unique_lock<std::mutex> lk(d->mx);
 			d->cv.wait(lk, [&] { return d->quit || (!d->held && d->gen > 0); });
 			if (d->quit) return;
-			g = d->gen, f = d->fighter, c = d->costume, st = d->stage, l = d->look;
+			g = d->gen, f = d->fighter, c = d->costume, sd = d->side, st = d->stage, l = d->look;
 			yaw = d->yaw, dist = d->distance, height = d->height, ax = d->ax, ay = d->ay;
 			aspect = d->aspect, scale = d->scale, shown = d->shown;
 			avg = d->average, edge_aa = d->edge_aa, bd_filter = d->backdrop_filter;
@@ -211,6 +212,7 @@ void Preview::run()
 		pv->camera(yaw, dist, height);
 		pv->across(ax, ay);
 		pv->set_stage(st);
+		pv->set_side(sd);
 		if (started) pv->demo(demo, demo_opponent);
 		if (!started || g != shown) {
 			state_ = started ? State::loading : State::booting;

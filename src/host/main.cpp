@@ -3852,7 +3852,7 @@ int main(int argc, char **argv)
 		preview->open(sound_roms);   // (the game's own set, however the player gave it: never a zip path, the player's own game has none)
 		preview->hold(true);
 	};
-	cu.show = [&](int f, int c, const looks::Look &l) { if (preview) preview->want(f, c, l); };
+	cu.show = [&](int f, int c, int s, const looks::Look &l) { if (preview) preview->want(f, c, l, s); };
 	cu.demo = [&](const std::string &script, bool opponent) { if (preview) preview->demo(script, opponent); };
 	// (nearer than PICTURE_AT the 3D camera stays there and the picture's enlarged instead, the height the point of it at
 	// the box's middle (0 its top, 1 its foot), so the head and the shoes are always there to be seen: VF4 Recomp's)
