@@ -10,6 +10,7 @@
 #include "../src/host/links.h"
 #include "../src/host/text.h"
 #include "../src/host/png.h"
+#include "../src/host/customise.h"
 #include "synthetic_rom.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -862,15 +863,20 @@ int main(int argc, char **argv)
 		gm.select_row(2);
 		key(SDL_SCANCODE_RETURN);   // (Create room: the name's set)
 		const bool listing = o.rooms_state() != 3;   // (as create_room_page has it: Rooms off, no row to be listed by)
-		const int c_listed = listing ? 1 : -1, c_rule = listing ? 2 : 1, c_go = c_rule + 4;   // (the room's rules between Listed and Create)
+		const int c_listed = listing ? 1 : -1, c_rule = listing ? 2 : 1, c_go = c_rule + 3;   // (the room's rules between Listed and Create: random fighters, players, the winner's character; no Winner may change side since 2 Dec)
 		printf("Create room: Rooms %s at the lobby, so %s\n", listing ? "on (or not known)" : "off", listing ? "Listed in Rooms offered" : "no Listed in Rooms");
 		check(top() == tr::P_CREATE_ROOM.c_str() && gm.selected() == c_go && s.room_who == 0, "Create room: on Create, not listed (the code only) as ever");
 		gm.select_row(c_go + 1);
 		check(gm.selected() == c_go, listing ? "Create room: its name, Listed in Rooms, the room's rules and Create" : "Rooms off: Create room has its name, the room's rules and Create, no Listed in Rooms");
 		auto rule_values = [&] { std::vector<std::string> v; for (int i = 0; i < 3; i++) v.push_back(gm.row_value(size_t(c_rule + i))); return v; };
-		auto defaults = [&] { std::vector<std::string> v; for (tr::text t : std::initializer_list<tr::text>{ tr::OFF, tr::OFF, tr::ROOM2_NO_LIMIT }) v.push_back(std::string(t)); return v; };
+		auto defaults = [&] { std::vector<std::string> v; for (tr::text t : std::initializer_list<tr::text>{ tr::OFF, tr::ROOM2_NO_LIMIT, tr::OFF }) v.push_back(std::string(t)); return v; };
 		check(gm.boxes("crmore").empty(), "Create room: all the rules in view: no more-bars, nor their place");
-		check(rule_values() == defaults(), "Create room: the rules at the defaults (side Off, random Off, no limit)");
+		check(rule_values() == defaults(), "Create room: the rules at the defaults (random Off, no limit, character Off), no Winner may change side");
+		{   // Winner may change side: gone from the form (the owner, 2 Dec)
+			bool none = true;
+			for (size_t i = 0; i < gm.row_count(); i++) none = none && gm.row_label(i) != std::string(tr::ROOM2_RULE_SIDE);
+			check(none, "Create room: no Winner may change side row");
+		}
 		settle_check("create_room.png", w, h);
 		shot("create_room.png", w, h);
 		room2_clear("create_room.png");
@@ -878,23 +884,23 @@ int main(int argc, char **argv)
 			const bool side0 = s.rule_side, dural0 = s.rule_dural, stage0 = s.rule_stage;
 			const int max0 = s.rule_max;
 			gm.select_row(c_rule);
-			key(SDL_SCANCODE_RIGHT);   // (Winner may change side: On)
+			key(SDL_SCANCODE_RIGHT);   // (Random fighters: On)
 			check(gm.row_value(size_t(c_rule)) == std::string(tr::ON) && gm.selected() == c_rule, "Create room: Right changes the rule, the row stays selected");
 			pad(SDL_GAMEPAD_BUTTON_DPAD_LEFT);   // (and back, by the pad's Left)
 			check(gm.row_value(size_t(c_rule)) == std::string(tr::OFF), "Create room: the pad's Left changes it back");
-			gm.select_row(c_rule + 2);
+			gm.select_row(c_rule + 1);
 			key(SDL_SCANCODE_RETURN);   // (Players in the room: 2)
 			pad(SDL_GAMEPAD_BUTTON_SOUTH);   // (the pad's A: 3)
 			key(SDL_SCANCODE_LEFT);   // (Left: back to 2)
-			check(gm.row_value(size_t(c_rule + 2)) == "2", ("Create room: Players by Enter, the pad's A and Left (" + gm.row_value(size_t(c_rule + 2)) + ")").c_str());
+			check(gm.row_value(size_t(c_rule + 1)) == "2", ("Create room: Players by Enter, the pad's A and Left (" + gm.row_value(size_t(c_rule + 1)) + ")").c_str());
 			{   // a click on a rule's row: its next value
 				std::vector<game_menu::box> rows = gm.boxes("row");
-				if (int(rows.size()) > c_rule + 1) {
-					const auto &b = rows[size_t(c_rule + 1)];
+				if (int(rows.size()) > c_rule + 2) {
+					const auto &b = rows[size_t(c_rule + 2)];
 					button(true, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
 					button(false, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
 				}
-				check(gm.row_value(size_t(c_rule + 1)) == std::string(tr::ON), "Create room: a click on a rule changes it");
+				check(gm.row_value(size_t(c_rule + 2)) == std::string(tr::ON), "Create room: a click on a rule changes it");
 			}
 			for (int i = 0; i < 8; i++) { shot("", w, h); SDL_Delay(40); }
 			shot("create_room_rule.png", w, h);   // (a rule selected: the panel its)
@@ -930,10 +936,10 @@ int main(int argc, char **argv)
 			// the last and back up (at most 6 shown), each step: the selected row in view, "more" above / below just when rows are out of view,
 			// nothing over anything, the help strip and CREATE where they were. Pictures at the top, the middle and the end
 			key(SDL_SCANCODE_ESCAPE);
-			online_menu::test_create_extra = 9 - 4;
+			online_menu::test_create_extra = 9 - 3;
 			gm.select_row(2);
 			key(SDL_SCANCODE_RETURN);
-			const int last = c_go + 9 - 4 - 1;
+			const int last = c_go + 9 - 3 - 1;
 			const std::vector<game_menu::box> strip0 = gm.boxes("crstrip"), go0 = gm.boxes("crgo");
 			int bad = 0, steps = 0;
 			auto look = [&](const char *pic) {
@@ -984,24 +990,25 @@ int main(int argc, char **argv)
 			FakeLobby fl;
 			fl.answer = [](const std::string &) { return std::pair<int, std::string>{ 503, "{\"error\":\"busy\"}" }; };   // (no room made: it couldn't open)
 			check(fl.open(), "a lobby of the test's own (one that makes no room)");
-			const bool hide0 = s.hide_ip, side0 = s.rule_side;
+			const bool hide0 = s.hide_ip, side0 = s.rule_side, random0 = s.rule_random;
 			const int max0 = s.rule_max;
 			s.hide_ip = false;
-			s.rule_side = false;   // (this player's saved: side Off, no limit)
+			s.rule_side = true;   // (this player's saved: side On (an older version's settings.ini), random Off, no limit)
+			s.rule_random = false;
 			s.rule_max = 0;
 			s.lobby = "http://127.0.0.1:" + std::to_string(fl.port);
 			gm.select_row(c_rule);
-			key(SDL_SCANCODE_RIGHT);   // (on the form: Winner may change side On)
-			gm.select_row(c_rule + 2);
+			key(SDL_SCANCODE_RIGHT);   // (on the form: Random fighters On)
+			gm.select_row(c_rule + 1);
 			key(SDL_SCANCODE_RIGHT);   // (Players in the room: 2)
-			const bool form_ok = gm.row_value(size_t(c_rule)) == std::string(tr::ON) && gm.row_value(size_t(c_rule + 2)) == "2";
+			const bool form_ok = gm.row_value(size_t(c_rule)) == std::string(tr::ON) && gm.row_value(size_t(c_rule + 1)) == "2";
 			auto creates = [&] {   // (the creates asked of the lobby: their bodies)
 				std::vector<std::string> v;
 				std::lock_guard<std::mutex> l(fl.lock);
 				for (size_t i = 0; i < fl.asked.size(); i++) if (fl.asked[i].find("/v2/room/create") != std::string::npos) v.push_back(fl.bodies[i]);
 				return v;
 			};
-			auto form_rules = [](const std::string &b) { return b.find("\"rules\":{\"side\":true,") != std::string::npos && b.find(",\"max\":2,") != std::string::npos; };
+			auto form_rules = [](const std::string &b) { return b.find("\"rules\":{\"side\":false,") != std::string::npos && b.find(",\"max\":2,") != std::string::npos && b.find(",\"random\":true") != std::string::npos; };
 			gm.select_row(c_go);
 			key(SDL_SCANCODE_RETURN);   // (CREATE)
 			poll_for(20000, [&] { return !o.join_failure().empty(); });
@@ -1012,13 +1019,14 @@ int main(int argc, char **argv)
 			key(SDL_SCANCODE_RETURN);   // (TRY AGAIN)
 			poll_for(20000, [&] { return creates().size() >= 2 && !o.join_failure().empty(); });
 			const std::vector<std::string> both = creates();
-			check(both.size() == 2 && form_rules(both[1]) && s.rule_side && s.rule_max == 2,   // (release: the form's rules kept as the player's, the owner 28 Nov)
-			      ("TRY AGAIN after a create that failed: the form's rules again (side On, 2 players), kept as the player's too (" + (both.size() == 2 ? both[1].substr(both[1].find("\"rules\"") == std::string::npos ? 0 : both[1].find("\"rules\""), 80) : std::to_string(both.size()) + " creates") + ")").c_str());
+			check(both.size() == 2 && form_rules(both[1]) && !s.rule_side && s.rule_random && s.rule_max == 2,   // (release: the form's rules kept as the player's, the owner 28 Nov)
+			      ("TRY AGAIN after a create that failed: the form's rules again (side Off whatever was saved, random On, 2 players), kept as the player's too (" + (both.size() == 2 ? both[1].substr(both[1].find("\"rules\"") == std::string::npos ? 0 : both[1].find("\"rules\""), 80) : std::to_string(both.size()) + " creates") + ")").c_str());
 			o.stop();
 			o.forget_failure();
 			s.lobby = "none";
 			s.hide_ip = hide0;
 			s.rule_side = side0;
+			s.rule_random = random0;
 			s.rule_max = max0;
 			again();
 			gm.select_row(2);
@@ -1296,9 +1304,9 @@ int main(int argc, char **argv)
 			gm.select_row(2);
 			key(SDL_SCANCODE_RETURN);   // (Create room)
 			shot("create_room_unlisted.png", w, h);
-			check(top() == tr::P_CREATE_ROOM.c_str() && gm.selected() == 1 + 4, "Rooms off at the lobby: Create room has no Listed in Rooms (on Create)");
-			gm.select_row(2 + 3);
-			check(gm.selected() == 1 + 4, "its name, the room's rules and Create only");
+			check(top() == tr::P_CREATE_ROOM.c_str() && gm.selected() == 1 + 3, "Rooms off at the lobby: Create room has no Listed in Rooms (on Create)");
+			gm.select_row(2 + 2);
+			check(gm.selected() == 1 + 3, "its name, the room's rules and Create only");
 			key(SDL_SCANCODE_ESCAPE);
 			s.lobby = lobby_before;
 			o.set_rooms({});
@@ -2032,20 +2040,20 @@ int main(int argc, char **argv)
 		{   // the rows: the room's rules as the lobby has them, not this player's saved ones (a change the lobby didn't take, or
 			// a room made with others): the winner's side, random fighters and the players (this game has no Dural, Customize
 			// nor stage select). A change: the room's with that one changed, kept as this player's
-			check(gm.row_count() == 7 && gm.row_value(4) == std::string(tr::OFF) && gm.row_value(1) == std::string(tr::OFF) && gm.row_value(2) == std::string(tr::OFF) && gm.row_value(3) == std::string(tr::ROOM2_NO_LIMIT),
-			      "Rooms 2's settings: 7 rows, the side, random fighters (Off), the players and the winner's character (Off) as the room's");
+			check(gm.row_count() == 6 && gm.row_value(3) == std::string(tr::OFF) && gm.row_value(1) == std::string(tr::OFF) && gm.row_value(2) == std::string(tr::ROOM2_NO_LIMIT) && gm.row_label(1) != std::string(tr::ROOM2_RULE_SIDE),
+			      "Rooms 2's settings: 6 rows (no Winner may change side), random fighters (Off), the players and the winner's character (Off) as the room's");
 			const bool side0 = s.rule_side;
 			o.set_room2_test(R"({"code":"KXQ4M7","room":{"name":"","listed":false,"locked":false,"ready_ms":15000,"owner":true,"rules":{"side":true,"dural":false,"custom":false,"max":4,"stage":true,"random":true}},"table":{"a":{"name":"MRFINSTER","country":"GB"},"b":null,"phase":"SOLO","streak":0,"holder":"a","n":0,"last":null},"line":[],"you":{"mid":"x","pos":0,"side":"a","misses":0},"ready":null,"watch":"KXQ4M7"})");
 			gm.refresh();
-			check(gm.row_value(1) == std::string(tr::ON) && gm.row_value(2) == std::string(tr::ON) && gm.row_value(3) == "4" && s.rule_side == side0,
-			      "Rooms 2's settings: the room's rules shown (side On, random On, 4 players), the saved ones left alone");
-			gm.select_row(3);
-			key(SDL_SCANCODE_RIGHT);
-			check(gm.row_value(3) == "5" && o.room2()->rule_max == 5 && o.room2()->rule_side && o.room2()->rule_random && s.rule_max == 0 && !s.rule_side,
-			      "Rooms 2's settings: Players 4 to 5: the room's side and random kept, never this player's saved ones");
+			check(gm.row_value(1) == std::string(tr::ON) && gm.row_value(2) == "4" && o.room2()->rule_side && s.rule_side == side0,
+			      "Rooms 2's settings: an older version's room with side On: obeyed (rule_side), random On and 4 players shown, the saved ones left alone");
 			gm.select_row(2);
 			key(SDL_SCANCODE_RIGHT);
-			check(gm.row_value(2) == std::string(tr::OFF) && !s.rule_random && o.room2()->rule_random == false, "Rooms 2's settings: random fighters On to Off");
+			check(gm.row_value(2) == "5" && o.room2()->rule_max == 5 && !o.room2()->rule_side && o.room2()->rule_random && s.rule_max == 0 && !s.rule_side,
+			      "Rooms 2's settings: Players 4 to 5: the room's random kept, side sent Off (no longer offered), never this player's saved ones");
+			gm.select_row(1);
+			key(SDL_SCANCODE_RIGHT);
+			check(gm.row_value(1) == std::string(tr::OFF) && !s.rule_random && o.room2()->rule_random == false, "Rooms 2's settings: random fighters On to Off");
 			s.rule_side = false; s.rule_max = 0; s.rule_random = false;
 		}
 		settle_check("room2_settings.png", w, h);
@@ -2080,6 +2088,375 @@ int main(int argc, char **argv)
 			none = none && !vf2net::watch_blob_split(x, back, guest);
 		}
 		check(none, "a watched start cut short or spoilt: refused");
+	}
+	// Game > Customize's screen (customise.cpp, VF4's by way of VF1's port): each category's panel and its tabs drawn (no
+	// preview here), no words over others, none past their box; Random dresses the look, a row the game would refuse
+	// (here: a stand-in check that refuses Wolf's torso, as check_look refuses arms too big for a frame) is dimmed and
+	// not worn, Delete puts a place back to the fighter's own
+	{
+		looks::Book book;
+		customise::Host cu{ gm, book };
+		int saves = 0;
+		cu.changed = [&] { saves++; };
+		cu.status = [] { return 3; };
+		cu.fit = [](const looks::Look &l, int, int) { model2a::look_fit f; if (l.part[fighter_look::TORSO] == 7) f.arms = 1; return f; };
+		cu.swatch = [](int rec) { return int32_t(0x203040 + 0x0a0805 * rec); };
+		for (int k = 0; k <= 10; k++) cu.stages.push_back(k);
+		cu.stage_name = [](int k) { return tr::fill(tr::A_STAGE_N, { { "n", std::to_string(k + 1) } }); };
+		// (the picture's place as the game fills it before its first picture: the screen's dark, not menutest's stand-in
+		// for a game (its bars and figures), which a player never sees under this screen)
+		cu.picture = [](SDL_Renderer *r, const SDL_FRect &) {
+			int ow = 0, oh = 0;
+			SDL_GetCurrentRenderOutputSize(r, &ow, &oh);
+			const SDL_FRect all{ 0, 0, float(ow), float(oh) };
+			SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+			SDL_SetRenderDrawColor(r, 11, 16, 38, 255);
+			SDL_RenderFillRect(r, &all);
+		};
+		static const char *const CAT[] = { "head", "upper", "lower", "colors", "moves" };
+		for (int c = 0; c < 5; c++)
+			for (int t = 0; t < (c == 1 || c == 2 ? 4 : 1); t++) {
+				gm.close();
+				gm.open(root());
+				customise::test_show(6, c, t);
+				gm.push(customise::page(cu));
+				const std::string name = std::string("customize_") + CAT[c] + (c == 1 || c == 2 ? "_" + std::to_string(t) : "") + ".png";
+				for (int i = 0; i < 4; i++) shot("", w, h);
+				shot(name.c_str(), w, h);
+				// (none over another's words; but a chip's number on its own colour in its corner, as VF4's, is meant)
+				int n = 0;
+				for (const std::string &x : gm.clashes())
+					if (x.rfind("#.cu-swatch over", 0)) { check(false, (name + ": " + x).c_str()); n++; }
+				if (!n) printf("ok   %s: no words over others\n", name.c_str());
+			}
+		const looks::Look &pai = book.profiles[0].worn(6);
+		// (R in the Moves category: the moves only, whatever Options' lock, the parts and colours as they were (the owner, 19
+		// Nov); in another category the lock's)
+		{
+			looks::Look was = pai;
+			bool kept = true;
+			for (int i = 0; i < 6; i++) {
+				key(SDL_SCANCODE_R);
+				for (int p = 0; p < fighter_look::PARTS; p++) kept = kept && pai.part[p] == was.part[p];
+				kept = kept && pai.skin == was.skin && pai.main == was.main && pai.hair == was.hair && pai.detail == was.detail && pai.fit == was.fit;
+			}
+			check(kept, "R in Moves, six times: the moves only, the look's parts and colours as they were");
+		}
+		gm.close();
+		gm.open(root());
+		customise::test_show(6, 0, 0);   // (Pai, Head)
+		gm.push(customise::page(cu));
+		key(SDL_SCANCODE_R);
+		check(!pai.made() && saves > 0, ("R: a random look for Pai, saved (" + looks::share_code(6, pai) + ")").c_str());
+		gm.close();
+		gm.open(root());
+		customise::test_show(0, 1, 1);   // (Akira, Upper body, Torso)
+		book.profiles[0].worn(0) = looks::Look{};
+		gm.push(customise::page(cu));
+		key(SDL_SCANCODE_RIGHT);   // (into the list: Own)
+		key(SDL_SCANCODE_RIGHT);   // (the second column: 11, Jeffry's)
+		for (int i = 0; i < 4; i++) key(SDL_SCANCODE_DOWN);   // (15, Wolf's: refused)
+		key(SDL_SCANCODE_RETURN);
+		check(book.profiles[0].worn(0).part[fighter_look::TORSO] == fighter_look::OWN, "Wolf's torso on Akira: dimmed, not worn (the game's check)");
+		for (int i = 0; i < 4; i++) shot("", w, h);
+		shot("customize_refused.png", w, h);
+		key(SDL_SCANCODE_UP);
+		key(SDL_SCANCODE_UP);   // (13, Pai's)
+		key(SDL_SCANCODE_RETURN);
+		check(book.profiles[0].worn(0).part[fighter_look::TORSO] == 6, "Pai's torso on Akira: worn");
+		key(SDL_SCANCODE_DELETE);
+		check(book.profiles[0].worn(0).made(), "Delete: Akira's own torso again, the look as made");
+		// the moves as slots (docs/MOVES-UI-PROPOSAL.md): Right into the slots; Up to the Fill chip, Right: every slot Jacky has
+		// Jacky's, the look's parts as they were; Left: Akira's own; a slot (->K) opened: Pai's list beside the slots, her ->K
+		// fitting, put in; the empty "<-P vs a high punch" slot: Pai's reversal rested on (the jab set up) and put in; Delete:
+		// ->K Akira's own again; Esc: back to the category
+		gm.close();
+		gm.open(root());
+		customise::test_show(0, 4, 0);   // (Akira, Moves)
+		gm.push(customise::page(cu));
+		const looks::Look &ak = book.profiles[0].worn(0);
+		auto slot_index = [](const char *keys, int sit) { for (int i = 0; i < fighter_look::SLOTS; i++) if (!strcmp(fighter_look::SLOT_DEFS[i].keys, keys) && fighter_look::SLOT_DEFS[i].sit == sit) return i; return -1; };
+		auto has_slot = [](int who, int s) { for (const fighter_look::slot_move &m : fighter_look::SLOT_MOVES) if (m.fighter == who && m.slot == s) return true; return false; };
+		key(SDL_SCANCODE_RIGHT);   // (into the slots: P)
+		key(SDL_SCANCODE_UP);      // (the Fill chip)
+		key(SDL_SCANCODE_RIGHT);   // (Jacky's)
+		{
+			bool all = ak.moves == fighter_look::MOVES_ROWS, parts = true;
+			for (int8_t r : ak.row) all = all && r == 1;   // (Jacky's whole moveset: every row his, no slot anyone else's)
+			all = all && !ak.slots_set() && has_slot(1, 0);
+			for (int p = 0; p < fighter_look::PARTS; p++) parts = parts && ak.part[p] == fighter_look::OWN;
+			check(all && parts && !ak.skin && !ak.main, ("Fill from Jacky: his whole moveset, the look as it was (" + looks::share_code(0, ak) + ")").c_str());
+		}
+		key(SDL_SCANCODE_LEFT);    // (Akira's own)
+		check(ak.made(), "Fill from Akira's own: the look as made");
+		const int fk = slot_index("\xe2\x86\x92K", fighter_look::SIT_STAND), rev = slot_index("\xe2\x86\x90P", fighter_look::SIT_VS + 1);
+		check(fk >= 0 && rev > fk, "the slots ->K and <-P vs a high punch");
+		key(SDL_SCANCODE_DOWN);    // (P)
+		for (int i = 0; i < fk; i++) key(SDL_SCANCODE_DOWN);
+		{
+			std::string told;
+			bool told_opp = false;
+			cu.demo = [&told, &told_opp](const std::string &s, bool o) { told = s, told_opp = o; };
+			gm.toast("");
+			key(SDL_SCANCODE_RETURN);
+			check(customise::test_picking() == fk, "A on ->K: its picker open");
+			for (int i = 0; i < 6; i++) key(SDL_SCANCODE_RIGHT);   // (Pai's list)
+			check(gm.boxes("cu-pline").size() >= 3 && gm.boxes("cu-mlchip").size() == 1 && gm.boxes("cu-sline").size() >= 8, "the picker: Pai's moves beside the slots, her chip");
+			told.clear();
+			for (int k = 0; k < 20 && told.empty(); k++) { shot("", w, h); SDL_Delay(50); }
+			check(told.find("fK") != std::string::npos, ("resting on Pai's ->K: the picture told it (" + told + ")").c_str());
+			for (int i = 0; i < 4; i++) shot("", w, h);
+			shot("customize_slots_picker.png", w, h);
+			int n = 0;
+			for (const std::string &x : gm.clashes())
+				if (x.rfind("#.cu-swatch over", 0)) { check(false, ("customize_slots_picker.png: " + x).c_str()); n++; }
+			if (!n) printf("ok   customize_slots_picker.png: no words over others\n");
+			key(SDL_SCANCODE_DOWN);    // (Pai's ↓K: another input, dimmed: A puts nothing in)
+			key(SDL_SCANCODE_RETURN);
+			check(customise::test_picking() == fk && ak.slot[fk] == fighter_look::OWN, "A on a move of another input: nothing put in, the picker open");
+			key(SDL_SCANCODE_UP);
+			key(SDL_SCANCODE_RETURN);
+			check(customise::test_picking() == -1 && ak.slot[fk] == 6, "A on Pai's ->K: in the slot, the slots again");
+			for (int i = fk; i < rev; i++) key(SDL_SCANCODE_DOWN);
+			key(SDL_SCANCODE_RETURN);
+			check(customise::test_picking() == rev, "A on <-P vs a high punch (empty): its picker, Pai's");
+			told.clear();
+			for (int k = 0; k < 20 && told.empty(); k++) { shot("", w, h); SDL_Delay(50); }
+			check(told.find("o:P:3") != std::string::npos && told_opp, ("resting on Pai's reversal: the opponent's jab set up (" + told + ")").c_str());
+			key(SDL_SCANCODE_RETURN);
+			check(ak.slot[rev] == 6 && ak.slot[fk] == 6, "Pai's reversal in its slot, ->K still Pai's");
+			for (int i = 0; i < 4; i++) shot("", w, h);
+			shot("customize_slots.png", w, h);
+			n = 0;
+			for (const std::string &x : gm.clashes())
+				if (x.rfind("#.cu-swatch over", 0)) { check(false, ("customize_slots.png: " + x).c_str()); n++; }
+			if (!n) printf("ok   customize_slots.png: no words over others\n");
+			for (int i = fk; i < rev; i++) key(SDL_SCANCODE_UP);
+			key(SDL_SCANCODE_DELETE);
+			check(ak.slot[fk] == fighter_look::OWN && ak.slot[rev] == 6, "Delete on ->K: Akira's own again");
+			cu.demo = nullptr;
+		}
+		key(SDL_SCANCODE_ESCAPE);
+		{
+			const auto cats = gm.boxes("cu-cat"), sel = gm.boxes("selected");
+			bool back = false;
+			for (const auto &b : sel) back = back || (!cats.empty() && b.y0 == cats.back().y0 && b.x0 == cats.back().x0);
+			check(back, "Esc from the slots: back to the category, Moves");
+		}
+		// The mouse in the Moves (the owner, 30 Nov: "I can't select tabs with mouse or otherwise ... Mouse needs to do anything a
+		// keyboard or pad can"): a pill goes to its group, the Z / C key boxes beside them step it, the Fill chip's arrows,
+		// a slot clicked opens its picker, the picker's fighter arrows, a fitting move clicked goes in, the right button
+		// out of the picker, the wheel down the slots, a hint's key box clicked as that key
+		{
+			auto mid = [](const game_menu::box &b) { return std::make_pair((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2); };
+			auto click = [&](float x, float y) { button(true, x, y); button(false, x, y); };
+			auto group_of = [](int s) { return s >= 0 && s < fighter_look::SLOTS ? int(fighter_look::SLOT_DEFS[s].group) : -1; };
+			book.profiles[0].worn(0) = looks::Look{};
+			key(SDL_SCANCODE_RIGHT);   // (into the slots)
+			auto pills = gm.boxes("cu-pill");
+			// (as many pills as fit: two in French, Russian and Turkish, the slots from the first group's, Punches then Kicks)
+			check(pills.size() >= 2 && gm.boxes("cu-pillkey").size() == 2, ("the slots' pills (" + std::to_string(pills.size()) + ") and their Z / C keys").c_str());
+			if (pills.size() >= 2) {
+				const int g0 = fighter_look::ROW_PUNCHES;
+				{ auto [x, y] = mid(pills[1]); click(x, y); }
+				check(group_of(customise::test_slot()) == fighter_look::ROW_KICKS && customise::test_slot() > 0, ("a click on the Kicks pill: the first kick's slot (" + std::to_string(customise::test_slot()) + ")").c_str());
+				auto keys = gm.boxes("cu-pillkey");
+				if (keys.size() == 2) { auto [x, y] = mid(keys[0]); click(x, y); }
+				check(group_of(customise::test_slot()) == g0, "a click on Z beside the pills: the group before");
+				if (keys.size() == 2) { auto [x, y] = mid(keys[1]); click(x, y); }
+				check(group_of(customise::test_slot()) == fighter_look::ROW_KICKS, "a click on C: the next group");
+				auto more = gm.boxes("cu-pillmore");
+				check(!more.empty(), "a pill arrow past those shown");
+				if (!more.empty()) { auto [x, y] = mid(more.back()); click(x, y); }
+				check(group_of(customise::test_slot()) > fighter_look::ROW_KICKS, ("a click on the arrow past the pills: a group not shown (" + std::to_string(group_of(customise::test_slot())) + ")").c_str());
+			}
+			auto chip = gm.boxes("preset");
+			std::vector<game_menu::box> arrows;   // (the chip's two arrows)
+			if (chip.size() == 1)
+				for (const auto &b : gm.boxes("tri"))
+					if (b.x0 >= chip[0].x0 && b.x1 <= chip[0].x1 && b.y0 >= chip[0].y0 && b.y1 <= chip[0].y1) arrows.push_back(b);
+			if (chip.size() == 1 && arrows.size() == 2) {
+				auto [x, y] = mid(chip[0]);
+				{ auto [ax, ay] = mid(arrows[1]); click(ax, ay); }
+				bool jacky = true;
+				for (int8_t r : ak.row) jacky = jacky && r == 1;
+				check(jacky && !ak.slots_set(), "a click on Fill from's right arrow: Jacky's moveset");
+				auto arrows_now = [&] {   // (the chip's width follows its words: its arrows where they are now)
+					chip = gm.boxes("preset");
+					arrows.clear();
+					for (const auto &b : gm.boxes("tri"))
+						if (!chip.empty() && b.x0 >= chip[0].x0 && b.x1 <= chip[0].x1 && b.y0 >= chip[0].y0 && b.y1 <= chip[0].y1) arrows.push_back(b);
+					return arrows.size() == 2;
+				};
+				if (arrows_now()) { auto [ax, ay] = mid(arrows[0]); click(ax, ay); }
+				check(ak.made(), "a click on its left arrow: Akira's own again");
+				if (!chip.empty()) { auto [cx, cy] = mid(chip[0]); click(cx, cy); }
+				jacky = true;
+				for (int8_t r : ak.row) jacky = jacky && r == 1;
+				check(jacky, "a click on the chip itself: a step on, as Right");
+				if (arrows_now()) { auto [ax, ay] = mid(arrows[0]); click(ax, ay); }
+				check(ak.made(), "its left arrow again: Akira's own");
+			} else check(false, ("the Fill chip and its two arrows (" + std::to_string(arrows.size()) + ")").c_str());
+			pills = gm.boxes("cu-pill");   // (the first group's pill: the slots from their top)
+			if (!pills.empty()) { auto [x, y] = mid(pills[0]); click(x, y); }
+			auto lines = gm.boxes("cu-sline");
+			if (lines.size() >= 4) {
+				const int before = customise::test_slot();
+				auto [x, y] = mid(lines[2]);
+				mouse(x, y + 1);
+				const int s2 = customise::test_slot();
+				check(s2 == before + 2, ("the pointer on the slot two under the one selected: the slot the panel follows (" + std::to_string(s2) + ", was " + std::to_string(before) + ")").c_str());
+				click(x, y);
+				check(customise::test_picking() == s2, "a click on that slot: its picker");
+				const int who = customise::test_pick_who();
+				auto tri = gm.boxes("bigtri");
+				if (tri.size() == 2) { auto [tx, ty] = mid(tri[1]); click(tx, ty); }
+				check(customise::test_pick_who() != who, "a click on the picker's right arrow: another fighter's moves");
+				auto fits = gm.boxes("fits");
+				// (the slot two under depends on how many pills fit the language's words: its fighter turned on till one of
+				// the moves shown fits it)
+				for (int k = 0; k < 10 && fits.empty(); k++) {
+					tri = gm.boxes("bigtri");
+					if (tri.size() != 2) break;
+					auto [tx, ty] = mid(tri[1]);
+					click(tx, ty);
+					fits = gm.boxes("fits");
+				}
+				const int whom = customise::test_pick_who();
+				if (!fits.empty()) { auto [fx, fy] = mid(fits[0]); click(fx, fy); }
+				check(!fits.empty() && customise::test_picking() == -1 && (ak.slot[s2] == whom || (whom == 0 && ak.slot[s2] == fighter_look::OWN)), "a click on a move that fits: in the slot, the slots again");
+				lines = gm.boxes("cu-sline");
+				if (lines.size() >= 4) { auto [sx, sy] = mid(lines[3]); click(sx, sy); }
+				check(customise::test_picking() == s2 + 1, "a click on the next slot: its picker");
+				{
+					SDL_Event e{};
+					e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+					e.button.button = SDL_BUTTON_RIGHT;
+					e.button.down = true;
+					menu->handle_event(e);
+				}
+				check(customise::test_picking() == -1 && !gm.boxes("cu-cat").empty(), "the right button in a picker: the slots again, still Customize");
+				book.profiles[0].worn(0) = looks::Look{};
+				gm.refresh();
+				lines = gm.boxes("cu-sline");
+				if (!lines.empty()) { auto [sx, sy] = mid(lines[0]); mouse(sx, sy); }
+				const int at = customise::test_slot();
+				{
+					SDL_Event e{};
+					e.type = SDL_EVENT_MOUSE_WHEEL;
+					e.wheel.y = -1;
+					menu->handle_event(e);
+				}
+				check(customise::test_slot() == at + 1, "the wheel down over the slots: the next slot");
+			} else check(false, "the slots' lines");
+			// a hint's key box clicked as its key: Del on a slot set (the slot its own again); the fighter's E (the next)
+			{
+				const int s0 = customise::test_slot();
+				book.profiles[0].worn(0).slot[s0] = 6;
+				gm.refresh();
+				auto del = gm.boxes("k-Delete");
+				if (!del.empty()) { auto [x, y] = mid(del.back()); click(x, y); }
+				check(!del.empty() && ak.slot[s0] == fighter_look::OWN, "a click on the Del hint: the slot Akira's own again");
+				auto e = gm.boxes("k-E");
+				if (!e.empty()) { auto [x, y] = mid(e[0]); click(x, y); }
+				check(!e.empty() && customise::test_fighter() == 1, "a click on E by the fighter's name: the next fighter, Jacky");
+				auto q = gm.boxes("k-Q");
+				if (!q.empty()) { auto [x, y] = mid(q[0]); click(x, y); }
+				check(!q.empty() && customise::test_fighter() == 0, "a click on Q: Akira again");
+			}
+		}
+		// The mouse over the whole screen, quickly (VF3's port crashed on a click that made the page again inside RmlUi's
+		// handling of that click's own events, its rows freed under them: AddressSanitizer's heap-use-after-free): each
+		// category clicked, then its tabs, list items, chips, the fighter's arrows, the looks and the stage, the pointer
+		// moved over each first as a hand does. Still Customize at the end, the category clicked last shown
+		{
+			auto mid = [](const game_menu::box &b) { return std::make_pair((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2); };
+			auto click = [&](const game_menu::box &b) { auto [x, y] = mid(b); mouse(x + 1, y); button(true, x, y); button(false, x, y); };
+			const looks::Profile kept = book.profiles[0];
+			const size_t base = gm.depth();
+			bool all = true;
+			for (int round = 0; round < 2; round++)
+				for (int c = 0; c < 5; c++) {
+					auto cats = gm.boxes("cu-cat");
+					if (cats.size() != 5) { all = false; break; }
+					click(cats[size_t(c)]);
+					cats = gm.boxes("cu-cat");
+					if (cats.size() != 5) { all = false; break; }
+					for (const char *cls : { "ptab", "cu-item", "cu-chip", "cu-arrow", "cu-slot", "stage", "cu-mrow" }) {
+						const auto b = gm.boxes(cls);
+						for (size_t i = 0; i < b.size() && i < 4; i++) {
+							if (gm.depth() != base || gm.boxes("cu-cat").size() != 5) { all = false; break; }
+							click(b[i]);
+							while (gm.depth() > base) gm.pop();   // (a page pushed: Custom's colour)
+							if (customise::test_picking() >= 0) key(SDL_SCANCODE_ESCAPE);   // (a slot's picker: the categories hidden)
+						}
+					}
+					cats = gm.boxes("cu-cat");
+					if (cats.size() != 5) { all = false; break; }
+					click(cats[size_t(c)]);
+				}
+			check(all && gm.boxes("cu-cat").size() == 5, "the mouse over every category's tabs, items, chips, arrows, looks and stage: still Customize");
+			book.profiles[0] = kept;
+			customise::test_show(0, 4, 0);
+			gm.refresh();
+		}
+		// (VF4's spec: a pasted code that isn't one: its message, nothing changed; Copy then Paste: the look worn again)
+		{
+			auto ctrl = [](SDL_Scancode sc) {
+				SDL_Event e{};
+				e.type = SDL_EVENT_KEY_DOWN;
+				e.key.scancode = sc;
+				e.key.key = SDL_GetKeyFromScancode(sc, SDL_KMOD_NONE, false);
+				e.key.mod = SDL_KMOD_LCTRL;
+				e.key.down = true;
+				menu->handle_event(e);
+			};
+			looks::Look made;
+			made.part[fighter_look::TORSO] = 6;
+			made.row[fighter_look::ROW_KICKS] = 7;
+			made.moves = fighter_look::MOVES_ROWS;
+			made = looks::normalise(made);
+			book.profiles[0].worn(0) = made;
+			customise::test_clipboard("AK-NOTA-CODE-0000-0000-0000-0000");
+			ctrl(SDL_SCANCODE_V);
+			check(ak == made && gm.toast_text() == std::string(tr::CU_CODE_BAD), ("Ctrl+V of a code that isn't one: \"" + gm.toast_text() + "\", the look as it was").c_str());
+			ctrl(SDL_SCANCODE_C);
+			const std::string code = customise::test_clipboard();
+			book.profiles[0].worn(0) = looks::Look{};
+			ctrl(SDL_SCANCODE_V);
+			check(ak == made && code == looks::share_code(0, made), ("Ctrl+C then Ctrl+V: the look's code (" + code + ") copied and worn again: \"" + gm.toast_text() + "\"").c_str());
+			book.profiles[0].worn(0) = looks::Look{};
+			{   // (a code with a part this build refuses (the stub: Wolf's torso): the part left out, the rest worn, said)
+				looks::Look bad;
+				bad.part[fighter_look::TORSO] = 7;
+				bad.hair = 40;
+				bad = looks::normalise(bad);
+				looks::Look kept = bad;
+				kept.part[fighter_look::TORSO] = fighter_look::OWN;
+				kept = looks::normalise(kept);
+				customise::test_clipboard(looks::share_code(0, bad));
+				ctrl(SDL_SCANCODE_V);
+				const std::string said = gm.toast_text();
+				check(ak == kept && said.find(tr::CU_PART_LEFT_OUT) != std::string::npos,
+				      ("Ctrl+V of a code with a refused part: the part left out, the hair kept: \"" + said + "\"").c_str());
+				book.profiles[0].worn(0) = looks::Look{};
+			}
+		}
+		// (Options in VF4's order: Rename, Copy to next look, Copy share code, Paste share code, Clear this look, then
+		// VF2's own: Random changes, Online look; Back)
+		{
+			const size_t was = gm.depth();
+			gm.select_row(16);   // (customise.cpp's OPTIONS: after the profile and the six looks' chips)
+			key(SDL_SCANCODE_RETURN);
+			const menu_page *o = gm.top_page();
+			const std::vector<std::string> want = { tr::CU_RENAME, tr::CU_COPY_NEXT, tr::CU_SHARE, tr::CU_PASTE, tr::CU_CLEAR, tr::CU_RANDOM_LOCK, tr::CU_ONLINE, tr::BACK };
+			bool order = o && o->name == std::string(tr::CU_OPTIONS) && o->items.size() == want.size();
+			for (size_t i = 0; order && i < want.size(); i++) order = o->items[i].label == want[i];
+			check(order, "Options in VF4's order (Rename, Copy to next look, Copy share code, Paste share code, Clear this look), then Random changes, Online look");
+			shot("customize_options.png", w, h);
+			if (gm.depth() > was) gm.pop();
+		}
+		gm.close();
 	}
 	pages(gm, w, h);
 	// Game > Language changed with a page open (as main.cpp's set_language: tr::set, then the menu's set_language): the

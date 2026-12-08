@@ -10,6 +10,7 @@
 #include "model2a.h"
 #include "parallel.h"
 #include <zlib.h>
+#include <atomic>
 #include <chrono>
 #include <random>
 
@@ -544,7 +545,7 @@ void model2a::fight_cheats(int infinite, bool one_hit, bool no_time, int ring, i
 	const bool on = m_workram[0x30] == 9;   // (the round on, or starting this frame: its clock running)
 	const u32 fighter[2] = { rd32(0x500804), rd32(0x500808) };
 	const bool ok = at(fighter[0], 0x1b0) && at(fighter[1], 0x1b0);
-	static int told = 0;   // (log.txt: what the cheats found, once each way)
+	static std::atomic<int> told{ 0 };   // (log.txt: what the cheats found, once each way; atomic: a preview's board runs on its own thread)
 	if (told < 2 && (ok ? told == 1 || told == 0 : told == 0)) {
 		fprintf(stderr, "cheats: fighters at %06x %06x%s, energy %d %d of %d, clock %d, ring %.2f\n", fighter[0], fighter[1],
 				ok ? "" : " (not set yet)", ok ? rd16(fighter[0] + 0x1ac) : 0, ok ? rd16(fighter[1] + 0x1ac) : 0, rd16(0x5000a0),
@@ -1505,6 +1506,8 @@ void model2a::run_frame()
 	// (random_fighter.cpp's select_inputs), this frame's only: the inputs as given after it)
 	const u8 in_were[2] = { m_in1, m_in2 }, sw_was = m_sw;
 	if (m_random) random_select_inputs();
+	if (m_preview_hold && m_workram[0x2b] == 9 && m_workram[0x30] == 7) { m_workram[0x24] = 30; m_workram[0x25] = 0; }   // (the preview's READY held: set_preview)
+	if (m_preview_hold && m_workram[0x2b] == 9 && m_workram[0x30] == 5 && m_workram[0x24] > 1) { m_workram[0x24] = 1; m_workram[0x25] = 0; }   // (... and the intro's camera sweep cut short)
 	if (m_debug_mode) {   // (Arcade settings > Debug mode: the secret code's flag, and switch 1 on, this frame's only)
 		write_dword(0x508000, read_dword(0x508000) | 0x4000);
 		m_sw = u8(m_sw & ~1);
@@ -2368,6 +2371,7 @@ void model2a::draw_picture(u32 *out, size_t stride, bool polygons, bool async, f
 	freecam_sky_move();
 	const uint64_t key[] = { m_frame_number, uint64_t(s), uint64_t(e), uint64_t(m_backdrop_smooth), uint64_t(parts != nullptr),
 		uint64_t(uint32_t(m_fc_dx)) << 32 | uint32_t(m_fc_dy) | uint64_t(m_video->freecam_on()) << 31 };
+	static_assert(sizeof key == sizeof m_2d_key, "the 2D's key: its words all kept (one more went over m_edge_aa)");
 	if (!smoothly || memcmp(key, m_2d_key, sizeof key)) {
 		draw_2d(polygons, parts != nullptr);
 		memcpy(m_2d_key, key, sizeof key);
@@ -2738,6 +2742,7 @@ void model2a::draw_2d(bool polygons, bool parts)
 // transparent.
 void model2a::compose(u32 *out, size_t stride, const bitmap_rgb32 *layer3d, int x0, int x1, bool smooth, u32 pen0, int bdx, int bdy)
 {
+	if (m_view_zoom != 1) { compose_zoomed(out, stride, layer3d, x0, x1, smooth, pen0, bdx, bdy); return; }
 	const int s = m_scale, w = WIDTH + 2 * m_ext, W = w * s, H = HEIGHT * s;
 	const bool aa = m_edge_aa && layer3d && !x0;   // (Low: the layers over the 3D put on after its edges are smoothed; not a 4:3 screen in a wide picture)
 	const bool moved = bdx || bdy;
@@ -2810,7 +2815,68 @@ void model2a::compose(u32 *out, size_t stride, const bitmap_rgb32 *layer3d, int 
 
 // The picture beneath the 3D at a pixel of the render scale (the backdrop and the layers over it
 // under the 3D), as compose() puts it there
+// The picture's own zoom (set_view_zoom): the 3D's projection enlarged in model2_video, the 2D here as it's put together
+void model2a::set_view_zoom(float z, float x, float y)
+{
+	if (!(z > 0)) z = 1;
+	if (z == m_view_zoom && x == m_view_at[0] && y == m_view_at[1]) return;
+	render_wait();
+	m_view_zoom = z, m_view_at[0] = x, m_view_at[1] = y;
+	m_video->m_view_zoom = z, m_video->m_view_at[0] = x, m_video->m_view_at[1] = y;
+	m_video->m_view_lod = z == 1 ? 0 : s32(std::lround(256 * std::log2(double(z))));   // (fast_log2's units: as from z times nearer)
+}
+
+void model2a::view_unzoom(int X, int Y, int &x, int &y) const
+{
+	const float s = float(m_scale);
+	x = int(std::floor((m_view_at[0] + ((float(X) + 0.5f) / s - m_view_at[0]) / m_view_zoom) * s));
+	y = int(std::floor((m_view_at[1] + ((float(Y) + 0.5f) / s - m_view_at[1]) / m_view_zoom) * s));
+}
+
+// compose() with the zoom: each pixel of the picture beneath the 3D (the backdrop, the layers under the 3D) and over it
+// taken from where the zoom enlarged it from; the 3D (drawn zoomed) as it is
+void model2a::compose_zoomed(u32 *out, size_t stride, const bitmap_rgb32 *layer3d, int x0, int x1, bool smooth, u32 pen0, int bdx, int bdy)
+{
+	const int s = m_scale, w = WIDTH + 2 * m_ext, W = w * s, H = HEIGHT * s;
+	const bool aa = m_edge_aa && layer3d && !x0;
+	auto over_at = [&](int X, int Y) {
+		int sx, sy;
+		view_unzoom(X, Y, sx, sy);
+		if (sx < 0 || sy < 0 || sx >= W || sy >= H) return u32(0);
+		return m_sys24_top.pix(sy / s, sx / s);
+	};
+	parallel_rows(H, [&](int y0, int y1) {
+		for (int Y = y0; Y < y1; Y++) {
+			u32 *d = out + size_t(Y) * stride;
+			const u32 *t = layer3d ? &layer3d->pix(Y) : nullptr;
+			for (int X = x0 * s; X < x1 * s; X++) {
+				d[X] = t && t[X] != 0x00000000 ? t[X] : below_3d(X, Y, smooth, pen0, bdx, bdy);
+				if (!aa)
+					if (const u32 p = over_at(X, Y)) d[X] = p;
+			}
+		}
+	});
+	if (!aa) return;
+	edge_smooth(out, stride, layer3d, x0, x1, 0, H, smooth, pen0, bdx, bdy);
+	parallel_rows(H, [&](int y0, int y1) {
+		for (int Y = y0; Y < y1; Y++) {
+			u32 *d = out + size_t(Y) * stride;
+			for (int X = x0 * s; X < x1 * s; X++)
+				if (const u32 p = over_at(X, Y)) d[X] = p;
+		}
+	});
+}
+
 u32 model2a::below_3d(int X, int Y, bool smooth, u32 pen0, int bdx, int bdy) const
+{
+	if (m_view_zoom == 1) return below_3d_at(X, Y, smooth, pen0, bdx, bdy);
+	const int W = (WIDTH + 2 * m_ext) * m_scale, H = HEIGHT * m_scale;
+	int x, y;
+	view_unzoom(X, Y, x, y);
+	return below_3d_at(std::clamp(x, 0, W - 1), std::clamp(y, 0, H - 1), smooth, pen0, bdx, bdy);
+}
+
+u32 model2a::below_3d_at(int X, int Y, bool smooth, u32 pen0, int bdx, int bdy) const
 {
 	const int s = m_scale, w = WIDTH + 2 * m_ext, W = w * s, H = HEIGHT * s;
 	const int x = X / s, y = Y / s;
@@ -3323,7 +3389,7 @@ void model2a::resize_screen()
 
 // A fight's screens (the attract's demos, the intros, knockouts and replays too) have a stage's
 // backdrop up: tile map 2's control register set. It's 0 on the title, select and versus screens.
-void model2a::freecam_fighters()
+void model2a::freecam_fighters(int only)
 {
 	constexpr u32 RECORDS = 0x0200620c, MODELS = 0x020e0004;   // (random_fighter.cpp's: the fighters' records, the models' table)
 	auto rd = [&](u32 a) -> u32 {
@@ -3332,11 +3398,11 @@ void model2a::freecam_fighters()
 		if (size_t(o) + 4 > r.size()) return 0;
 		u32 v; memcpy(&v, &r[o], 4); return v;
 	};
-	std::vector<u32> obas[2];
+	std::vector<u32> obas[2], arms[2][2];
 	for (int pl = 0; pl < 2; pl++) {
 		u32 b;
 		memcpy(&b, &m_workram[0x804 + 4 * pl], 4);
-		if (b < 0x500000 || b - 0x500000 + 0x200 >= m_workram.size()) continue;
+		if ((only >= 0 && pl != only) || b < 0x500000 || b - 0x500000 + 0x200 >= m_workram.size()) continue;
 		const int f = m_workram[b - 0x500000 + 0x1b0];
 		if (f >= 26) continue;
 		const u32 rec = rd(RECORDS + 4 * u32(f));
@@ -3346,11 +3412,20 @@ void model2a::freecam_fighters()
 			for (u32 s = 0; s < 16; s++) {
 				const u32 mdl = rd(q + 4 * s);
 				if (!mdl || mdl >= 0x2000) continue;
-				if (const u32 oba = rd(MODELS + 16 * mdl + 8)) obas[pl].push_back(oba);
+				if (const u32 oba = rd(MODELS + 16 * mdl + 8)) {
+					obas[pl].push_back(oba);
+					if (s == 3 || s == 6) arms[pl][s == 6].push_back(oba);
+				}
 			}
 		}
 	}
-	if (obas[0] != m_video->m_fc_fighters[0] || obas[1] != m_video->m_fc_fighters[1]) { render_wait(); m_video->m_fc_fighters[0] = std::move(obas[0]); m_video->m_fc_fighters[1] = std::move(obas[1]); }
+	if (obas[0] != m_video->m_fc_fighters[0] || obas[1] != m_video->m_fc_fighters[1]) {
+		render_wait();
+		for (int pl = 0; pl < 2; pl++) {
+			m_video->m_fc_fighters[pl] = std::move(obas[pl]);
+			for (int k = 0; k < 2; k++) m_video->m_fc_arms[pl][k] = std::move(arms[pl][k]);
+		}
+	}
 }
 
 bool model2a::freecam_scene() const

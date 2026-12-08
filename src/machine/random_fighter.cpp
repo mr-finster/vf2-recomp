@@ -32,10 +32,14 @@
 // Textures note below). Every byte changed is kept as it was (undo, and the texture ROM's tex_was): off, the ROMs as
 // loaded.
 #include "model2a.h"
+#include "fighter_look.h"
 #include <algorithm>
+#include <tuple>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <map>
+#include <set>
 #include <zlib.h>
 
 namespace {
@@ -80,6 +84,40 @@ constexpr u32 branch(u32 at, u32 to) { return 0x08000000u | ((to - at) & 0x00fff
 constexpr u32 MATCHES_CODE[] = { 0x805af400, MATCHES_MAP, 0x80633400, MATCHES_MAP,   // (ldob MAP(r11),r11; ldob MAP(r12),r12)
 	0x596c581f, 0x704b408b, 0x7053408c, branch(MATCHES_STUB + 0x1c, MATCHES_AT + 12) };  // (as they were; b back)
 constexpr u32 MADE_AT = FREE_AT + 0x4000, MADE = 0x1000;
+// Customize's Moves rows (fighter_look::ROWS): each side's commands made of its rows' owners' (rows_dispatch), a place
+// each side's after the made fighters' (0-12)
+constexpr u32 MOVES_AT = MADE_AT + MADE * 13, MOVES_SIZE = 0x6000;
+// The commands' language: the interpreter at 0x1c7e0 (its 52 ops' table at 0x1d250), an op a byte and its operands. A
+// key's program is a tree: choice points (0f: on failure from here, on at its address with the input's cursor as it
+// was; 27: the cursor as it is), checks (directions in the inputs' history, motions, states, distance, the opponent)
+// that fail to the last choice point, jumps, and the moves it ends in (05, 06: a u16 move number and two flag bytes
+// into the block's +194). 13 is native code inline (called, then on at its address): `lda N,g0; b 0x1d194`
+constexpr u8 OP_LEN[52] = { 3, 3, 2, 4, 2, 5, 5, 2, 2, 2, 2, 2, 2, 5, 7, 5, 1, 5, 4, 5, 5, 9, 3, 1, 1, 1, 5, 5, 2, 4, 2, 4,
+                            2, 5, 2, 2, 3, 2, 1, 5, 13, 2, 2, 3, 2, 1, 1, 2, 2, 2, 5, 5 };
+enum : u8 { OP_MOVE = 0x05, OP_MOVE6 = 0x06, OP_SET_NEXT = 0x0d, OP_KEY = 0x0e, OP_TRY = 0x0f, OP_END = 0x10, OP_GOTO = 0x11,
+            OP_NATIVE = 0x13, OP_CALL = 0x14, OP_KEY_IS = 0x16, OP_TRY_ON = 0x27, OP_BY_DIR = 0x28, OP_IF = 0x32, OP_IF_NOT = 0x33 };
+// The cut (a link of a key's chain given up once it reaches another row's move: none of its owner's later choices takes
+// the input, the next link does): a flag, bit 31 of the block's +1208 word (the inputs' flags: the programs set only
+// bit 4 (op 22), the game's code tests bits 0-4 and clears the word at a round's start; nothing reads bit 31 or the
+// word whole), set and tested by native code here, called by op 14 (the interpreter's callx, as 13's inline code; the
+// interpreter runs code in this free place, as the bookkeeping's stub). Never set outside a chain: each link clears it
+// first and the last link's failure clears it on its way out. Until 0018 it was the block's +69e count (ops 2c / 30),
+// Kage's: his half-circles' strings count with it (c= c++ c>=1)
+constexpr u32 CUT_FLAGS = 0x1208, CUT_BIT = 31;
+constexpr u32 I960_LD_R3 = 0x901df400, I960_ST_R3 = 0x921df400;          // (ld / st r3 <-> disp(g7), the displacement next)
+constexpr u32 I960_SETBIT = 0x5818c980 | CUT_BIT, I960_CLRBIT = 0x5818ce00 | CUT_BIT;   // (setbit / clrbit 31,r3,r3)
+constexpr u32 I960_BBC = 0x30000000 | CUT_BIT << 19 | 3 << 14 | 1 << 13;   // (bbc 31,r3,+disp)
+constexpr u32 I960_LDA_G4 = 0x8ca03000, I960_RET = 0x0a000000;          // (lda ADDR,g4 with the address next; ret)
+// Each command's move's row (the moves' table's numbers: the whole game's, so one table): from vf2moves' probe of every
+// input in every situation on each fighter (and the moves' records: a grab's has 05 at +15 and its partner's move at
+// +16, an attack on a fighter down 0d). A move not here is every row's (the game's own common ones)
+struct move_row { u16 move; u8 row; };
+#include "random_fighter_rows.inc"
+int row_of_move(u16 move)
+{
+	const move_row *e = std::lower_bound(std::begin(MOVE_ROWS), std::end(MOVE_ROWS), move, [](const move_row &a, u16 m) { return a.move < m; });
+	return e != std::end(MOVE_ROWS) && e->move == move ? e->row : -1;
+}
 // A side's colours, loaded by the colour's number n (block +1b4, COLOUR_AT): seven rows of 16 (the faces' and details'
 // textures) from 2105800 + n * 0x2a0 (0x754), and two ramps of 64, the skin and the main colour (the clothes, shaded),
 // from 2101000 + n * 0x300 (0x8e0; and 0x7a0 two rows of 16 lighter from them); a second costume's from 2107780 and
@@ -176,6 +214,15 @@ const char *const NAME[13] = { "AKIRA", "JACKY", "SARAH", "KAGE", "LAU", "JEFFRY
 // and textures: its record), the upper arms, the forearms, the hands, the thighs, the shins, the feet
 const std::vector<std::vector<int>> GROUPS = { { 0, 1, 9 }, { 3, 6 }, { 4, 7 }, { 5, 8 }, { 10, 13 }, { 11, 14 }, { 12, 15 } };
 constexpr int G_TORSO = 0, G_HANDS = 3;
+// A look's hips apart from its torso (fighter_look's HIPS): part 0 alone an eighth group, the torso's group the waist
+// and the torso (parts 1 and 9: +38 swaps both)
+constexpr int G_HIPS = 7;
+const std::vector<int> HIPS_SLOTS = { 0 }, TORSO_SLOTS = { 1, 9 };
+// A look's fitted skeleton (fighter_look's fit): the torso's 15 joints, each limb's bones (a joint's offset) its part's
+// owner's: joint, the part whose owner's (the shoulders 3 and 6, upper arms 4 and 7, the hips' 9 and 12, thighs 10 and
+// 13, shins 11 and 14). Kept in its place's last 0x200 (FIT_AT: its commands end before it)
+constexpr int FIT_JOINTS[][2] = { { 3, 3 }, { 6, 6 }, { 4, 4 }, { 7, 7 }, { 9, 0 }, { 12, 0 }, { 10, 10 }, { 13, 13 }, { 11, 11 }, { 14, 14 } };
+constexpr u32 FIT_AT = 0xe00;
 
 // The game's own texture decompressor (0x4c180, 0x4cb64, 0x4cd18: the uploader's, from 0x4be68), run on an i960 of
 // its own over the ROMs, a work RAM of its own and nothing else: a texture block's data as the game would write it
@@ -281,6 +328,20 @@ public:
 	std::map<std::string, u32> names;
 	std::string name_of[N_RECORDS];  // (each fighter number's random fighter, "" none)
 	int head_of[N_RECORDS] = {};     // (... and its head's fighter, without the costume)
+	bool custom[N_RECORDS] = {};     // (... a Customize look's: no name on its bar, no build at its intro, its hair hue if any)
+	// Game > Customize: each player's look worn by each fighter (the cast's, by number: fighter_look::VF2), made on
+	// their carrier at the VS screen when they pick one not as made (frame); custom_on: any not as made
+	fighter_look::Look looks[2][13];
+	bool custom_on[2] = { false, false };
+	// The Customize preview's board (model2a::set_preview): random fighters' path on with nothing else (looks worn on
+	// it now: model2a::wear_look_now); a side's fighter not drawn in a fight (0, 1; -1 none)
+	bool preview = false;
+	int hide_side = -1;
+	bool customizing() const { return custom_on[0] || custom_on[1] || preview; }   // (Customize's part in the save states)
+	bool custom_built[2] = { false, false };   // (this VS screen's: the player's look made)
+	// (picked at this select: the select's object said picking (bit 1) since its first frame; a winner held through a
+	// challenger's select isn't, so a look put on or changed since their pick waits for their next pick, as VF4's)
+	bool picked[2] = { false, false };
 	u32 rng = 0;
 	bool picking[2] = { false, false };
 	int cpu_made[2] = { -1, -1 };   // (the fighter number each side's computer opponent was made random on)
@@ -300,6 +361,7 @@ public:
 	int64_t build_start[2] = { -1, -1 };
 	void build_frame(int game);
 	void build_stop();
+	void custom_frame(int pl, int game, u32 flags);
 	// The select's object for a player (game 7, as frame() reads it): its offset in work RAM, -1 none; its flags
 	int select_object(int pl) const;
 	u32 select_flags(int pl) const;
@@ -335,6 +397,7 @@ public:
 
 	// a fighter number's record (as loaded)
 	u32 record(int f) const { return rd0(RECORDS + 4 * u32(f)); }
+	bool has_poses(int f) const { return rd0(record(f) + 0x3c) != 0; }   // (its hands' poses: none for Dural, her block the 16 parts alone)
 	int size_of(int f) const   // (its torso's length, the skeleton's second joint: 0 small (Pai, Sarah), 1, 2 big (Wolf, Jeffry))
 	{
 		float x; const u32 v = rd0(rd0(record(f) + 4) + 12); memcpy(&x, &v, 4);
@@ -353,13 +416,32 @@ public:
 		std::map<u8, int> giver;       // (make_numeric's: each button group's commands, which of the three)
 		int moves[8] = {};             // (the recipe's: each move group's owner, of the three: P, K, P+K, P+G, K+G, P+K+G, throw, other)
 		std::vector<std::pair<u16, int>> keys;   // (each command key, whose: of the three)
+		bool by_rows = false;          // (a look's moves by rows: rows_dispatch)
+		int rows[fighter_look::ROWS] = {};   // (... each row's owner, a fighter number without the costume)
+		int slot[fighter_look::SLOTS_MAX] = {};   // (... each slot's owner + 1, 0 the rows')
 		std::string name;
 		u32 place = 0;                 // (make_plan's: its place in the book, from 1)
 		int share = 0;                 // (the most of its looks one character's, in %)
 		bool same_body = false;        // (its head and torso one character's)
+		// (a look's, resolve: Random fighter's book's as they always were, -1)
+		int hips = -1;                 // (the hips' record, part 0 alone, when not the torso's: an eighth group)
+		int basic = -1;                // (whose basic moves, +14: a record; -1 the first's)
+		int size = -1;                 // (whose sizes and weight, +18-2c: a record; -1 the torso's)
+		int poses = -1;                // (whose win poses: a fighter number; -1 the torso's)
+		int bar = -1;                  // (whose energy bar's name: a fighter number; -1 the first's)
+		bool fit = false;              // (the skeleton fitted: each limb's bones its part's owner's)
+		bool custom = false;           // (Customize's: its colours the look's, as given; no draw, no build at its intro)
+		fighter_look::Look look;       // (the look it was made from)
+		int base = -1, costume = 0;    // (... its base fighter (a number) and the costume picked)
+		int base_rec = -1;             // (... its record: the base's own places', the clothes' main colour's)
 	};
 	plan make_numeric(u32 seed);       // (a numeric seed's fighter: VF2's own names)
-	plan make_plan(u32 place);         // (the book's fighter at place (from 1): its recipe's)
+	// The book's fighter at place (from 1): its recipe's dice, as a look (its name, as the book has it); a look made a
+	// plan, for its base fighter in a costume (its places OWN theirs; its move keys dealt as the recipe deals them);
+	// and both: the book's fighter as a plan
+	fighter_look::Look book_look(u32 place, std::string &name);
+	plan resolve(const fighter_look::Look &look, int base, int costume);
+	plan make_plan(u32 place);
 	static int move_group(u16 key);
 	// the book (the recipe spec's, shared with VF1 and VF3 Recomp: a name the same fighter in every game that has it):
 	// the carried book's names (VF1's, random_book.inc), then VF2's own with Lion or Shun
@@ -367,6 +449,27 @@ public:
 	std::vector<entry> entries;
 	static std::string blend_name(const std::map<std::string, int> &made_of);
 	void build(int f, const plan &p, int side);   // (fighter number f made the plan's fighter, for a side)
+	// (a plan by rows: its commands' dispatch at cmds (up to end), its programs in the side's MOVES_AT place; the dispatch's end)
+	u32 rows_dispatch(const plan &p, int side, u32 cmds, u32 end);
+	// (what a link of a key's chain keeps: its rows' moves (a move in no row: everyone's), less some; or only some moves:
+	// a slot's (its own and the moves it shares nothing with cut))
+	struct keep_set {
+		u32 rows = 0;
+		bool only = false;
+		std::vector<u16> moves;   // (only: these; else cut these: the slots given to others), sorted
+		std::vector<u16> owned;   // (only: the owner's moves of every slot, sorted: those not in moves cut; a move in no
+		                          // slot (a string's later hit, found in the programs by the move in progress) kept when
+		                          // its row is one of rows: the picked moves' rows)
+		bool keeps(u16 move) const;
+		bool operator<(const keep_set &o) const { return std::tie(rows, only, moves, owned) < std::tie(o.rows, o.only, o.moves, o.owned); }
+	};
+	u32 copy_program(u32 entry, const keep_set &keep, std::map<u32, u32> &at, u32 &w, u32 end, const std::set<u32> &resumes);
+	struct cut_code { u32 clear = 0, cut = 0, check = 0, fail = 0, last = 0; };   // (a side's: the cut's routines, a failing op, the last link's way out)
+	cut_code cut_at;   // (the side rows_dispatch is making)
+	cut_code put_cut_code(u32 &w);
+	const std::set<u32> &resumes_of(int fighter);   // (every choice point's address in a fighter's programs: where failures resume)
+	std::map<int, std::set<u32>> resume_sets;
+	u32 moves_used[2] = {};   // (each side's MOVES_AT bytes the last rows_dispatch wrote)
 	void own(int f);                    // (... and its own again)
 	void base_layer();
 	void off();
@@ -377,9 +480,12 @@ public:
 	// player's fighter as made (its place, the colours' draw before it: a save state's, made again from them)
 	bool seeded = false;
 	u32 draw_rng = 0;
-	struct made_key { u32 place = 0, colour = 0; bool operator==(const made_key &) const = default; } made[2];
+	u32 named_clock = 0;   // (Random's draw from the clock, offline: this board's, never a static another board's thread writes too)
+	struct made_key { u32 place = 0, colour = 0; u32 look[fighter_look::WORDS] = {}; bool operator==(const made_key &) const = default; } made[2];
 	u32 next_colour(u32 n);
 	void colours(u32 n, int giver);   // (colour number n: the giver's colours, recoloured)
+	void colours_look(u32 n, int giver, int outfit, const fighter_look::Look &l);   // (... a look's: as given, then its own)
+	void paint_ramp(u32 at, u32 rgb);   // (a ramp of 64 a colour at each level's own brightness: its shading kept)
 	int col_theme = THEME_TURN;       // (... its theme and turn, for the rows put in after)
 	float col_turn = 0;
 	bool col_plain = false;           // (TESTONLY: VF2_NOCOLOUR, the colours as given)
@@ -403,7 +509,13 @@ public:
 	u16 trd0(u32 i) const { const auto it = tex_was.find(i); return it != tex_was.end() ? it->second : trd(i); }
 	void twr(u32 i, u16 v) { if (2 * size_t(i) + 2 > texrom.size() || trd(i) == v) return; tex_was.emplace(i, trd(i)); memcpy(&texrom[2 * size_t(i)], &v, 2); }
 	u32 rdl(u32 a) { if (a >= 0x02000000 ? a - 0x02000000 + 4 > data.size() : a + 4 > prog.size()) return 0; u32 v; memcpy(&v, at(a), 4); return v; }   // (as they are)
-	void build_textures(int f, const plan &p, int side, const int slot_rec[16], int giver, u32 n);
+	// (dry: nothing written, the side's textures as they were: what a build would find, its textures with no room and
+	// its rows unmatched, check)
+	void build_textures(int f, const plan &p, int side, const int slot_rec[16], int giver, u32 n, bool dry = false, int *lost_out = nullptr, int *unmatched_out = nullptr);
+	void detail_rows(u32 n, int hue);   // (a look's details: rows 2-6, their colours given a hue)
+	u32 flat_of(int rec) const { return rec < 13 ? FLAT + FLAT_SIZE * u32(rec) : FLAT2 + FLAT_SIZE * u32(rec - 13); }   // (a record's rows as loaded: the base layer's copy's)
+	// A look's fit (model2a::look_fit): the arms' size against the torso's (Random fighter's guard), textures with no room
+	model2a::look_fit check(const fighter_look::Look &l, int base, int costume);
 	// what's worn that swings (WORN): a list's ops (where, which, the part its strand hangs from: -1 none), a fighter's
 	// list (the strands of each part's owner's that hang from that part, in the work the cast's lists take at most)
 	struct worn_op { u32 at, op; int slot; };
@@ -455,6 +567,8 @@ void random_fighters::forget()
 	mode[0] = mode[1] = 0;
 	seed[0] = seed[1] = 0;
 	cpu = false;
+	for (auto &pl : looks) for (auto &l : pl) l = fighter_look::Look{};
+	custom_on[0] = custom_on[1] = false;
 	names.clear();
 	entries.clear();
 	for (int &h : head_of) h = 0;
@@ -587,21 +701,20 @@ int random_fighters::move_group(u16 key)
 	}
 }
 
-// The book's fighter at place (from 1), from its recipe and its name alone (the same on any machine, and in VF3 Recomp
-// for the names both have): the three as the book has them (the first's stance and basic moves), its head and voice;
-// each move group's owner from its name (the recipe spec's: its FNV-1a hash, then xorshift32, each of the three once at
-// least; a name of two, the third's the first's), then each part group's from the same stream on (each of the three once
-// at least), and its costume; each command key to its group's owner, or the next of the three that has it
-random_fighters::plan random_fighters::make_plan(u32 place)
+// The book's fighter's dice, as a look (see make_plan)
+fighter_look::Look random_fighters::book_look(u32 place, std::string &name)
 {
-	plan p;
-	if (place < 1 || place > entries.size()) return p;
+	using namespace fighter_look;
+	Look l;
+	name.clear();
+	if (place < 1 || place > entries.size()) return l;
 	const entry &e = entries[place - 1];
-	p.name = e.name;
-	p.place = place;
-	for (int i = 0; i < 3; i++) p.three[i] = e.three[i];
-	p.head = e.head;
-	p.voice = e.voice;
+	name = e.name;
+	l.random = true;
+	l.moves = MOVES_MIXED;
+	for (int i = 0; i < 3; i++) l.three[i] = int8_t(e.three[i]);
+	int head = e.head;
+	l.voice = int8_t(e.voice);
 	const int n = e.three[2] < 0 ? 2 : 3;
 	uint32_t h = 2166136261u;
 	for (char c : e.name) { h ^= uint8_t(c); h *= 16777619u; }
@@ -613,42 +726,111 @@ random_fighters::plan random_fighters::make_plan(u32 place)
 		if (std::count(owner, owner + 8, who)) continue;
 		for (;;) { const int g = int(next_x() % 8); if (std::count(owner, owner + 8, owner[g]) > 1) { owner[g] = who; break; } }
 	}
-	for (int g = 0; g < 8; g++) p.moves[g] = owner[g] % n;
-	int part[7];
+	for (int g = 0; g < 8; g++) l.group[g] = u8(owner[g] % n);
+	int part[7], rec[7];
 	for (int g = 0; g < 7; g++) part[g] = int(next_x() % 3);
 	for (int who = 0; who < 3; who++) {
 		if (std::count(part, part + 7, who)) continue;
 		for (;;) { const int g = int(next_x() % 7); if (std::count(part, part + 7, part[g]) > 1) { part[g] = who; break; } }
 	}
-	for (int g = 0; g < 7; g++) p.rec[g] = p.three[part[g] % n] + (next_x() % 2 ? 13 : 0);
+	for (int g = 0; g < 7; g++) rec[g] = e.three[part[g] % n] + (next_x() % 2 ? 13 : 0);
 	// (arms on a torso of another size: the upper arms were inside a big chest, or out in the air: the torso's own)
-	if (size_of(p.rec[G_TORSO]) != size_of(p.rec[1]) || size_of(p.rec[G_TORSO]) != size_of(p.rec[2]))
-		for (int g = 1; g <= G_HANDS; g++) p.rec[g] = p.rec[G_TORSO];
+	if (size_of(rec[G_TORSO]) != size_of(rec[1]) || size_of(rec[G_TORSO]) != size_of(rec[2]))
+		for (int g = 1; g <= G_HANDS; g++) rec[g] = rec[G_TORSO];
 	if (const char *o = getenv("VF2_PLAN")) {   // TESTONLY: "leader,head,torso,arms,forearms,hands,thighs,shins,feet" (records)
 		int v[9];
 		if (sscanf(o, "%d,%d,%d,%d,%d,%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8]) == 9) {
-			p.three[0] = v[0]; p.head = v[1] % 13; p.head_costume = v[1] >= 13;
-			for (int g = 0; g < 7; g++) p.rec[g] = v[2 + g];
+			l.three[0] = int8_t(v[0]); head = v[1];
+			for (int g = 0; g < 7; g++) rec[g] = v[2 + g];
 		}
 	}
+	l.part[HEAD] = int8_t(head);
+	l.part[TORSO] = l.part[HIPS] = int8_t(rec[0]);   // (the hips the torso's: Random fighter's seven groups)
+	l.part[UPPER_ARMS] = int8_t(rec[1]); l.part[FOREARMS] = int8_t(rec[2]); l.part[HANDS] = int8_t(rec[3]);
+	l.part[THIGHS] = int8_t(rec[4]); l.part[SHINS] = int8_t(rec[5]); l.part[FEET] = int8_t(rec[6]);
+	return l;
+}
+
+// A look made a plan: each place OWN the base's (in the costume picked), the moves' sources (OWN the base's), each
+// command key to its group's owner or the next of the three that has it, the basic moves the stance's or the moves'
+// first's, the sizes the torso's unless chosen
+random_fighters::plan random_fighters::resolve(const fighter_look::Look &l, int base, int costume)
+{
+	using namespace fighter_look;
+	const game_cast &g = VF2;
+	plan p;
+	const int ci = g.index_of(base);
+	const int base_rec = ci >= 0 ? g.record_of(ci, costume) : base;
+	auto rec = [&](int v) { return v == OWN ? base_rec : v; };
+	auto who = [&](int v) { return v == OWN ? base : v % 13; };
+	const int head = rec(l.part[HEAD]);
+	p.head = head % 13;
+	p.head_costume = head >= 13;
+	p.rec[G_TORSO] = rec(l.part[TORSO]);
+	p.rec[1] = rec(l.part[UPPER_ARMS]); p.rec[2] = rec(l.part[FOREARMS]); p.rec[G_HANDS] = rec(l.part[HANDS]);
+	p.rec[4] = rec(l.part[THIGHS]); p.rec[5] = rec(l.part[SHINS]); p.rec[6] = rec(l.part[FEET]);
+	const int hips = rec(l.part[HIPS]);
+	p.hips = hips == p.rec[G_TORSO] ? -1 : hips;
+	if (l.moves == MOVES_MIXED) {
+		p.three[0] = who(l.three[0]); p.three[1] = who(l.three[1]); p.three[2] = l.three[2] == OWN ? -1 : l.three[2] % 13;
+		for (int k = 0; k < 8; k++) p.moves[k] = l.group[k] % (p.three[2] < 0 ? 2 : 3);
+	} else if (l.moves == MOVES_ROWS || l.slots_set()) {   // (the base's keys here; the dispatch made by rows and slots)
+		p.by_rows = true;
+		for (int r = 0; r < ROWS; r++) p.rows[r] = l.moves == MOVES_ROWS ? who(l.row[r]) : l.moves == MOVES_ONE ? who(l.three[0]) : base;
+		for (int s = 0; s < SLOTS_MAX; s++) p.slot[s] = s < SLOTS && l.slot[s] != OWN && VF2.index_of(l.slot[s]) >= 0 && VF2.cast[VF2.index_of(l.slot[s])].moves ? who(l.slot[s]) + 1 : 0;
+		p.three[0] = p.three[1] = p.three[2] = base;
+	} else {
+		const int x = l.moves == MOVES_ONE ? who(l.three[0]) : base;
+		p.three[0] = p.three[1] = p.three[2] = x;
+	}
+	const int n = p.three[2] < 0 ? 2 : 3;
 	// the keys: the first's, in its order, then the others' it hasn't
 	std::vector<u16> keys;
-	for (int who = 0; who < n; who++)
-		for (const auto &[k, a] : dispatch(p.three[who]))
+	for (int w = 0; w < n; w++)
+		for (const auto &[k, a] : dispatch(p.three[w]))
 			if (std::find(keys.begin(), keys.end(), k) == keys.end()) keys.push_back(k);
 	for (u16 k : keys) {
-		auto has = [&](int who) { for (const auto &[kk, a] : dispatch(p.three[who])) if (kk == k) return true; return false; };
-		int who = p.moves[move_group(k)];
-		for (int t = 0; t < n && !has(who); t++) who = (who + 1) % n;
-		p.keys.push_back({ k, who });
+		auto has = [&](int w) { for (const auto &[kk, a] : dispatch(p.three[w])) if (kk == k) return true; return false; };
+		int w = p.moves[move_group(k)];
+		for (int t = 0; t < n && !has(w); t++) w = (w + 1) % n;
+		p.keys.push_back({ k, w });
 	}
+	p.voice = who(l.voice);
+	p.basic = l.stance != OWN ? l.stance : l.moves == MOVES_OWN || l.moves == MOVES_ROWS ? base_rec : p.three[0];
+	p.size = l.size == OWN ? -1 : l.size;
+	p.poses = l.pose == OWN ? -1 : l.pose % 13;
+	p.bar = l.random ? -1 : base;
+	p.fit = l.fit;
+	p.custom = !l.random;
+	p.look = l;
+	p.base = base;
+	p.costume = costume;
+	p.base_rec = base_rec;
+	if (p.custom) p.name = ci >= 0 ? g.cast[ci].name : NAME[base % 13];
 	std::map<int, int> look;
 	look[p.head] += 4;
-	for (int g = 0; g < 7; g++) look[p.rec[g] % 13] += g == G_TORSO ? 3 : 1;
+	for (int k = 0; k < 7; k++) look[p.rec[k] % 13] += k == G_TORSO ? 3 : 1;
 	int total = 0, most = 0;
 	for (const auto &[c, w] : look) { total += w; most = std::max(most, w); }
 	p.share = total ? most * 100 / total : 100;
 	p.same_body = p.head == p.rec[G_TORSO] % 13;
+	return p;
+}
+
+// The book's fighter at place (from 1), from its recipe and its name alone (the same on any machine, and in VF3 Recomp
+// for the names both have): the three as the book has them (the first's stance and basic moves), its head and voice;
+// each move group's owner from its name (the recipe spec's: its FNV-1a hash, then xorshift32, each of the three once at
+// least; a name of two, the third's the first's), then each part group's from the same stream on (each of the three once
+// at least), and its costume (book_look); each command key to its group's owner, or the next of the three that has it
+// (resolve)
+random_fighters::plan random_fighters::make_plan(u32 place)
+{
+	if (place < 1 || place > entries.size()) return plan();
+	std::string name;
+	const fighter_look::Look l = book_look(place, name);
+	plan p = resolve(l, l.three[0], 0);
+	p.name = name;
+	p.place = place;
 	return p;
 }
 
@@ -754,6 +936,9 @@ void random_fighters::off()
 	for (auto &n : name_of) n.clear();
 	for (auto &g : part_groups) g.clear();
 	for (int &h : hair_hue) h = -1;
+	for (bool &c : custom) c = false;
+	custom_built[0] = custom_built[1] = false;
+	picked[0] = picked[1] = false;
 	build_stop();
 	picking[0] = picking[1] = false;
 	cpu_made[0] = cpu_made[1] = -1;
@@ -785,8 +970,254 @@ void random_fighters::own(int f)
 	part_groups[f].clear();
 	hair_hue[f] = -1;
 	if (f >= 11 && f <= 12) hair_hue[f + 13] = -1;
+	custom[f] = false;
+	if (f >= 11 && f <= 12) custom[f + 13] = false;
 	for (int side = 0; side < 2; side++)
 		if (tex[side].fighter == f) { set_rewrites(side, false); tex[side].fighter = -1; }
+}
+
+// A program copied (entry and all it reaches, those not copied yet: `at`, old address to new, shared by every key's
+// copies of one owner kept to one set of rows) to w (up to end), its moves of rows not in keep (a bit a row) made to
+// fail (16 ffff: a key never pressed) and a next press's program set just before one (0d) a step on (11 to the next);
+// 13's inline code called where it is (14 its address, then 11 on). Its entry's new address, 0 if it didn't fit or the
+// program isn't the language known (the owner's own program then, every row's)
+const std::set<u32> &random_fighters::resumes_of(int who)
+{
+	auto it = resume_sets.find(who);
+	if (it != resume_sets.end()) return it->second;
+	std::set<u32> &out = resume_sets[who], seen;
+	std::vector<u32> todo;
+	for (const auto &[k, a] : dispatch(who)) todo.push_back(a);
+	while (!todo.empty()) {
+		u32 a = todo.back();
+		todo.pop_back();
+		for (int n = 0; n < 4000 && a < 0x80000 && !seen.count(a); n++) {
+			const int op = prog0[a];
+			if (op >= int(sizeof OP_LEN)) break;
+			seen.insert(a);
+			if (op == OP_MOVE || op == OP_MOVE6 || op == OP_END) break;
+			if (op == OP_GOTO || op == OP_NATIVE) { a = rd0(a + 1); continue; }
+			if (op == OP_BY_DIR) { todo.push_back(rd0(a + 1)); todo.push_back(rd0(a + 5)); a = rd0(a + 9); continue; }
+			if (op == OP_TRY || op == OP_TRY_ON) { out.insert(rd0(a + 1)); todo.push_back(rd0(a + 1)); }
+			if (op == OP_IF || op == OP_IF_NOT) todo.push_back(rd0(a + 1));
+			if (op == OP_KEY) todo.push_back(rd0(a + 3));
+			a += OP_LEN[op];
+		}
+	}
+	return out;
+}
+
+bool random_fighters::keep_set::keeps(u16 move) const
+{
+	const bool listed = std::binary_search(moves.begin(), moves.end(), move);
+	const int row = row_of_move(move);
+	if (only) return listed || (!std::binary_search(owned.begin(), owned.end(), move) && row >= 0 && (rows >> row & 1));
+	return !listed && (row < 0 || (rows >> row & 1));
+}
+
+u32 random_fighters::copy_program(u32 entry, const keep_set &keep, std::map<u32, u32> &at, u32 &w, u32 end, const std::set<u32> &resumes)
+{
+	if (const auto it = at.find(entry); it != at.end()) return it->second;
+	auto op_at = [&](u32 a) -> int { return a < 0x80000 ? prog0[a] : -1; };
+	auto addr = [&](u32 a) { return rd0(a); };
+	// what the entry reaches (not copied yet)
+	std::set<u32> reach;
+	std::vector<u32> todo{ entry };
+	while (!todo.empty()) {
+		u32 a = todo.back();
+		todo.pop_back();
+		for (int n = 0; n < 4000; n++) {
+			if (at.count(a) || reach.count(a)) break;
+			const int op = op_at(a);
+			if (op < 0 || op >= int(sizeof OP_LEN)) return 0;
+			reach.insert(a);
+			if (op == OP_MOVE || op == OP_MOVE6 || op == OP_END) break;
+			if (op == OP_GOTO) { a = addr(a + 1); continue; }
+			if (op == OP_NATIVE) { a = addr(a + 1); continue; }
+			if (op == OP_BY_DIR) { todo.push_back(addr(a + 1)); todo.push_back(addr(a + 5)); a = addr(a + 9); continue; }
+			if (op == OP_TRY || op == OP_TRY_ON || op == OP_IF || op == OP_IF_NOT) todo.push_back(addr(a + 1));
+			if (op == OP_KEY) todo.push_back(addr(a + 3));
+			a += OP_LEN[op];
+		}
+		if (reach.size() > 4000) return 0;
+	}
+	if (reach.empty()) return at.count(entry) ? at[entry] : 0;
+	// (where a failure resumes, every choice point's address in the owner's programs: there the cut's checked first)
+	// laid out in the program's order; a step that ran on into an op not next here gets a jump to it after
+	auto len_of = [&](u32 a) { const int op = op_at(a); return op >= 0 && op < int(sizeof OP_LEN) ? u32(OP_LEN[op]) : 1u; };
+	auto runs_on = [&](u32 a) { const int op = op_at(a); return op != OP_MOVE && op != OP_MOVE6 && op != OP_END && op != OP_GOTO && op != OP_NATIVE && op != OP_BY_DIR; };
+	auto size_of = [&](u32 a) { return op_at(a) == OP_NATIVE ? 10u : len_of(a); };
+	std::map<u32, u32> next_at;
+	u32 n = w;
+	std::vector<u32> order(reach.begin(), reach.end());
+	for (size_t i = 0; i < order.size(); i++) {
+		const u32 a = order[i];
+		next_at[a] = n;
+		if (resumes.count(a)) n += 5;   // (14 check: on only if the link isn't cut)
+		n += size_of(a);
+		if (runs_on(a) && (i + 1 == order.size() || order[i + 1] != a + len_of(a))) n += 5;
+	}
+	if (n > end) return 0;
+	at.insert(next_at.begin(), next_at.end());   // (a resume's address its check's)
+	auto rel = [&](u32 t) { const auto it = at.find(t); return it != at.end() ? it->second : t; };
+	for (size_t i = 0; i < order.size(); i++) {
+		const u32 a = order[i], to = at[a];
+		const int op = op_at(a);
+		const u32 len = len_of(a);
+		u32 out = to;
+		if (resumes.count(a)) { put8(out, OP_CALL); put32(out + 1, cut_at.check); out += 5; }
+		if (op == OP_MOVE || op == OP_MOVE6) {
+			if (!keep.keeps(rd0_16(a + 1))) {   // (another row's: the link cut, then failed; 14 cut, its 5 bytes the move's)
+				put8(out, OP_CALL); put32(out + 1, cut_at.cut);
+				continue;
+			}
+		}
+		if (op == OP_SET_NEXT && i + 1 < order.size() && order[i + 1] == a + len) {
+			const u32 b = order[i + 1];
+			if ((op_at(b) == OP_MOVE || op_at(b) == OP_MOVE6) && !keep.keeps(rd0_16(b + 1))) { put8(out, OP_GOTO); put32(out + 1, at[b]); continue; }
+		}
+		if (op == OP_NATIVE) {   // (its inline code called where it is, then on)
+			put8(out, OP_CALL); put32(out + 1, (a + 5 + 3) & ~3u);
+			put8(out + 5, OP_GOTO); put32(out + 6, rel(addr(a + 1)));
+			continue;
+		}
+		for (u32 k = 0; k < len; k++) put8(out + k, prog0[a + k]);
+		switch (op) {
+		case OP_TRY: case OP_TRY_ON: case OP_GOTO: case OP_IF: case OP_IF_NOT: put32(out + 1, rel(addr(a + 1))); break;
+		case OP_KEY: put32(out + 3, rel(addr(a + 3))); break;
+		case OP_BY_DIR: for (u32 k : { 1u, 5u, 9u }) put32(out + k, rel(addr(a + k))); break;
+		default: break;
+		}
+		if (runs_on(a) && (i + 1 == order.size() || order[i + 1] != a + len)) { put8(out + len, OP_GOTO); put32(out + len + 1, rel(a + len)); }
+	}
+	w = n;
+	return at[entry];
+}
+
+// The cut's native code at w (word aligned), and the ops it fails to: clear (the flag 0), cut (the flag 1, then on at the
+// failing op), check (on at the failing op if the flag's 1), a failing op (16 ffff: a key never pressed), and the
+// last link's way out (14 clear, the failing op)
+random_fighters::cut_code random_fighters::put_cut_code(u32 &w)
+{
+	cut_code c;
+	w = (w + 3) & ~3u;
+	auto op = [&](u32 v) { put32(w, v); w += 4; };
+	c.fail = w + 0x50;
+	c.clear = w;
+	op(I960_LD_R3); op(CUT_FLAGS); op(I960_CLRBIT); op(I960_ST_R3); op(CUT_FLAGS); op(I960_RET);
+	c.cut = w;
+	op(I960_LD_R3); op(CUT_FLAGS); op(I960_SETBIT); op(I960_ST_R3); op(CUT_FLAGS); op(I960_LDA_G4); op(c.fail); op(I960_RET);
+	c.check = w;
+	op(I960_LD_R3); op(CUT_FLAGS); op(I960_BBC | 0x0c); op(I960_LDA_G4); op(c.fail); op(I960_RET);   // (bbc to the ret: 3 words on)
+	while (w < c.fail) op(0);
+	put8(w, OP_KEY_IS); put8(w + 1, 0xff); put8(w + 2, 0xff); w += 3;
+	c.last = w;
+	put8(w, OP_CALL); put32(w + 1, c.clear); put8(w + 5, OP_KEY_IS); put8(w + 6, 0xff); put8(w + 7, 0xff); w += 8;
+	if (m.m_rec) m.m_rec->code_changed(c.clear, c.fail - c.clear);
+	return c;
+}
+
+// A look's commands by rows: every key any of its rows' owners has, each to a chain over the rows, most particular first
+// (throws, attacks on a fighter down, from the ground, in the air, commands, low, then punches and kicks: a row's
+// moves before the plainer ones its owner would fall back to), a row's owner's program kept to that row's moves; rows
+// one after another of one owner, one program; one owner for every row, its own program as it is
+u32 random_fighters::rows_dispatch(const plan &p, int side, u32 cmds, u32 end)
+{
+	using namespace fighter_look;
+	static constexpr int ORDER[ROWS] = { ROW_THROWS, ROW_DOWN, ROW_GETUP, ROW_JUMPING, ROW_SPECIALS, ROW_LOW, ROW_PUNCHES, ROW_KICKS };
+	const int base = p.base;
+	// (the slots given to others: a link each owner, first, its moves for those slots only; the rows' links then lose the
+	// moves those slots had)
+	std::map<int, std::vector<u16>> picked;   // (owner: its moves for the slots it's given)
+	std::vector<u16> given;                   // (the moves of the slots given, the rows' owners': cut from the rows' links)
+	for (int s = 0; s < SLOTS; s++) {
+		if (!p.slot[s]) continue;
+		for (const slot_move &m : SLOT_MOVES) {
+			if (m.slot != s) continue;
+			if (m.fighter == p.slot[s] - 1) picked[m.fighter].push_back(m.move);
+			else given.push_back(m.move);
+		}
+	}
+	for (auto &[who, v] : picked) std::sort(v.begin(), v.end());
+	std::sort(given.begin(), given.end());
+	// (a move given and also picked, its owner's: a slot's own move in another's: kept where picked, cut elsewhere)
+	std::vector<u16> keys;
+	auto add_keys = [&](int who) { for (const auto &[k, a] : dispatch(who)) if (std::find(keys.begin(), keys.end(), k) == keys.end()) keys.push_back(k); };
+	add_keys(base);
+	for (int r = 0; r < ROWS; r++) add_keys(p.rows[r]);
+	for (const auto &[who, v] : picked) add_keys(who);
+	auto entry_of = [&](int who, u16 k) -> u32 { for (const auto &[kk, a] : dispatch(who)) if (kk == k) return a; return 0; };
+	// the chain's links: (owner, rows kept), the rows in ORDER, those one after another of one owner as one
+	std::vector<std::pair<int, keep_set>> links, follow;   // (follow: the keys of a move in progress, a string's next hits)
+	for (const auto &[who, v] : picked) {
+		keep_set k; k.only = true; k.moves = v;
+		for (const slot_move &m : SLOT_MOVES) if (m.fighter == who) k.owned.push_back(m.move);
+		std::sort(k.owned.begin(), k.owned.end());
+		for (u16 mv : v) if (row_of_move(mv) >= 0) k.rows |= 1u << row_of_move(mv);
+		links.push_back({ who, k });
+		// (after its owner's move, a string goes on as its owner's: everything kept but the owner's moves of the slots not
+		// given it; those keys' programs test the move in progress, so they take nothing after another's)
+		keep_set fk; fk.rows = ~0u;
+		for (const slot_move &m : SLOT_MOVES) if (m.fighter == who && !std::binary_search(v.begin(), v.end(), m.move)) fk.moves.push_back(m.move);
+		std::sort(fk.moves.begin(), fk.moves.end());
+		fk.moves.erase(std::unique(fk.moves.begin(), fk.moves.end()), fk.moves.end());
+		follow.push_back({ who, fk });
+	}
+	const size_t first_row = links.size();
+	for (int i = 0; i < ROWS; i++) {
+		const int r = ORDER[i], who = p.rows[r];
+		if (links.size() > first_row && links.back().first == who) links.back().second.rows |= 1u << r;
+		else { keep_set k; k.rows = 1u << r; k.moves = given; links.push_back({ who, k }); }
+	}
+	follow.insert(follow.end(), links.begin() + long(first_row), links.end());
+	const auto &links_normal = links;
+	bool one = true;
+	for (const auto &l : links) one = one && l.first == links[0].first;
+	one = one && picked.empty() && given.empty();
+	u32 w = MOVES_AT + MOVES_SIZE * u32(side);
+	const u32 w_end = w + MOVES_SIZE;
+	for (u32 a = w; a < w + moves_used[side & 1]; a++) put8(a, 0);   // (the side's last made: gone, so a side's bytes are its look's alone)
+	if (!one) cut_at = put_cut_code(w);
+	std::map<std::pair<int, keep_set>, std::map<u32, u32>> copies;
+	u32 d = cmds;
+	for (const u16 k : keys) {
+		if (d + 8 > end) break;
+		const auto &links = (k >> 8) >= 1 && (k >> 8) <= 4 ? follow : links_normal;
+		u32 to = 0;
+		bool same = true;   // (every link's owner's program for the key the same one: the game's common ones)
+		for (const auto &l : links) same = same && entry_of(l.first, k) == entry_of(links[0].first, k);
+		if (one || same) to = entry_of(links[0].first, k);
+		if (!to) for (const auto &l : links) if (!to) to = entry_of(l.first, k);   // (one owner has it)
+		if (!(one || same)) {
+			to = 0;
+			// the links whose owner has the key, each a copy of its program kept to its rows
+			std::vector<u32> entries;
+			for (const auto &[who, keep] : links) {
+				const u32 e = entry_of(who, k);
+				if (!e) continue;
+				std::map<u32, u32> &at = copies[{ who, keep }];
+				u32 c = copy_program(e, keep, at, w, w_end, resumes_of(who));
+				entries.push_back(c ? c : e);
+			}
+			if (entries.size() == 1) to = entries[0];
+			else if (entries.size() > 1 && w + 15 * u32(entries.size()) <= w_end) {
+				to = w;   // (each link: the cut cleared, on failure the next one from the same input; the last's, the cut cleared and failed)
+				for (size_t i = 0; i < entries.size(); i++) {
+					const bool last = i + 1 == entries.size();
+					put8(w, OP_CALL); put32(w + 1, cut_at.clear); w += 5;
+					put8(w, OP_TRY); put32(w + 1, last ? cut_at.last : w + 10); w += 5;
+					put8(w, OP_GOTO); put32(w + 1, entries[i]); w += 5;
+				}
+			}
+			else if (!entries.empty()) to = entries[0];
+		}
+		if (!to) continue;
+		put8(d, OP_KEY); put8(d + 1, u8(k)); put8(d + 2, u8(k >> 8)); put32(d + 3, to);
+		d += 7;
+	}
+	moves_used[side & 1] = w - (MOVES_AT + MOVES_SIZE * u32(side));
+	if (getenv("VF2_RANDLOG")) fprintf(stderr, "rows dispatch side %d: %zu keys, %u bytes of programs\n", side, keys.size(), w - (MOVES_AT + MOVES_SIZE * u32(side)));   // TESTONLY
+	return d;
 }
 
 // Fighter number f made the plan's fighter: its record (in the place for f), and f's entries in the tables by
@@ -795,7 +1226,10 @@ void random_fighters::build(int f, const plan &p, int side)
 {
 	const int b = f % 13, torso = p.rec[G_TORSO];
 	const u32 at_ = MADE_AT + MADE * u32(f), hdr = at_, colour = at_ + 0x50, blk = at_ + 0x100, far34 = at_ + 0x440, far44 = at_ + 0x480, cmds = at_ + 0x500;
-	if (f == 11 || f == 12) made[f - 11] = { p.place, colour_rng };
+	if (f == 11 || f == 12) {
+		made[f - 11] = made_key{ p.place, colour_rng, {} };
+		if (p.custom) fighter_look::to_words(p.look, p.base, p.costume, made[f - 11].look);
+	}
 	// the record: the torso's (its skeleton, sizes and weight, torso and its swinging parts, the rest of its body's),
 	// its own parts' list, the head's texture set, colours of its own
 	const u32 t_rec = record(torso);
@@ -808,13 +1242,18 @@ void random_fighters::build(int f, const plan &p, int side)
 	const u32 n = COLOUR_NUMBER[f == 11 ? 0 : f == 12 ? 1 : 2];
 	int giver = p.head + (f >= 13 || p.head_costume ? 13 : 0);
 	if (getenv("VF2_GIVER")) giver = p.rec[G_TORSO];   // TESTONLY: the torso's colours (to compare a body with its own)
-	colours(n, giver);
-	// (its hair's hue: from the colours' draw as it stands (online, the match's seed's), not a draw of its own)
-	hair_hue[f] = int(((colour_rng ^ 0x5bd1e995u) * 2654435761u >> 8) % 1000u);
+	if (p.custom) colours_look(n, giver, p.look.outfit != fighter_look::OWN ? p.look.outfit : p.base_rec, p.look);
+	else colours(n, giver);
+	// (its hair's hue: from the colours' draw as it stands (online, the match's seed's), not a draw of its own; a look's
+	// its own, none as made)
+	hair_hue[f] = p.custom ? (p.look.hair >= 0 ? p.look.hair * 1000 / fighter_look::HUES : -1) : int(((colour_rng ^ 0x5bd1e995u) * 2654435761u >> 8) % 1000u);
 	if (f >= 11 && f <= 12) hair_hue[f + 13] = hair_hue[f];
+	custom[f] = p.custom;
+	if (f >= 11 && f <= 12) custom[f + 13] = p.custom;
 	put8(colour, u8(n));
 	int slot_rec[16];
 	for (int g = 0; g < 7; g++) for (int s : GROUPS[g]) slot_rec[s] = p.rec[g];
+	if (p.hips >= 0) slot_rec[0] = p.hips;   // (a look's hips apart: part 0 alone, the waist the torso's (+38 swaps both))
 	slot_rec[2] = p.head + ((f >= 13 || p.head_costume) && p.head != DURAL ? 13 : 0);
 	groups_of(slot_rec, p.rec[G_HANDS], torso, part_groups[f]);
 	for (int s = 0; s < 16; s++) {
@@ -825,15 +1264,28 @@ void random_fighters::build(int f, const plan &p, int side)
 	}
 	put32(hdr + 0x34, far34);
 	put32(hdr + 0x44, far44);
-	put32(hdr + 0x14, rd0(record(p.three[0]) + 0x14));   // (the first's basic moves: its stance and walk)
+	put32(hdr + 0x14, rd0(record(p.basic >= 0 ? p.basic : p.three[0]) + 0x14));   // (the first's basic moves: its stance and walk; a look's chosen)
+	if (p.size >= 0) for (u32 k = 0x18; k <= 0x2c; k += 4) put32(hdr + k, rd0(record(p.size) + k));   // (a look's sizes and weight)
+	if (p.fit) {   // (a look's skeleton fitted: the torso's, each limb's bones its part's owner's: in its place's last 0x200)
+		const u32 sk = at_ + FIT_AT, from = rd0(t_rec + 4);
+		for (u32 k = 0; k < 45; k++) put32(sk + 4 * k, rd0(from + 4 * k));
+		for (const auto &js : FIT_JOINTS) {
+			const u32 own = rd0(record(slot_rec[js[1]]) + 4);
+			for (u32 k = 0; k < 3; k++) put32(sk + 12 * u32(js[0]) + 4 * k, rd0(own + 12 * u32(js[0]) + 4 * k));
+		}
+		put32(hdr + 4, sk);
+	}
 	put32(hdr + 0x30, rd0(record(slot_rec[2]) + 0x30));   // (the head's texture set; one of its own, build_textures)
-	// (both hands' poses, the hands': in the block, and +3c the first's)
+	// (both hands' poses, the hands': in the block, and +3c the first's; hands with none (Dural's, +3c 0) none, as hers:
+	// her block is the 16 parts alone, what follows it no poses)
 	const bool old = getenv("VF2_TEXTURES_OLD") != nullptr;   // TESTONLY: as before (the head's set, the hands' first only)
-	if (!old) for (u32 k = 0x40; k < 0x240; k += 4) put32(blk + k, rd0(rd0(record(p.rec[G_HANDS])) + k));
-	put32(hdr + 0x3c, old ? rd0(record(p.rec[G_HANDS]) + 0x3c) : blk + 0x40);
+	const bool poses = has_poses(p.rec[G_HANDS]);
+	if (!old && poses) for (u32 k = 0x40; k < 0x240; k += 4) put32(blk + k, rd0(rd0(record(p.rec[G_HANDS])) + k));
+	put32(hdr + 0x3c, !poses ? 0 : old ? rd0(record(p.rec[G_HANDS]) + 0x3c) : blk + 0x40);
 	put32(hdr + 0x40, rd0(record(slot_rec[2]) + 0x40));
 	put32(hdr + 0x48, rd0(record(slot_rec[2]) + 0x48));   // (its portrait's hair, hair_model: its head's, not its torso's)
 	if (!old) build_textures(f, p, side, slot_rec, giver, n);
+	if (p.custom && p.look.detail >= 0) detail_rows(n, p.look.detail);
 	put32(RECORDS + 4 * u32(f), hdr);
 	if (f >= 11 && f <= 12) put32(RECORDS + 4 * u32(f + 13), hdr);
 	// the head: its faces (Dural has none: her head is part 2) and what swings from it
@@ -853,23 +1305,26 @@ void random_fighters::build(int f, const plan &p, int side)
 	// three that has it: make_plan)
 	auto where = [&](int i, u16 k) -> u32 { for (const auto &[kk, a] : dispatch(p.three[i])) if (kk == k) return a; return 0; };
 	u32 w = cmds;
-	for (const auto &[k, who] : p.keys) {
-		const u32 a = where(who, k);
-		if (!a || w + 8 > MADE_AT + MADE * u32(f + 1)) continue;
-		put8(w, 0x0e); put8(w + 1, u8(k)); put8(w + 2, u8(k >> 8)); put32(w + 3, a);
-		w += 7;
-	}
+	const u32 cmds_end = at_ + (p.fit ? FIT_AT : MADE);
+	if (p.by_rows) w = rows_dispatch(p, side, cmds, cmds_end);
+	else
+		for (const auto &[k, who] : p.keys) {
+			const u32 a = where(who, k);
+			if (!a || w + 8 > cmds_end) continue;
+			put8(w, 0x0e); put8(w + 1, u8(k)); put8(w + 2, u8(k >> 8)); put32(w + 3, a);
+			w += 7;
+		}
 	put8(w, 0x10);
 	put32(COMMANDS + 4 * u32(b), cmds);
-	// its voice, the first's move at a round's end; the torso's win poses
+	// its voice, the first's move at a round's end; the torso's win poses (a look's chosen)
 	for (int s = 1; s < N_VOICES; s++)
 		if (const u32 was = rd0(VOICES + 4 * u32(s))) put32(VOICE_COPIES + 0x34 * u32(s - 1) + 4 * u32(b), rd0(was + 4 * u32(p.voice)));
 	for (int s = 1; s < N_VOICES; s++)   // (and their lengths: the round's end waits for the win words')
 		if (rd0(VOICE_LENGTHS + 4 * u32(s))) put16(LENGTH_COPIES + 0x20 * u32(s) + 2 * u32(b), voice_length(s, p.voice));
 	put32(ROUND_COPY + 4 * u32(b), rd0(ROUND_MOVES + 4 * u32(p.three[0])));
-	for (u32 t = 0; t < N_POSES; t++) put16(POSE_COPIES + 0x20 * t + 2 * u32(b), rd0_16(rd0(POSES + 4 * t) + 2 * u32(torso % 13)));
-	// (its energy bar's name: the first's picture, the box the name is drawn in over it, hud_names)
-	for (int side = 0; side < 2; side++) put32(BAR_COPIES + 0x40 * u32(side) + 4 * u32(b), rd0(BAR_NAMES[side] + 4 * u32(p.three[0])));
+	for (u32 t = 0; t < N_POSES; t++) put16(POSE_COPIES + 0x20 * t + 2 * u32(b), rd0_16(rd0(POSES + 4 * t) + 2 * u32(p.poses >= 0 ? p.poses : torso % 13)));
+	// (its energy bar's name: the first's picture, the box the name is drawn in over it, hud_names; a look's its base fighter's)
+	for (int side = 0; side < 2; side++) put32(BAR_COPIES + 0x40 * u32(side) + 4 * u32(b), rd0(BAR_NAMES[side] + 4 * u32(p.bar >= 0 ? p.bar : p.three[0])));
 	name_of[f] = p.name;
 	head_of[f] = p.head;
 	if (f >= 11 && f <= 12) name_of[f + 13] = p.name;
@@ -888,6 +1343,7 @@ u32 random_fighters::next_colour(u32 n)
 	if (!x && seeded) x = 1;
 	if (!x && getenv("VF2_COLOUR_SEED")) x = u32(atoi(getenv("VF2_COLOUR_SEED")));   // TESTONLY
 	if (!x) x = u32(std::chrono::steady_clock::now().time_since_epoch().count()) * 2654435761u ^ 0x85ebca6bu;
+	if (!x) x = 1;   // (an xorshift's one state it never leaves: never from the clock either, nor a state's 0)
 	x ^= x << 13; x ^= x >> 17; x ^= x << 5;
 	return n ? x % n : 0;
 }
@@ -950,6 +1406,64 @@ void random_fighters::colours(u32 n, int giver)
 	}
 	for (u32 row = 0; row < 7; row++) flat_copy(n, row, u32(giver), row);
 	if (getenv("VF2_RANDLOG")) fprintf(stderr, "COLOURS %u from %d: theme %d turn %.3f, main h%.2f s%.2f v%.2f -> h%.2f s%.2f v%.2f\n", n, giver, theme, turn, ref.h, ref.s, ref.v, t.h, t.s, t.v);   // TESTONLY
+}
+
+// A look's colours (Customize's: nothing drawn): the giver's (its head's: the skin and the faces' rows) as they are;
+// the clothes' main colour the outfit's (a record's main ramp: the base fighter's own, in the costume picked, or a set
+// chosen) or a colour of its own, the skin a colour of its own, each at the ramp's own shading (paint_ramp); the rows'
+// clothes colours (not faces: flat_copy) given the details' hue, else as they are
+void random_fighters::colours_look(u32 n, int giver, int outfit, const fighter_look::Look &l)
+{
+	col_theme = THEME_TURN;
+	col_turn = 0;
+	col_plain = true;   // (the rows as they are: the details' hue once they're all in, detail_rows)
+	const u32 sr = RAMP_NEW + RAMP_SIZE * u32(giver), dr = RAMP_NEW + RAMP_SIZE * n;
+	const u32 mr = outfit >= 0 && outfit < N_RECORDS ? RAMP_NEW + RAMP_SIZE * u32(outfit) : sr;
+	for (u32 k = 0; k < 0x180; k += 2) put16(dr + k, rd16(sr + k));
+	for (u32 k = 0x180; k < RAMP_SIZE; k += 2) put16(dr + k, rd16(mr + k));
+	if (l.skin) paint_ramp(dr, l.skin);
+	if (l.main) paint_ramp(dr + 0x180, l.main);
+	for (u32 row = 0; row < 7; row++) flat_copy(n, row, u32(giver), row);
+	if (getenv("VF2_RANDLOG")) fprintf(stderr, "COLOURS %u from %d: a look's, outfit %d skin %06x main %06x detail %d\n", n, giver, l.outfit, l.skin & 0xffffff, l.main & 0xffffff, l.detail);   // TESTONLY
+}
+
+// A look's details: colour number n's rows 2-6 (0 and 1 are the faces': brows, lids, eyes, lips; build_textures keeps
+// them the head's), each colour in them not grey, black or white given the hue (0 to fighter_look::HUES), its
+// saturation and brightness kept: the clothes' patterns and prints, and what the head wears in them (Pai's gold row 3:
+// her trousers' embroidery and her hair's ornament), golds and browns too (Random fighter's themes keep every warm
+// colour, as faces')
+void random_fighters::detail_rows(u32 n, int hue)
+{
+	for (u32 r = 2; r < 7; r++) {
+		const u32 at = FLAT_NEW + FLAT_SIZE * n + 0x60 * r;
+		for (u32 i = 0; i < 16; i++) {
+			const u32 a = at + 2 * i;
+			hsv c = to_hsv(level(rd16(a)), level(rd16(a + 0x20)), level(rd16(a + 0x40)));
+			if (c.s <= 0.28f || c.v <= 0.12f) continue;   // (greys, black and white as they are)
+			c.h = float(hue) / float(fighter_look::HUES);
+			float cr, cg, cb;
+			to_rgb(c, cr, cg, cb);
+			put16(a, raw(cr)); put16(a + 0x20, raw(cg)); put16(a + 0x40, raw(cb));
+		}
+	}
+}
+
+// A ramp (64 levels, its channels 0x80 apart) the colour rgb (0x01RRGGBB) at each level's own brightness (its brightest
+// channel's, against the ramp's brightest): the shading as it was, in that colour
+void random_fighters::paint_ramp(u32 at, u32 rgb)
+{
+	const float cr = float(rgb >> 16 & 255) / 255.f, cg = float(rgb >> 8 & 255) / 255.f, cb = float(rgb & 255) / 255.f;
+	float v[64], top = 0;
+	for (int i = 0; i < 64; i++) {
+		const u32 q = at + 2 * u32(i);
+		v[i] = std::max({ level(rd16(q)), level(rd16(q + 0x80)), level(rd16(q + 0x100)) });
+		top = std::max(top, v[i]);
+	}
+	for (int i = 0; i < 64; i++) {
+		const float k = top > 0 ? v[i] / top : 1.f;
+		const u32 q = at + 2 * u32(i);
+		put16(q, raw(cr * k)); put16(q + 0x80, raw(cg * k)); put16(q + 0x100, raw(cb * k));
+	}
 }
 
 // A row of the textures' colours (16), from colour number from's row to n's: its cool colours turned as the clothes'
@@ -1037,13 +1551,18 @@ std::vector<u32> random_fighters::worn_models(int rec, const std::vector<int> &s
 	return ms;
 }
 
-void random_fighters::build_textures(int f, const plan &p, int side, const int slot_rec[16], int giver, u32 n)
+void random_fighters::build_textures(int f, const plan &p, int side, const int slot_rec[16], int giver, u32 n, bool dry, int *lost_out, int *unmatched_out)
 {
-	tex_side &t = tex[side];
-	set_rewrites(side, false);
+	tex_side scratch;
+	tex_side &t = dry ? scratch : tex[side];
+	if (!dry) set_rewrites(side, false);
 	t.rewrite.clear();
 	t.fighter = f;
 	const int H = p.head;   // (the head's character)
+	// (a look's hips apart: an eighth group, the torso's the waist and the torso; else Random fighter's seven)
+	const int NG = p.hips >= 0 ? 8 : 7;
+	auto slots_of = [&](int g) -> const std::vector<int> & { return g == G_HIPS ? HIPS_SLOTS : g == G_TORSO && p.hips >= 0 ? TORSO_SLOTS : GROUPS[size_t(g)]; };
+	auto rec_of = [&](int g) { return g == G_HIPS ? p.hips : p.rec[g]; };
 	auto inside = [](int tx, int ty) { return tx >= 0 && ty >= 0 && tx < TW && ty < TH && (tx >= 8 || ty >= 8); };
 	// a model's texture headers on a side (u16 indexes into the texture ROM): from, count
 	auto headers = [&](u32 model, int sd, u32 &from, u32 &count) {
@@ -1065,10 +1584,10 @@ void random_fighters::build_textures(int f, const plan &p, int side, const int s
 		std::vector<u32> ms;
 		const u32 r = record(rec);
 		for (u32 o : { 0u, 0x34u, 0x44u })
-			if (const u32 q = rd0(r + o)) for (int s : GROUPS[g]) ms.push_back(rd0(q + 4 * u32(s)));
+			if (const u32 q = rd0(r + o)) for (int s : slots_of(g)) ms.push_back(rd0(q + 4 * u32(s)));
 		if (g == G_TORSO) if (const u32 q = rd0(r + 0x38)) for (u32 k = 0; k < 4; k++) ms.push_back(rd0(q + 4 * k));
-		for (u32 mdl : worn_models(rec, GROUPS[g])) ms.push_back(mdl);   // (what swings from them)
-		if (g == G_HANDS) {   // (the hands' poses, both hands', in the record's block)
+		for (u32 mdl : worn_models(rec, slots_of(g))) ms.push_back(mdl);   // (what swings from them)
+		if (g == G_HANDS && has_poses(rec)) {   // (the hands' poses, both hands', in the record's block)
 			const u32 b = rd0(r);
 			for (u32 k = 0x40; k < 0xc0; k += 4) ms.push_back(rd0(b + k));
 			for (u32 k = 0x1c0; k < 0x240; k += 4) ms.push_back(rd0(b + k));
@@ -1102,14 +1621,14 @@ void random_fighters::build_textures(int f, const plan &p, int side, const int s
 			for (u32 k = 0; k < 15; k++) if (const u32 m = rd0(q + 24 * k + 4); m && m < 0x2000) mark(m, H);
 	if (H < int(std::size(MISC_TILES)))
 		for (int ty = 0; ty < TH; ty++) for (int tx = 0; tx < TW; tx++) if (MISC_TILES[H][ty] >> tx & 1) who[ty * TW + tx] = s8(H);
-	for (int g = 0; g < 7; g++) if (p.rec[g] % 13 == H) for (u32 mdl : group_models(p.rec[g], g)) mark(mdl, H);
+	for (int g = 0; g < NG; g++) if (rec_of(g) % 13 == H) for (u32 mdl : group_models(rec_of(g), g)) mark(mdl, H);
 	// the others' parts: their textures' rectangles, those that overlap as one
 	struct comp { int ch, x, y, w, h, dx = 0, dy = 0; bool placed = false; };
 	std::vector<comp> comps;
-	for (int g = 0; g < 7; g++) {
-		const int ch = p.rec[g] % 13;
+	for (int g = 0; g < NG; g++) {
+		const int ch = rec_of(g) % 13;
 		if (ch == H) continue;
-		for (u32 mdl : group_models(p.rec[g], g)) {
+		for (u32 mdl : group_models(rec_of(g), g)) {
 			u32 from, count;
 			headers(mdl, 0, from, count);
 			for (u32 k = 0; k < count; k++) {
@@ -1173,7 +1692,7 @@ void random_fighters::build_textures(int f, const plan &p, int side, const int s
 	t.applied = false;
 	t.busy = false;
 	t.head_set = rd0(record(slot_rec[2]) + 0x30);
-	texture_set_now(f, side);
+	if (!dry) texture_set_now(f, side);
 	// The colours: each row a part uses, of its record's (the head's: the giver's, as colours made them), in its own
 	// place if the head doesn't use it, else in one free; then the headers: a moved texture's place, a moved row's
 	// colour number
@@ -1190,16 +1709,16 @@ void random_fighters::build_textures(int f, const plan &p, int side, const int s
 	rows[1] = { giver, 1 };
 	for (u32 mdl : head_models(slot_rec[2])) rows_of(mdl, [&](int r) { rows[r] = { giver, r }; });
 	if (const u32 hair = hair_model(slot_rec[2])) rows_of(hair, [&](int r) { rows[r] = { giver, r }; });   // (its portrait's hair)
-	for (int g = 0; g < 7; g++) if (p.rec[g] == giver) for (u32 mdl : group_models(p.rec[g], g)) rows_of(mdl, [&](int r) { rows[r] = { giver, r }; });
+	for (int g = 0; g < NG; g++) if (rec_of(g) == giver) for (u32 mdl : group_models(rec_of(g), g)) rows_of(mdl, [&](int r) { rows[r] = { giver, r }; });
 	auto same = [&](const row_src &a, int rec, int row) {
 		for (u32 k = 0; k < 0x60; k += 2)
-			if (rd16(FLAT_NEW + FLAT_SIZE * u32(a.rec) + 0x60 * u32(a.row) + k) != rd16(FLAT_NEW + FLAT_SIZE * u32(rec) + 0x60 * u32(row) + k)) return false;
+			if (rd16(flat_of(a.rec) + 0x60 * u32(a.row) + k) != rd16(flat_of(rec) + 0x60 * u32(row) + k)) return false;
 		return true;
 	};
 	std::map<int, std::array<int, 7>> remap;   // (a record's rows: where they are)
 	int unmatched = 0;
-	for (int g = 0; g < 7; g++) {
-		const int rec = p.rec[g];
+	for (int g = 0; g < NG; g++) {
+		const int rec = rec_of(g);
 		if (rec == giver) continue;
 		auto &rm = remap.emplace(rec, std::array<int, 7>{ -1, -1, -1, -1, -1, -1, -1 }).first->second;
 		for (u32 mdl : group_models(rec, g))
@@ -1213,6 +1732,9 @@ void random_fighters::build_textures(int f, const plan &p, int side, const int s
 				rm[size_t(r)] = to;
 			});
 	}
+	if (lost_out) *lost_out = lost;
+	if (unmatched_out) *unmatched_out = unmatched;
+	if (dry) return;
 	for (u32 r = 0; r < 7; r++) if (rows[r].rec >= 0 && rows[r].rec != giver) flat_copy(n, r, u32(rows[r].rec), u32(rows[r].row));
 	FILE *log = getenv("VF2_TEXLOG") ? fopen(getenv("VF2_TEXLOG"), "a") : nullptr;   // TESTONLY
 	if (log) {   // TESTONLY
@@ -1223,8 +1745,8 @@ void random_fighters::build_textures(int f, const plan &p, int side, const int s
 			for (u32 k = 0; k < count; k++) fprintf(log, "HEAD %d %x %x %04x %04x %04x %04x\n", side, mdl, from + 4 * k, trd0(from + 4 * k), trd0(from + 4 * k + 2), trd0(from + 4 * k + 1), trd0(from + 4 * k + 3));
 		}
 	}
-	for (int g = 0; g < 7; g++) {
-		const int rec = p.rec[g], ch = rec % 13;
+	for (int g = 0; g < NG; g++) {
+		const int rec = rec_of(g), ch = rec % 13;
 		if (rec == giver && ch == H) continue;   // (the head's own)
 		std::array<int, 7> rm{ -1, -1, -1, -1, -1, -1, -1 };
 		if (const auto it = remap.find(rec); it != remap.end()) rm = it->second;
@@ -1362,8 +1884,8 @@ u32 random_fighters::random_named()
 {
 	m.random_fighter_names();
 	if (entries.empty()) return 1;
-	static u32 clock = u32(std::chrono::steady_clock::now().time_since_epoch().count()) ^ 0x9e3779b9u;
-	u32 &x = seeded ? draw_rng : clock;   // (online: the match's seed's)
+	if (!named_clock) named_clock = u32(std::chrono::steady_clock::now().time_since_epoch().count()) ^ 0x9e3779b9u;
+	u32 &x = seeded ? draw_rng : named_clock;   // (online: the match's seed's; else the board's own: the preview's board runs on its own thread)
 	if (!x) x = 1;
 	x ^= x << 13; x ^= x >> 17; x ^= x << 5;
 	return 1 + x % u32(entries.size());   // (the whole book's)
@@ -1378,7 +1900,7 @@ void random_fighters::frame()
 	auto rd_ram = [&](u32 o) { u32 v; memcpy(&v, &ram[o], 4); return v; };
 	auto block = [&](int pl) -> int { const u32 b = rd_ram(0x804 + 4 * u32(pl)); return b >= 0x500000 && b - 0x500000 + 0x800 < ram.size() ? int(b - 0x500000) : -1; };   // (all of the block this reads and writes, to +76c: a pointer near RAM's end, a snapshot's RAM, wrote past it)
 	const u8 game = ram[0x2b];
-	if (game == 7 && !from_select) select_at = u32(m.m_frame_number);   // (a select's first frame: select_inputs' pace from the next)
+	if (game == 7 && !from_select) { select_at = u32(m.m_frame_number); picked[0] = picked[1] = false; }   // (a select's first frame: select_inputs' pace from the next)
 	// (the select's objects, player 1's at [50083c], player 2's at [500840]: +4 the side, the first word's bit 31
 	// on, 3 in (kept after the select), 1 picking (clear once picked))
 	for (int pl = 0; pl < 2; pl++) {
@@ -1387,7 +1909,8 @@ void random_fighters::frame()
 		const u32 flags = there ? rd_ram(o - 0x500000) : 0;
 		const bool in = (flags >> 31) && (flags & 8), now_picking = in && (flags & 2);
 		if (game == 7) at_select[pl] = (flags & 8) != 0;   // (bit 31 goes on the select's last frame, 3 stays)
-		if (!mode[pl]) { picking[pl] = false; continue; }
+		if (there && (flags & 2)) picked[pl] = true;
+		if (!mode[pl]) { picking[pl] = false; custom_frame(pl, game, flags); continue; }
 		const int carrier = 11 + pl;
 		if (now_picking && !picking[pl]) { build(carrier, make_plan(seed_for(pl)), pl); }
 		picking[pl] = now_picking;
@@ -1466,6 +1989,17 @@ void random_fighters::frame()
 		if (cpu_made[pl] >= 0) { own(cpu_made[pl]); cpu_made[pl] = -1; }
 		const int other = bl >= 0 && block(pl ^ 1) >= 0 ? ram[block(pl ^ 1) + 0x1b1] : -1;
 		if (f % 13 >= 11 || f % 13 == other % 13) continue;
+		if (const char *t = getenv("VF2_CPU_ROWS")) {   // TESTONLY: the computer's fighter its own, its moves by rows (P,K,L,T,S,J,G,D: fighter numbers, -1 own)
+			fighter_look::Look l;
+			int x[fighter_look::ROWS];
+			if (sscanf(t, "%d,%d,%d,%d,%d,%d,%d,%d", &x[0], &x[1], &x[2], &x[3], &x[4], &x[5], &x[6], &x[7]) == fighter_look::ROWS) {
+				for (int i = 0; i < fighter_look::ROWS; i++) l.row[i] = int8_t(x[i]);
+				l.moves = fighter_look::MOVES_ROWS;
+				build(f, resolve(l, f % 13, f >= 13), pl);
+				cpu_made[pl] = f;
+				continue;
+			}
+		}
 		build(f, make_plan(random_named()), pl);
 		cpu_made[pl] = f;
 	}
@@ -1490,10 +2024,58 @@ void random_fighters::frame()
 	std::string hud[2];
 	if (game == 9 || game == 3)   // (a fight; the attract's, its demo's bars)
 		for (int pl = 0; pl < 2; pl++)
-			if (const int bl = block(pl); bl >= 0 && ram[bl + 0x1b0] < N_RECORDS) hud[pl] = name_of[ram[bl + 0x1b0]];
+			if (const int bl = block(pl); bl >= 0 && ram[bl + 0x1b0] < N_RECORDS && !custom[ram[bl + 0x1b0]]) hud[pl] = name_of[ram[bl + 0x1b0]];   // (a look's: its base fighter's on the bar, no name under it)
 	std::lock_guard<std::mutex> lk(m.m_hud_mx);
 	m.m_random_hud[0] = hud[0];
 	m.m_random_hud[1] = hud[1];
+}
+
+// Game > Customize, after each frame for a player on Normal: as a select they were at ends, the look they wear for the
+// fighter they picked (its number and costume, the block's +1b0), if not as made, made on their carrier, and the block
+// the carrier's (as a random fighter's from there on: the fight loads it); as made, nothing. Made on the select's last
+// frame (its object's flags: bit 31 off, 3 still on), so it's the carrier's whichever comes next: the VS screen (8), a
+// frame of the game's that a frame's end can pass over (on some stages the fight's first follows the select's, 7 then
+// 9, the fight's models loaded in between). Once a VS screen: a challenger's select's player already in has the
+// carrier already. The carrier's texture set the one the game asks for at the VS screen (texture_set_now)
+void random_fighters::custom_frame(int pl, int game, u32 flags)
+{
+	auto &ram = m.m_workram;
+	const bool last = game == 7 && (flags & 8) && !(flags >> 31), vs = game == 8 || (game == 9 && from_select);
+	if (!last && !vs) { custom_built[pl] = false; return; }
+	if (!custom_on[pl] || !from_select || !at_select[pl] || !picked[pl]) return;   // (a winner held through a challenger's select: as at their pick)
+	u32 b;
+	memcpy(&b, &ram[0x804 + 4 * u32(pl)], 4);
+	if (b < 0x500000 || b - 0x500000 + 0x800 >= ram.size()) return;
+	const u32 bl = b - 0x500000;
+	const int carrier = 11 + pl, f = ram[bl + 0x1b0];
+	if (!custom_built[pl] && f < N_RECORDS && f % 13 < 11) {
+		custom_built[pl] = true;
+		const int base = f % 13, costume = f >= 13 ? 1 : 0;
+		const fighter_look::Look &l = looks[pl][base];
+		if (l.made() || (check(l, base, costume).refused() && !getenv("VF2_LOOK_UNCHECKED"))) return;   // TESTONLY: VF2_LOOK_UNCHECKED, a refused look made all the same
+		build(carrier, resolve(l, base, costume), pl);
+		ram[bl + 0x1b0] = ram[bl + 0x1b1] = u8(carrier);
+	}
+	if (vs && ram[bl + 0x1b0] == carrier && custom[carrier]) texture_set_now(carrier, pl);
+}
+
+// A look's fit, as a build on player side's carrier would find it (nothing written): Random fighter's size guard (the
+// upper arms or forearms of another size than the torso: inside a big chest, or out in the air; their owners' skeleton's
+// second joint, size_of), then the textures (build_textures dry: each part's must find room on the side's sheet;
+// rows unmatched draw in another row's colours, said but not refused)
+model2a::look_fit random_fighters::check(const fighter_look::Look &l, int base, int costume)
+{
+	model2a::look_fit r;
+	if (!known || l.made()) return r;
+	const plan p = resolve(l, base, costume);
+	const int t = size_of(p.rec[G_TORSO]), a = std::max(size_of(p.rec[1]), size_of(p.rec[2])), b = std::min(size_of(p.rec[1]), size_of(p.rec[2]));
+	r.arms = a > t ? 1 : b < t ? 2 : 0;
+	int slot_rec[16];
+	for (int g = 0; g < 7; g++) for (int s : GROUPS[g]) slot_rec[s] = p.rec[g];
+	if (p.hips >= 0) slot_rec[0] = p.hips;
+	slot_rec[2] = p.head + (p.head_costume && p.head != DURAL ? 13 : 0);
+	build_textures(11, p, 0, slot_rec, p.head + (p.head_costume ? 13 : 0), COLOUR_NUMBER[0], true, &r.lost, &r.unmatched);
+	return r;
 }
 
 // The round-1 build (model2_video's): a fighter's models by group, feet up as VF1 Recomp's: 0 the feet, 1 the shins, 2
@@ -1535,6 +2117,7 @@ void random_fighters::groups_of(const int slot_rec[16], int hands, int torso, st
 			e = nx;
 		}
 	}
+	if (!has_poses(hands)) return;   // (Dural's: none)
 	const u32 b = rd0(record(hands));
 	for (u32 k = 0x40; k < 0xc0; k += 4) put(rd0(b + k), 7);
 	for (u32 k = 0x1c0; k < 0x240; k += 4) put(rd0(b + k), 7);
@@ -1572,7 +2155,7 @@ void random_fighters::build_frame(int game)
 			if (f >= N_RECORDS) continue;
 			want[pl] = f;
 			if (!was) {   // (the intro's first frame: whose)
-				build_side[pl] = !name_of[f].empty() && name_of[f] != built[pl];
+				build_side[pl] = !name_of[f].empty() && !custom[f] && name_of[f] != built[pl];
 				if (build_side[pl]) built[pl] = name_of[f];
 			}
 			if (build_side[pl]) start[pl] = intro_at + BUILD_DELAY;
@@ -1588,8 +2171,15 @@ void random_fighters::build_frame(int game)
 			const int f = ram[b - 0x500000 + 0x1b0];
 			if (f < N_RECORDS) want[pl] = f;
 		}
+	if (hide_side >= 0 && hide_side < 2 && game == 9) {   // (the preview's: that side's fighter as one not built yet, so not drawn)
+		u32 b;
+		memcpy(&b, &ram[0x804 + 4 * hide_side], 4);
+		if (want[hide_side] < 0 && b >= 0x500000 && b - 0x500000 + 0x200 < ram.size() && ram[b - 0x500000 + 0x1b0] < N_RECORDS) want[hide_side] = ram[b - 0x500000 + 0x1b0];
+		start[hide_side] = int64_t(1) << 50;
+	}
 	for (int pl = 0; pl < 2; pl++)
-		if (want[pl] >= 0 && !name_of[want[pl]].empty() && head_of[want[pl]] != DURAL && head_of[want[pl]] != 8) hue[pl] = hair_hue[want[pl]] + (head_of[want[pl]] == 3 ? 1000 : 0);   // (Dural's chrome and Shun's white hair as they are)
+		if (want[pl] >= 0 && !name_of[want[pl]].empty() && hair_hue[want[pl]] >= 0 && (custom[want[pl]] || (head_of[want[pl]] != DURAL && head_of[want[pl]] != 8)))
+			hue[pl] = hair_hue[want[pl]] + (head_of[want[pl]] == 3 ? 1000 : 0);   // (Random's: Dural's chrome and Shun's white hair as they are; a look's as it says)
 	model2_video &v = *m.m_video;
 	if (v.m_portraits != (game == 7)) { m.render_wait(); v.m_portraits = game == 7; }
 	if (start[0] < 0 && start[1] < 0 && hue[0] < 0 && hue[1] < 0) { build_stop(); return; }
@@ -1602,7 +2192,12 @@ void random_fighters::build_frame(int game)
 		build_start[pl] = v.m_build_start[pl] = start[pl];
 		v.m_hair_hue[pl] = int16_t(hue[pl]);
 		if (want[pl] < 0) continue;
-		for (const auto &[mdl, g] : groups(want[pl])) {
+		std::vector<std::pair<u32, u8>> parts(groups(want[pl]).begin(), groups(want[pl]).end());
+		if (pl == hide_side && game == 9)   // (the preview's hidden side: its shadow's pieces too, ATTACH's 15 for its number, both costumes)
+			for (int c : { want[pl] % 13, want[pl] % 13 + 13 })
+				if (const u32 q = rdl(ATTACH + 4 * u32(c)))
+					for (u32 k = 0; k < 15; k++) if (const u32 mdl = rdl(q + 24 * k + 4); mdl && mdl < 0x2000) parts.push_back({ mdl, 0 });
+		for (const auto &[mdl, g] : parts) {
 			const u32 oba = rdl(MODELS + 16 * mdl + 8), n = rdl(MODELS + 16 * mdl + 12) & 0xffff;
 			if (!oba) continue;
 			model2_video::build_part &bp = v.m_build_parts[oba];
@@ -1799,6 +2394,156 @@ bool model2a::set_random_player(int pl, const std::string &setting)
 
 void model2a::set_random_opponents(bool on) { randoms().cpu = on; }
 
+void model2a::set_custom_looks(int pl, const fighter_look::Look *by_number, int n)
+{
+	if (pl < 0 || pl > 1) return;
+	random_fighters &r = randoms();
+	bool any = false;
+	for (int b = 0; b < 13; b++) {
+		r.looks[pl][b] = b < n && b < 11 && by_number ? by_number[b] : fighter_look::Look{};
+		r.looks[pl][b].random = false;
+		any = any || !r.looks[pl][b].made();
+	}
+	r.custom_on[pl] = any;
+}
+
+void model2a::set_preview(int hide_side, bool hold_ready)
+{
+	render_wait();
+	random_fighters &r = randoms();
+	r.preview = hide_side >= 0 || hold_ready;
+	r.hide_side = hide_side;
+	m_preview_hold = hold_ready;
+}
+
+// The study's "block written" (VF2-CUSTOMIZE-STUDY section 4): the carrier made from the look, then the player's block
+// given what the game's loader would have given it from the record (its 16 parts, its skeleton, its basic moves, its
+// hands' poses, its colour entry and texture set) and its side's texture set and colours asked for again, the select's
+// way (0x4b838: 3, the set, the side, the colour number at 5502c0 / 5502d0, and 550000 set); its textures put together
+// once they're in (random_fighters::frame), its hair's hue drawn
+bool model2a::wear_look_now(int pl, const fighter_look::Look &l, int base, int costume)
+{
+	if (pl < 0 || pl > 1 || base < 0 || base > 10 || costume < 0 || costume > 1) return false;
+	render_wait();
+	random_fighters &r = randoms();
+	if (!r.known || !r.base_on || r.check(l, base, costume).refused()) return false;
+	u32 b;
+	memcpy(&b, &m_workram[0x804 + 4 * u32(pl)], 4);
+	if (b < 0x500000 || b - 0x500000 + 0x800 >= m_workram.size()) return false;
+	const u32 bl = b - 0x500000, carrier = 11 + u32(pl);
+	fighter_look::Look as = l;
+	as.random = false;
+	r.build(int(carrier), r.resolve(as, base, costume), pl);
+	r.build_fighter[pl] = -2;   // (its models by group taken again by the next frame's drawing: the hair's hue on its head's)
+	const u32 rec = r.rdl(RECORDS + 4 * carrier), side = m_workram[bl + 4] & 1;
+	auto w32 = [&](u32 o, u32 v) { memcpy(&m_workram[bl + o], &v, 4); };
+	m_workram[bl + 0x1b0] = m_workram[bl + 0x1b1] = u8(carrier);
+	for (u32 s = 0; s < 16; s++) w32(0x40 + 4 * s, r.rdl(r.rdl(rec) + 4 * s));
+	for (u32 k = 0; k < 45; k++) w32(0x8c + 4 * k, r.rdl(r.rdl(rec + 4) + 4 * k));
+	w32(0x1a0, r.rdl(rec + 0x14));
+	w32(0x67c, r.rdl(rec + 0x3c));
+	const u32 col = r.rdl(rec + 8);
+	for (u32 k = 0; k < 0x40; k++) m_workram[bl + 0x1b4 + k] = *r.at(col + k);
+	const u32 set = r.rdl(rec + 0x30);
+	w32(0x640, set);
+	const u32 req = side ? 0x502d0 : 0x502c0, words[4] = { 3, set, side, m_workram[bl + 0x1b4] };
+	memcpy(&m_workram[req], words, 16);
+	const u32 one = 1;
+	memcpy(&m_workram[0x50000], &one, 4);
+	r.tex[side].applied = false;
+	return true;
+}
+
+bool model2a::look_settled(int pl)
+{
+	if (!m_random || pl < 0 || pl > 1) return true;
+	u32 b;
+	memcpy(&b, &m_workram[0x804 + 4 * u32(pl)], 4);
+	if (b < 0x500000 || b - 0x500000 + 0x800 >= m_workram.size()) return true;
+	const random_fighters::tex_side &t = m_random->tex[m_workram[b - 0x500000 + 4] & 1];
+	// (the side's colours asked for: 4 words at 5502c0 / 5502d0, the first 3 counted down a frame at a time to 0 as the
+	// game puts them in; its textures written once the side's set is in, apply_textures)
+	const u32 side = m_workram[b - 0x500000 + 4] & 1;
+	u32 asked;
+	memcpy(&asked, &m_workram[side ? 0x502d0 : 0x502c0], 4);
+	return !asked && t.applied && !t.busy;
+}
+
+// A record's costume colours as a swatch: its main colour ramp's brightest level (the colour tables as loaded: never
+// changed, so any thread may read them), 0x00RRGGBB; -1 none
+int32_t model2a::outfit_colour(int record)
+{
+	random_fighters &r = randoms();
+	if (!r.known || record < 0 || record >= N_RECORDS) return -1;
+	const u32 ramp = RAMPS + RAMP_SIZE * u32(record < 13 ? record : record - 1) + 0x180;
+	float best = -1, c[3] = {};
+	for (u32 i = 0; i < 64; i++) {
+		float v[3];
+		for (u32 k = 0; k < 3; k++) v[k] = level(r.rd16(ramp + 2 * i + 0x80 * k));
+		const float m = std::max({ v[0], v[1], v[2] });
+		if (m > best) { best = m; memcpy(c, v, sizeof c); }
+	}
+	return int32_t(u32(std::lround(c[0] * 255)) << 16 | u32(std::lround(c[1] * 255)) << 8 | u32(std::lround(c[2] * 255)));
+}
+
+// Looks put on or taken off between frames, offline (the host's: no restart), where it's safe (looks_switch_safe: the
+// attract, no player on a carrier): random fighters' path turned on or off as apply_random_fighters does; turned on,
+// each block's colour entry (+1b4) given its record's, as the loader would have (the colours' read moves there: a
+// fighter loaded before reads its own number then, as one loaded after)
+bool model2a::switch_looks_now()
+{
+	random_fighters &r = randoms();
+	const bool was = r.on, ok = apply_random_fighters();
+	if (r.on && !was)
+		for (int pl = 0; pl < 2; pl++) {
+			u32 b;
+			memcpy(&b, &m_workram[0x804 + 4 * u32(pl)], 4);
+			if (b < 0x500000 || b - 0x500000 + 0x200 >= m_workram.size()) continue;
+			const u32 bl = b - 0x500000, f = m_workram[bl + 0x1b0];
+			if (f >= u32(N_RECORDS)) continue;
+			const u32 col = r.rdl(r.rdl(RECORDS + 4 * f) + 8);
+			for (u32 k = 0; k < 0x40; k++) m_workram[bl + 0x1b4 + k] = *r.at(col + k);
+		}
+	return ok;
+}
+
+// TESTONLY (vf2looks' stage check): every model fighter number f draws, as the preview's hidden side counts them (its
+// parts' groups, both costumes' shadow pieces), as polygon addresses
+std::vector<u32> model2a::test_fighter_obas(int f)
+{
+	random_fighters &r = randoms();
+	std::vector<u32> out;
+	if (!r.known || f < 0 || f >= N_RECORDS) return out;
+	std::vector<u32> mdls;
+	for (const auto &[mdl, g] : r.groups(f)) mdls.push_back(mdl);
+	for (int c : { f % 13, f % 13 + 13 })
+		if (const u32 q = r.rdl(ATTACH + 4 * u32(c)))
+			for (u32 k = 0; k < 15; k++) if (const u32 mdl = r.rdl(q + 24 * k + 4); mdl && mdl < 0x2000) mdls.push_back(mdl);
+	for (u32 mdl : mdls) if (const u32 oba = r.rdl(MODELS + 16 * mdl + 8)) out.push_back(oba);
+	return out;
+}
+
+bool model2a::looks_switch_safe() const
+{
+	if (m_workram[0x2b] != 3) return false;   // (the attract: no select, no VS screen, no fight of the players')
+	for (int pl = 0; pl < 2; pl++) {
+		u32 b;
+		memcpy(&b, &m_workram[0x804 + 4 * u32(pl)], 4);
+		if (b < 0x500000 || b - 0x500000 + 0x200 >= m_workram.size()) continue;
+		const int f = m_workram[b - 0x500000 + 0x1b0];
+		if (f % 13 == 11 || f % 13 == 12) return false;   // (a carrier still in a block: its record must stay)
+	}
+	return true;
+}
+
+model2a::look_fit model2a::check_look(const fighter_look::Look &l, int base, int costume)
+{
+	render_wait();
+	random_fighters &r = randoms();
+	if (base < 0 || base > 10 || costume < 0 || costume > 1) { look_fit f; f.arms = -1; return f; }
+	return r.check(l, base, costume);
+}
+
 bool model2a::random_fighters_on() const { return m_random && m_random->on; }
 
 std::string model2a::random_fighter_name(int pl)
@@ -1806,6 +2551,17 @@ std::string model2a::random_fighter_name(int pl)
 	if (!m_random || pl < 0 || pl > 1) return "";
 	std::lock_guard<std::mutex> lk(m_hud_mx);
 	return m_random_hud[pl];
+}
+
+std::string model2a::random_made_look(int side)   // TESTONLY
+{
+	if (!m_random || side < 0 || side > 1) return "-";
+	const auto &k = m_random->made[side];
+	if (!k.look[0]) return k.place ? "place " + std::to_string(k.place) : "-";
+	std::string out;
+	char b[12];
+	for (int i = 1; i < fighter_look::WORDS; i++) { snprintf(b, sizeof b, "%x.", k.look[i]); out += b; }
+	return out;
 }
 
 std::string model2a::random_fighter_makeup(const std::string &name)
@@ -2025,7 +2781,7 @@ bool model2a::apply_random_fighters()
 {
 	render_wait();
 	random_fighters &r = randoms();
-	const bool any = r.mode[0] || r.mode[1] || r.cpu;
+	const bool any = r.mode[0] || r.mode[1] || r.cpu || r.custom_on[0] || r.custom_on[1] || r.preview;
 	r.on = any && r.known;
 	if (!r.on) { r.off(); return !any; }
 	random_fighter_names();   // (made now, as the game boots unseen: a quarter of a second, a hitch at a select)
@@ -2033,6 +2789,8 @@ bool model2a::apply_random_fighters()
 	if (!r.base_on) { r.off(); r.base_layer(); }
 	for (int f = 0; f < N_RECORDS; f++) if (!r.name_of[f].empty()) r.own(f);
 	r.picking[0] = r.picking[1] = false;
+	r.custom_built[0] = r.custom_built[1] = false;
+	r.made[0] = r.made[1] = random_fighters::made_key{};
 	r.cpu_made[0] = r.cpu_made[1] = -1;
 	r.at_select[0] = r.at_select[1] = r.fighting[0] = r.fighting[1] = r.from_select = false;
 	r.select_at = 0;
@@ -2053,6 +2811,7 @@ void model2a::random_fighters_off()
 	m_random->on = false;
 	m_random->mode[0] = m_random->mode[1] = 0;
 	m_random->cpu = false;
+	m_random->custom_on[0] = m_random->custom_on[1] = false;
 	m_random->seeded = false;
 	m_random->draw_rng = m_random->colour_rng = 0;
 }
@@ -2101,6 +2860,14 @@ struct random_host_state {   // (u32s only: no padding in a state)
 	u32 mode[2], seed[2], cpu, picking[2], cpu_made[2], at_select[2], fighting[2], from_select, head_of[N_RECORDS];
 	u32 seeded, draw_rng, colour_rng, made[2][2], tex_fighter[2], tex_applied[2], tex_busy[2], tex_head_set[2], select_at, scene_ptr[2], hair_hue[N_RECORDS];
 };
+// Game > Customize's, after it only while a look is set (or the preview's board): so a random fighters' match's states
+// are byte for byte the release's (its desync check hashes them, across releases). Each fighter number's a look's or
+// not, each player's look made this VS screen, the look made on each carrier (made[]'s: fighter_look's words, zeros
+// none) and each player's look worn by each fighter
+constexpr u32 CUSTOM_TAG = 0x55433256;   // "V2CU"
+struct custom_host_state {
+	u32 tag, custom[N_RECORDS], custom_built[2], made_look[2][fighter_look::WORDS], looks[2][13][fighter_look::WORDS], picked[2];
+};
 }
 
 void random_fighters::save(m2::StateWriter &io)
@@ -2120,6 +2887,17 @@ void random_fighters::save(m2::StateWriter &io)
 	h.seeded = seeded; h.draw_rng = draw_rng; h.colour_rng = colour_rng;
 	h.select_at = select_at; h.scene_ptr[0] = scene_ptr[0]; h.scene_ptr[1] = scene_ptr[1];
 	io.pod(h);
+	if (!customizing()) return;
+	custom_host_state c{};
+	c.tag = CUSTOM_TAG;
+	for (int f = 0; f < N_RECORDS; f++) c.custom[f] = custom[f];
+	for (int i = 0; i < 2; i++) {
+		c.custom_built[i] = custom_built[i];
+		c.picked[i] = picked[i];
+		memcpy(c.made_look[i], made[i].look, sizeof made[i].look);
+		for (int b = 0; b < 13; b++) fighter_look::to_words(looks[i][b], b, 0, c.looks[i][b]);
+	}
+	io.pod(c);
 }
 
 void random_fighters::load(m2::StateReader &io)
@@ -2130,7 +2908,10 @@ void random_fighters::load(m2::StateReader &io)
 	for (size_t i = 0; i < std::size(STATE_SPANS); i++) src[i] = io.take(STATE_SPANS[i].n);
 	random_host_state h{};
 	io.pod(h);
-	if (!io.ok || tag != STATE_TAG) { io.ok = false; return; }
+	custom_host_state c{};
+	const bool with_custom = customizing();   // (as the state was saved: the same settings on the board that reads it)
+	if (with_custom) io.pod(c);
+	if (!io.ok || tag != STATE_TAG || (with_custom && c.tag != CUSTOM_TAG)) { io.ok = false; return; }
 	// (what's used as an index or a fighter number: in range, as the board makes them, else the state's refused)
 	{
 		bool good = h.cpu <= 1 && h.from_select <= 1 && h.seeded <= 1;
@@ -2138,13 +2919,30 @@ void random_fighters::load(m2::StateReader &io)
 			good = good && h.mode[i] <= 2 && h.picking[i] <= 1 && h.at_select[i] <= 1 && h.fighting[i] <= 1 && h.tex_applied[i] <= 1 && h.tex_busy[i] <= 1 &&
 			       (h.cpu_made[i] == ~0u || h.cpu_made[i] < u32(N_RECORDS)) && (h.tex_fighter[i] == ~0u || h.tex_fighter[i] < u32(N_RECORDS));
 		for (int f = 0; f < N_RECORDS; f++) good = good && (h.hair_hue[f] == ~0u || h.hair_hue[f] < 1000) && int(h.head_of[f]) >= -1 && int(h.head_of[f]) < 64;
+		for (int i = 0; i < 2; i++) {   // (a side's head's texture set: none, or one of the cast's records' own; its fighter's place a book's or none)
+			bool set = h.tex_head_set[i] == 0;
+			for (int c = 0; c < N_RECORDS && !set; c++) set = h.tex_head_set[i] == rd0(record(c) + 0x30);
+			good = good && set && h.made[i][0] <= u32(entries.size());
+		}
+		for (int f = 0; f < N_RECORDS && with_custom; f++) good = good && c.custom[f] <= 1;
+		for (int i = 0; i < 2 && with_custom; i++) {
+			good = good && c.custom_built[i] <= 1 && c.picked[i] <= 1;
+			fighter_look::Look l;
+			int base, costume;
+			if (c.made_look[i][0]) good = good && fighter_look::from_words(c.made_look[i], fighter_look::VF2, l, base, costume) && base < 11;
+			for (int b = 0; b < 13; b++) good = good && fighter_look::from_words(c.looks[i][b], fighter_look::VF2, l, base, costume) && base == b;
+		}
 		if (!io.check(good)) return;
 	}
 	// (the players' fighters the state had: made again, from their places and colours' draws, if they're others now)
 	for (int i = 0; i < 2; i++) {
-		const made_key k{ h.made[i][0], h.made[i][1] };
+		made_key k{ h.made[i][0], h.made[i][1], {} };
+		if (with_custom) memcpy(k.look, c.made_look[i], sizeof k.look);
 		if (k == made[i]) continue;
+		fighter_look::Look l;
+		int base, costume;
 		if (k.place) { colour_rng = k.colour; build(11 + i, make_plan(k.place), i); }
+		else if (k.look[0] && fighter_look::from_words(k.look, fighter_look::VF2, l, base, costume)) { colour_rng = k.colour; build(11 + i, resolve(l, base, costume), i); }
 		else if (!name_of[11 + i].empty()) { own(11 + i); made[i] = made_key{}; }
 	}
 	for (size_t i = 0; i < std::size(STATE_SPANS); i++) {
@@ -2160,9 +2958,44 @@ void random_fighters::load(m2::StateReader &io)
 		tex[i].fighter = int(h.tex_fighter[i]); tex[i].applied = h.tex_applied[i]; tex[i].busy = h.tex_busy[i]; tex[i].head_set = h.tex_head_set[i];
 	}
 	cpu = h.cpu; from_select = h.from_select;
-	for (int f = 0; f < N_RECORDS; f++) { head_of[f] = int(h.head_of[f]); hair_hue[f] = int(h.hair_hue[f]); }
+	for (int f = 0; f < N_RECORDS; f++) { head_of[f] = int(h.head_of[f]); hair_hue[f] = int(h.hair_hue[f]); custom[f] = with_custom && c.custom[f]; }
+	for (int i = 0; i < 2; i++) {
+		custom_built[i] = with_custom && c.custom_built[i];
+		picked[i] = with_custom && c.picked[i];
+		int base, costume;
+		if (with_custom) for (int b = 0; b < 13; b++) fighter_look::from_words(c.looks[i][b], fighter_look::VF2, looks[i][b], base, costume);
+	}
 	seeded = h.seeded; draw_rng = h.draw_rng; colour_rng = h.colour_rng;
 	select_at = h.select_at; scene_ptr[0] = h.scene_ptr[0]; scene_ptr[1] = h.scene_ptr[1];
+}
+
+// TEST (tools/vf2looks --book): fighter number f made the book's fighter at place for a side (its colours' draw from
+// the place), then a digest of all it changed: every ROM span a save state keeps (the place it's made in, the tables
+// by fighter, the colours), the side's textures' plan (each tile's source, the texture headers moved, its head's
+// set), its name, head, hair hue and part groups. The same before and after a change to how fighters are made: the
+// book's fighters byte for byte the same
+uint64_t model2a::random_book_digest(int f, uint32_t place, int side)
+{
+	random_fighters &r = randoms();
+	if (!r.known || f < 0 || f >= N_RECORDS || side < 0 || side > 1) return 0;
+	random_fighter_names();
+	if (!r.base_on) r.base_layer();
+	r.colour_rng = place * 2654435761u ^ 0x2545f491u;
+	r.build(f, r.make_plan(place), side);
+	uint64_t h = 1469598103934665603ull;
+	auto mix = [&](const void *p, size_t n) { const u8 *b = static_cast<const u8 *>(p); for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ull; } };
+	auto mix32 = [&](u32 v) { mix(&v, 4); };
+	for (const rom_span &k : STATE_SPANS) mix(r.at(k.at), k.n);
+	const random_fighters::tex_side &t = r.tex[side];
+	for (const auto &s : t.tiles) { mix32(u32(s.ch)); mix32(u32(s.dx)); mix32(u32(s.dy)); }
+	for (const auto &[i, v] : t.rewrite) { mix32(i); mix32(v); }
+	mix32(t.head_set);
+	mix32(u32(t.fighter));
+	mix(r.name_of[f].data(), r.name_of[f].size());
+	mix32(u32(r.head_of[f]));
+	mix32(u32(r.hair_hue[f]));
+	for (const auto &[mdl, g] : r.part_groups[f]) { mix32(mdl); mix32(g); }
+	return h;
 }
 
 void model2a::random_state(m2::StateWriter &io) { m_random->save(io); }

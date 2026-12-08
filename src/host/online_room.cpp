@@ -174,7 +174,7 @@ bool Online::room2_begin(const OnlineSettings &s, const std::string &code_in, bo
 	if (create) {   // (the rules it's made with, as the room's till the lobby's word: Room settings shows them, never this player's saved ones)
 		r2->has_rules = true;
 		r2->rule_change = s.rule_change;
-		r2->rule_side = s.rule_side; r2->rule_random = s.rule_random; r2->rule_max = s.rule_max; r2->rule_dural = s.rule_dural; r2->rule_stage = s.rule_stage; r2->rule_custom = false;
+		r2->rule_side = false; r2->rule_random = s.rule_random; r2->rule_max = s.rule_max; r2->rule_dural = s.rule_dural; r2->rule_stage = s.rule_stage; r2->rule_custom = false;
 	}
 	r2->step = 0;
 	code = code_in;
@@ -599,7 +599,7 @@ void Online::room2_poll()
 			if (m.creating) {
 				extra += std::string(",\"listed\":") + (w.room_who >= 1 ? "true" : "false") + (w.room_name.empty() ? "" : ",\"room\":" + quote(w.room_name));
 				if (!release.empty()) extra += ",\"build\":" + quote(release);   // (an older build given this room's code is told "The host has <it>")
-				extra += std::string(",\"rules\":{\"side\":") + (w.rule_side ? "true" : "false") + ",\"dural\":" + (w.rule_dural ? "true" : "false") +
+				extra += std::string(",\"rules\":{\"side\":") + "false" + ",\"dural\":" + (w.rule_dural ? "true" : "false") +
 				         ",\"custom\":false,\"max\":" + std::to_string(w.rule_max) + ",\"stage\":" + (w.rule_stage ? "true" : "false") +
 				         ",\"random\":" + (w.rule_random ? "true" : "false") + ",\"change\":" + (w.rule_change ? "true" : "false") + "}";
 			} else {
@@ -774,6 +774,8 @@ void Online::room2_poll()
 		room2_send("started", ",\"n\":" + std::to_string(m.n), true, m.n);
 	}
 	if (m.in_seat) room2_decided();
+	if (r2 && room2_repick_due()) room2_repick();
+	if (!r2) return;
 	room2_shown();
 	// tests: the ROOM2_READY hook's press (now: Start while getting ready; esc: AWAY the first time; away: AWAY once in)
 	if (m.ready_you && !m.ready_sent && m.ready_auto_at > 0 && now >= m.ready_auto_at) {
@@ -1054,6 +1056,8 @@ void Online::room2_seat()
 	peer_name = m.seat.peer.name;
 	country_peer = country(m.seat.peer.country);
 	room_token = strtoull(m.seat.token.c_str(), nullptr, 16);
+	if (r2_repick_seat != m.seat.token) { r2_repick_seat = m.seat.token; r2_repick_gen = 0; }
+	if (r2_repick_gen) room_token = (room_token ^ (0x9E3779B97F4A7C15ull * r2_repick_gen)) | 1;
 	wid = m.wid;
 	wkey = is_host ? m.seat.wkey : "";
 	m.played_token = m.seat.token;
@@ -1078,6 +1082,7 @@ void Online::room2_seat()
 	const std::string other = m.seat.side == "a" ? "b" : m.seat.side == "b" ? "a" : "";
 	if (challenger && !m.seat.side.empty()) m.stayer = m.seat.side;   // (at the table already, a new challenger: this side stays)
 	else if (!stayed && !m.stayer.empty() && !other.empty()) m.stayer = other;   // (come from the line: the other side stays)
+	peer_looks = vf2net::looks_version(m.seat.them) ? 1 : 0;   // (Customize's looks: the other's version, the lobby's word)
 	if (!use_terms(m.seat.as)) {   // (can't play this one: the lobby moves on when neither says started)
 		log("Rooms 2: the opponent's terms can't be played (" + m.seat.as + ")");
 		m.failed_token = m.seat.token;
@@ -1120,6 +1125,15 @@ void Online::room2_session_ended(const vfnet::Session::Event &e)
 	RoomMember &m = *r2;
 	const auto why = session->end_reason();
 	const bool was_playing = ph == Phase::playing;
+	// (the other's game quit for the winner's re-pick (room2_repick): this one too, the same seat started again)
+	if (was_playing && why == vfnet::Session::End::opponent_quit && session->opponent_quit_reason() == QUIT_REPICK) {
+		log("Rooms 2: the other's game started the same two again for the winner's re-pick (match " + std::to_string(m.n) + "): a fresh session");
+		stop_activity(true);
+		m.played_token.clear();
+		if (r2_repick_seat == m.seat.token) r2_repick_gen++;
+		room2_react();
+		return;
+	}
 	// (or the match decided and reported, the line moving on: the winner's game made way at the loser-out on the frames run for
 	// good, its quit lost or late (a lag's: the gate's VF1, "connection lost" and a disconnect told for a match over): the line
 	// moved, never a disconnect, round 11b)
@@ -1294,6 +1308,31 @@ bool Online::room2_win_sequence() const
 	if (score.players_now() == 3) r2_local_out_at = 0;
 	return (score.players_now() == 3 || (score_conf.players() == 3 && now - r2_local_out_at < 2000)) && fight &&
 	       (now - r2->decided_at < WIN_SEQUENCE_MS || session->frame() - r2->decided_frame < WIN_SEQUENCE_FRAMES) && now - r2->decided_at < WIN_SEQUENCE_MAX_MS;
+}
+
+// The room's Winner may change character On and the same two playing on (the lobby's PLAYING n+1 for a play-on, its
+// match n this side's decided and reported, nobody READY): the loser's Start for the rematch, seen in the frames run, the
+// winner still in and the loser not back in yet, both games knowing the re-pick (REPICK_BIT). Then the session's quit
+// and the seat started again cold, both at the select (the winner's fighter not kept: the rule's On). Either game may see
+// it first; the other, its session quit with QUIT_REPICK, does the same (room2_session_ended)
+bool Online::room2_repick_due()
+{
+	const RoomMember &m = *r2;
+	if (!m.in_seat || ph != Phase::playing || !session || session->state() != vfnet::Session::State::running) return false;
+	if (!m.has_rules || !m.rule_change || !r2_peer_repick) return false;
+	if (decided_in != 1 && decided_in != 2) return false;   // (a won match: no draw)
+	if (m.next_ready() || m.phase != "PLAYING" || m.reported_n < 0 || m.n != m.reported_n + 1) return false;
+	return rematch_coming() && score.players_now() != 3;
+}
+
+void Online::room2_repick()
+{
+	RoomMember &m = *r2;
+	log("Rooms 2: the same two play on (match " + std::to_string(m.n) + "), Winner may change character On: the session started again, both at the select");
+	stop_activity(true, QUIT_REPICK);
+	m.played_token.clear();
+	if (r2_repick_seat == m.seat.token) r2_repick_gen++;
+	room2_react();
 }
 
 bool Online::room2_moving_on() const
@@ -1472,13 +1511,13 @@ void Online::room2_rules(const OnlineSettings &s)
 		notices.push_back({ Notice::left_room, tr::line(tr::ROOM2_RULES_OWNER_ONLY) });
 		return;
 	}
-	const std::string body = "{\"code\":" + quote(r2->code) + ",\"owner_key\":" + quote(r2->owner_key) + ",\"rules\":{\"side\":" + (s.rule_side ? "true" : "false") +
+	const std::string body = "{\"code\":" + quote(r2->code) + ",\"owner_key\":" + quote(r2->owner_key) + ",\"rules\":{\"side\":" + "false" +   // (Winner may change side: no longer offered (the owner, 2 Dec; VF4 too): a room is always made and set with it Off, never sent On; one an older build made with it On still plays it as the lobby says, rule_side)
 	                         ",\"dural\":" + (s.rule_dural ? "true" : "false") + ",\"custom\":false,\"max\":" + std::to_string(s.rule_max) +
 	                         ",\"stage\":" + (s.rule_stage ? "true" : "false") + ",\"random\":" + (s.rule_random ? "true" : "false") + ",\"change\":" + (s.rule_change ? "true" : "false") + "}}";   // (custom: none till Customize comes, whatever's kept)
 	room2_owner_send("rules", body);
 	r2->has_rules = true;   // (as asked, till the lobby's state says)
 	r2->rule_change = s.rule_change;
-	r2->rule_side = s.rule_side; r2->rule_dural = s.rule_dural; r2->rule_custom = false; r2->rule_stage = s.rule_stage; r2->rule_max = s.rule_max; r2->rule_random = s.rule_random;
+	r2->rule_side = false; r2->rule_dural = s.rule_dural; r2->rule_custom = false; r2->rule_stage = s.rule_stage; r2->rule_max = s.rule_max; r2->rule_random = s.rule_random;
 	r2->version++;
 	log("Rooms 2: the room's rules: the winner may change side " + std::string(s.rule_side ? "yes" : "no") + ", character " + (s.rule_change ? "yes" : "no") + ", random fighters " + (s.rule_random ? "yes" : "no") + ", Dural " + (s.rule_dural ? "yes" : "no") + ", players at most " + (s.rule_max ? std::to_string(s.rule_max) : std::string("no limit")) + ", the challenger's stage select " + (s.rule_stage ? "yes" : "no"));
 }

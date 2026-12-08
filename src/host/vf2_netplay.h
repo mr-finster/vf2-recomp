@@ -76,6 +76,9 @@ std::vector<uint8_t> start_blob_random(const model2a &board, int secret, const s
 // (player 2's Identity::extra, which only the guest's hello carries) and its length, then "VF2W", so a watcher plays
 // both fighters as the players do. Every new host's, a random fighters' match or not (the plain one: no letters)
 std::vector<uint8_t> watch_blob(const std::vector<uint8_t> &blob, const std::string &guest_extra);
+// (a match with looks: the host's own extra in its blob's place for the host's fighter, so a watcher (only a Customize
+// build: the match's terms say LOOKS_TAG) has both; the session's blob has its release form)
+std::vector<uint8_t> watch_blob_looks(const std::vector<uint8_t> &blob, const std::string &host_extra, const std::string &guest_extra);
 bool watch_blob_split(const std::vector<uint8_t> &watched, std::vector<uint8_t> &blob, std::string &guest_extra);
 
 // A player's fighter as the handshake carries it (Identity::extra), VF1's: "" the select as ever, "R" a random fighter
@@ -85,8 +88,29 @@ bool watch_blob_split(const std::vector<uint8_t> &watched, std::vector<uint8_t> 
 std::string fighter_extra(const std::string &random_player_setting, model2a &board);
 bool fighter_setting(const std::string &extra, model2a &board, std::string &setting);
 void set_players(model2a &board, const std::string fighters[2]);
-// A fighter as a word under a player's name (the VS reveal): "" Normal, "RANDOM", a named fighter's name
+// A fighter as a word under a player's name (the VS reveal): "" Normal, "RANDOM", a named fighter's name, a look's
+// "LOOK: AKIRA" (Customize's)
 std::string fighter_words(const std::string &extra, model2a &board);
+
+// Game > Customize's looks online (VF1 Recomp's way, docs/netplay.md): one look a side, in a form of the extra its own,
+// never sent to a game that doesn't know it (a release's begin refuses an extra it can't read: the match never starts),
+// so only to a peer whose version the lobby says has LOOKS_TAG (its "them"; this build tells the lobby its version with
+// it, the pool and the terms a release's: online.cpp's me_json). "C" (no look), looks::online_code's "C" + letters (the
+// look of one fighter, worn when that fighter's picked, the others as made: its colours, any RGB, in it, game state
+// on both boards), or "C=" + one of the forms above (a random fighter, a seed's). Only in a pool's match (the random
+// fighters' protocol: each player's own fighter); a match has looks only when both sides' extras are this form
+// (Adapter::begin); otherwise each side plays as a release's: player 1 from the blob (its release form), player 2
+// from their extra's (a look's as made)
+// (the lobby's flag for looks, matched exactly: the version a Customize build asks as carries "+" LOOKS_FLAG, its
+// share codes' version 2 the form it sends (the moves by rows); "looks1" from Customize's first release on (the
+// unreleased builds' looks1 and looks2 never went out); a flag of its own each time that form changes, so two builds
+// that can't read each other's looks play as made, never refused)
+inline constexpr const char *LOOKS_FLAG = "looks1";
+inline const std::string LOOKS_TAG = std::string("+") + LOOKS_FLAG;
+inline bool look_form(const std::string &extra) { return !extra.empty() && extra[0] == 'C'; }
+std::string release_form(const std::string &extra);                                   // ("C=R" "R", "C..." "", others as they are)
+std::string look_extra(const std::string &release_extra, const std::string &look);    // (the look's, "C" none, or "C=" + the release form)
+bool looks_version(const std::string &version);                                       // (the lobby's "them": a version with LOOKS_FLAG among its flags)
 
 // The settings a match plays with on both sides, whatever each has offline (they change the game's program or
 // its timing): the scenery culling widescreen uses (so a 16:9 and a 4:3 player run the same game), the sound
@@ -304,10 +328,12 @@ public:
 	bool random_fighters = false;
 	std::string own_extra;
 	bool hosting = false;
+	bool watching = false;     // (a watcher's: the host's fighter from the watch blob, no hello)
+	bool looks_match = false;  // (begin's: both sides' extras Customize's look forms: each one's look worn)
 	std::vector<uint8_t> host_blob(int secret = 0);   // (start_blob, or start_blob_random with this side's fighter and a fresh seed)
 	void peer_extra(const std::string &extra) override { their_extra = extra; }
 	std::string fighters[2];   // (the match's, as begin set them: "", "*" or "S<place>")
-	std::string extras[2];     // (and as the handshake carries them, fighter_extra's: "", "R" or "S<place>")
+	std::string extras[2];     // (and as the match plays them, fighter_extra's: "", "R" or "S<place>"; a look form only in a looks_match)
 
 	// tests: the state's hash after each frame a multiple of this, the last time it ran (0: none kept)
 	uint32_t checkpoint_every = 0;

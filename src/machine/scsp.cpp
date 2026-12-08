@@ -1339,7 +1339,7 @@ void scsp_device::DoMasterSamples(int samples)
 // - darius2j uses this at startup with DGATE enabled
 void scsp_device::exec_dma()
 {
-	static u16 tmp_dma[3];
+	u16 tmp_dma[3] = {};   // (saved and put back within the call: not a static, another board's thread runs this too)
 	int i;
 
 	logerror("SCSP: DMA transfer START\n"

@@ -8,7 +8,9 @@
 //          [--delay D] [--interp] [--soft] [--stage N] [--hashes FILE] [--p1 F] [--p2 F] [--match-seed N] [--mix]
 // --p1, --p2: each player's fighter (Cheats' random fighters), as the handshake carries it (R, S<place>) or as the
 // Cheats page has it (*, a name), either one making it a random fighters' match (start_blob_random's; neither: v0.1.16's
-// match, start_blob's); --match-seed: the host's blob's seed (else a fixed one)
+// match, start_blob's); --match-seed: the host's blob's seed (else a fixed one). Game > Customize's looks: a look's
+// share code (AK-....) or its online form (C..., C alone none, C=R ...): both sides one of these, a looks match
+// (vf2_netplay.h's look forms), each look worn when its fighter's picked; the host's blob its release form
 // --stage N: the host's place in the stages' list (else a random one, as a match has). --hashes FILE: the straight
 // board's state hash every 30 frames ("frame hash", hex): a release's file against the last online release's says
 // whether the two play each other (docs: the online version); with --stage and --random, the same every run
@@ -30,6 +32,7 @@
 // another process's (another build's, another machine's) run against the first's --hashes from the snapshot's frame on.
 #include "../src/host/input_script.h"
 #include "../src/host/vf2_netplay.h"
+#include "../src/host/looks.h"
 #include "../src/machine/model2a.h"
 #include "../src/net/session.h"
 #include "../src/net/watch.h"
@@ -301,8 +304,12 @@ int main(int argc, char **argv)
 	}
 	// (each player's fighter as the handshake has it: the host's in its blob and its hello, the guest's in its hello)
 	auto extra = [&](const std::string &v) {
-		const bool sent = v.empty() || v == "R" || (v.size() > 1 && v[0] == 'S' && isdigit(uint8_t(v[1])));
-		return sent ? v : vf2net::fighter_extra(v, *A.m);
+		const bool sent = v.empty() || v == "R" || (v.size() > 1 && v[0] == 'S' && isdigit(uint8_t(v[1]))) || vf2net::look_form(v);
+		if (sent) return v;
+		int f = -1;   // (Game > Customize's: a look's share code, sent as its online form)
+		looks::Look l;
+		if (v.find('-') != std::string::npos && looks::read_code(v, f, l)) return looks::online_extra(f, l);
+		return vf2net::fighter_extra(v, *A.m);
 	};
 	p1 = extra(p1);
 	p2 = extra(p2);
@@ -315,7 +322,9 @@ int main(int argc, char **argv)
 	B.adapter->own_extra = p2;
 	if (!p1.empty() || !p2.empty()) printf("fighters: host %s (%s), guest %s (%s)\n", p1.empty() ? "Normal" : p1.c_str(), vf2net::fighter_words(p1, *A.m).c_str(),
 	                                    p2.empty() ? "Normal" : p2.c_str(), vf2net::fighter_words(p2, *A.m).c_str());
-	std::vector<uint8_t> blob = random ? vf2net::start_blob_random(*A.m, 0, p1, match_seed) : vf2net::start_blob(*A.m);
+	const bool looks_both = vf2net::look_form(p1) && vf2net::look_form(p2);   // (Customize's looks: both sides' this form)
+	if (looks_both) printf("looks: both sides Customize's (%s, %s)\n", p1.c_str(), p2.c_str());
+	std::vector<uint8_t> blob = random ? vf2net::start_blob_random(*A.m, 0, vf2net::release_form(p1), match_seed) : vf2net::start_blob(*A.m);
 	if (stage >= 0) blob[4 + A.m->backup_ram().size() + 64 * 2 + 1] = uint8_t(stage % vf2net::STAGES);
 	if (blob_in) {
 		FILE *f = fopen(blob_in, "rb");
@@ -379,6 +388,7 @@ int main(int argc, char **argv)
 	namespace vw = vfnet::watch;
 	vw::Feed feed;
 	bool feed_on = false;
+	std::vector<uint8_t> watch_start;   // (the start's blob the watchers were sent: --snap-out's blob.bin, as a watcher reads it)
 	struct Lobby { std::vector<uint8_t> start; std::vector<uint16_t> in; std::map<uint32_t, uint64_t> hashes; vw::Info info; uint64_t match = 0; std::vector<uint8_t> snap, snap_in; } lobby;
 	vw::Snapper snapper;   // (--watch-snap: the host's snapshots, as the game makes them)
 	struct Due { double at; std::function<void()> fn; };
@@ -411,6 +421,7 @@ int main(int argc, char **argv)
 				if (!vw::decode(b, st) || !vf2net::watch_blob_split(st.blob, session_blob, guest)) { printf("a watcher: the start didn't decode\n"); return; }
 				st.blob = session_blob;
 				w.b->adapter->hosting = false;
+				w.b->adapter->watching = true;
 				w.b->adapter->own_extra = w.b->adapter->random_fighters ? guest : std::string();
 				if (!w.sp->start(st)) printf("a watcher: the start didn't load\n");
 				w.b->adapter->sound_starts = true;
@@ -477,13 +488,25 @@ int main(int argc, char **argv)
 			const auto s0 = Clock::now();
 			snapper.before_step(sa);
 			midi_live[0] = sa.frame();
-			if (sa.step(word(real[std::min(na, real.size() - 1)], 0))) { na++; score_a.frame(*A.m); score_a_at[sa.frame()] = score_a; }
+			if (sa.step(word(real[std::min(na, real.size() - 1)], 0))) {
+				na++; score_a.frame(*A.m); score_a_at[sa.frame()] = score_a;
+				// (Customize's looks: each player's carrier in a fight, the first time, on the host's board)
+				static bool said[2] = { false, false };
+				if (A.adapter->looks_match && A.m->game_mode() == 9)
+					for (int pl = 0; pl < 2; pl++)
+						if (const uint32_t bl = A.m->peek32(0x500804 + 4 * uint32_t(pl)); !said[pl] && bl >= 0x500000 && A.m->read_byte(bl + 0x1b0) == 11 + pl) {
+							said[pl] = true;
+							printf("a look worn: player %d on their carrier in a fight, frame %u (%s)\n", pl + 1, sa.frame(), vf2net::fighter_words(A.adapter->extras[pl], *A.m).c_str());
+						}
+			}
 			if (!feed_on && sa.state() == vfnet::Session::State::running) {   // (the host's match to the lobby, as the game sends it)
 				vw::Start st;
 				st.match = 0x5eed;
 				st.meta = { "vf2", build, vw::hex(content), build, { "HOST", "GUEST" }, { "", "" } };
-				st.blob = vf2net::watch_blob(blob, sa.opponent_extra());
+				st.blob = A.adapter->looks_match ? vf2net::watch_blob_looks(blob, A.adapter->extras[0], A.adapter->extras[1]) : vf2net::watch_blob(blob, vf2net::release_form(sa.opponent_extra()));
+				if (!feed_on) printf("watch start: %s (terms %s)\n", A.adapter->looks_match ? "a looks match's" : "a release's", A.adapter->looks_match ? "+looks" : "the release's");
 				feed.begin(st, t);
+				watch_start = st.blob;
 				feed_on = true;
 				A.adapter->sound_log = watch_snap;
 			}
@@ -556,7 +579,7 @@ int main(int argc, char **argv)
 	if (!failed) {
 		auto pc = std::make_unique<Board>();
 		Board &C = *pc;
-		if (!C.open(load(), interp, error) || (C.adapter->random_fighters = random, C.adapter->own_extra = p2, !C.adapter->begin(blob))) { fprintf(stderr, "vf2net: the straight board didn't start\n"); return 1; }
+		if (!C.open(load(), interp, error) || (C.adapter->random_fighters = random, C.adapter->own_extra = p2, C.adapter->peer_extra(p1), !C.adapter->begin(blob))) { fprintf(stderr, "vf2net: the straight board didn't start\n"); return 1; }
 		C.adapter->checkpoint_every = hashes_path ? 30 : 300;
 		C.adapter->sound_out = [&](const std::vector<uint8_t> &b) { straight_sound.insert(straight_sound.end(), b.begin(), b.end()); midi_live[2] = C.adapter->frame_now(); midi_log(2, midi_live[2], b); };
 		int won[2] = {}, by[2] = {};   // (each versus match as it ends: its rounds)
@@ -628,7 +651,10 @@ int main(int argc, char **argv)
 			       i + 1, w.join, w.sp->frame(), (unsigned long long)w.sp->frames_run, (unsigned long long)w.sp->frames_unseen, same, w.sp->hashes_checked,
 			       w.join ? (" (all " + std::to_string(there) + " that reached it before it ran their frames: from the match's start)").c_str() : "", whole ? "" : " (NOT to the end)");
 			if (!whole || !same || !w.sp->hashes_checked || !all || w.sp->state() == vw::Spectator::State::out_of_step) failed = true;
-			if (w.b->adapter->extras[0] != (random ? p1 : "") || w.b->adapter->extras[1] != (random ? p2 : "")) {
+			// (the players' extras as the match plays them: a looks match's as sent, else their release forms, as the watchers get)
+			const bool lm = A.adapter->looks_match;
+			const std::string want1 = random ? (lm ? p1 : vf2net::release_form(p1)) : "", want2 = random ? (lm ? p2 : vf2net::release_form(p2)) : "";
+			if (w.b->adapter->extras[0] != want1 || w.b->adapter->extras[1] != want2) {
 				printf("watcher %zu's fighters %s/%s, not the players' %s/%s\n", i + 1, w.b->adapter->extras[0].c_str(), w.b->adapter->extras[1].c_str(), p1.c_str(), p2.c_str());
 				failed = true;
 			}
@@ -647,7 +673,7 @@ int main(int argc, char **argv)
 				memcpy(ib.data() + size_t(f) * 4, &a, 2);
 				memcpy(ib.data() + size_t(f) * 4 + 2, &b, 2);
 			}
-			if (lobby.snap.empty() || !write_file(std::string(snap_out) + "/snap.bin", lobby.snap) || !write_file(std::string(snap_out) + "/blob.bin", blob) || !write_file(std::string(snap_out) + "/inputs.bin", ib)) {
+			if (lobby.snap.empty() || !write_file(std::string(snap_out) + "/snap.bin", lobby.snap) || !write_file(std::string(snap_out) + "/blob.bin", watch_start.empty() ? blob : watch_start) || !write_file(std::string(snap_out) + "/inputs.bin", ib)) {
 				printf("--snap-out: nothing written (no snapshot)\n");
 				failed = true;
 			}

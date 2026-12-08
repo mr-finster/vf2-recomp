@@ -40,6 +40,10 @@ struct OnlineSettings
 	// this player's fighter in a match (Cheats' random fighters, VF1's), whichever side they're on: "" the select as ever,
 	// "*" a random fighter (a new one at every select), or a named fighter's name
 	std::string fighter;
+	// Game > Customize's look this player takes online (looks::online_extra: "C" + letters; "" none), the main program's
+	// from Player 1's looks (looks.ini): sent only to a peer whose game knows looks (the lobby's word), worn when that
+	// fighter's picked; else, and with a fighter above, as made
+	std::string look;
 	std::string seed_name;        // (the Cheats page's name last typed, offered as a choice; not saved here)
 	std::function<bool(const std::string &)> seed_ok;   // (whether a fighter has this seed: the host program's)
 	// Create room: its name (filled in from the player's), and whether it's listed in Rooms (2; 0 not: the code only, as
@@ -104,6 +108,10 @@ public:
 	std::string pool;
 	std::vector<std::string> accepts;
 	std::string terms;            // (the match's, as the session's identity has it)
+	// (Customize's looks: whether the other player's game knows them, by the lobby's "them" (their version, with
+	// vf2net::LOOKS_TAG): 1 yes, 0 no or not known (a match by address), -1 not known yet (a code's room's host before
+	// anyone's in it: its look said in its welcome, which a release's game only shows))
+	int peer_looks = 0;
 
 	// With a room code: open a room (the code comes in a moment: room_code()), or join one
 	// (want: the room's code from before, kept if it's free: a match's Play again; patient: no room yet is waited for,
@@ -259,7 +267,11 @@ public:
 	// Who plays (player 1 the host): a match's or a watched one's, for the HUD and the screens
 	std::string player_name(int p) const;
 	std::string player_country(int p) const;
-	std::string player_extra(int p) const;   // (their fighter, as the handshake carries it: Cheats' random fighters)
+	std::string player_extra(int p) const;   // (their fighter, as the match plays it: Cheats' random fighters, Customize's looks)
+	// (this player's look not in the match: the other's game doesn't know looks (a release's, or a match by address, or
+	// the terms an older version's); said as it begins: "Your look shows only to players with Customize")
+	bool look_left_out() const;
+	bool room_rule_off() const { return r2 && !r2->rule_random; }   // (a Rooms 2 room whose Random and custom fighters rule is Off: no look)
 	// How many watch: this match's (the host told by the lobby with each upload, the guest asking now and then), or
 	// the watched one's; -1 a match nobody can watch
 	int watchers() const;
@@ -374,6 +386,7 @@ private:
 	// online version, the identity's as main.cpp made it from Online > Settings > Your fighter; else v0.1.16's match)
 	void fighter_identity(const OnlineSettings &s);
 	std::string fighter_choice;   // (Your fighter, as fighter_identity had it)
+	void set_extra();                   // (this player's extra for the match: fighter_choice's, and Customize's look)
 	bool use_terms(const std::string &as);   // the match's terms (the lobby's "as", or "": this side's own): the adapter and the hello set for them
 	vfnet::Identity match_identity() const { vfnet::Identity i = identity; i.build = terms; return i; }
 	tr::line match_said() const;        // (what the match plays, said to both players: each player's own fighter or Normal)
@@ -529,7 +542,23 @@ private:
 	bool room2_win_sequence() const;
 	bool room2_wait_holder();
 	mutable double r2_local_out_at = 0;   // (the loser out on this game's own frames, the arcade's ending: room2_win_sequence)   // (decided, the arcade's KO, replay and win poses still on: the seat's changes wait)   // (this seat's decided match: the lobby calling the next in line, or about to: the rematch held)
-	bool rematch_coming() const;    // (a decided match's out player back in, or their Start pressed since: a rematch on its way)
+	bool rematch_coming() const;
+	// The room's Winner may change character On, the same two playing on (a play-on: the arcade keeps its winner in, only the
+	// loser picks): at the loser's Start for the rematch both games quit the session (QUIT_REPICK) and the same seat starts
+	// a fresh one, both at the select as a new pair, the winner free to pick. Only when both games know it: each sets
+	// REPICK_BIT on its own input word through a seat's session (a bit no board reads: an older build passes it to its
+	// board, which ignores it, in step), and a game does it only once the other's inputs have shown it. An older one never
+	// sees a quit for it; with one, the arcade's play-on as before
+	static constexpr uint16_t REPICK_BIT = 0x4000;
+	static constexpr uint8_t QUIT_REPICK = 3;
+	bool r2_peer_repick = false;   // (the other's inputs have had REPICK_BIT: its game knows the re-pick)
+	size_t r2_repick_scan = 0;     // (the other's inputs looked through so far)
+	// (each re-pick's session on its own token: the seat's, turned by how many times the same seat's been started again so,
+	// both sides alike. On the seat's own token the other's quit of the session before, still on its way, ended the new one)
+	uint32_t r2_repick_gen = 0;
+	std::string r2_repick_seat;    // (the seat's token r2_repick_gen counts for)
+	bool room2_repick_due();
+	void room2_repick();    // (a decided match's out player back in, or their Start pressed since: a rematch on its way)
 	void room2_next_cell(game_menu::net_cells &c) const;   // (the footer's: who plays next in the room)
 	void stop_activity(bool said = false, uint8_t quit_reason = 0);   // (stop as it was: whatever's on, a room's membership kept)
 	void watch_begin(const std::string &w);   // (watching w from here: what's on stopped first, a room's membership kept)
@@ -625,6 +654,14 @@ void match_rows(Online &o, OnlineSettings &s, game_menu &menu, std::function<voi
 std::string clean_name(const std::string &s);
 // An address as settings.ini has it: the letters one is typed with, lower case, at most 64
 std::string clean_address(const std::string &s);
+// A name typed (or picked with a pad, as Your name is), at most max of a name's letters: save is given it on Enter or
+// OK, and closes the page with true (false: problem said under it)
+menu_page text_page(game_menu &menu, const std::string &title, const std::string &sub, const std::string &initial, size_t max,
+                    std::function<bool(const std::string &text, std::string &problem)> save);
+// A colour typed as 6 hex digits (or picked with a pad), shown as it's typed: save is given them on Enter or OK, and
+// closes the page with true (false: problem said under it)
+menu_page hex_page(game_menu &menu, const std::string &title, const std::string &sub, const std::string &initial,
+                   std::function<bool(const std::string &text, std::string &problem)> save);
 // A room's name as typed: a name's letters and ', upper case, at most 16
 std::string clean_room(const std::string &s);
 // A room code as typed: its letters only (no 0/O, 1/I/L), upper case, at most 6

@@ -177,9 +177,11 @@ bool Online::open_host(tr::line &error)
 	if (!link->bind(uint16_t(port), e)) { error = e; link.reset(); return false; }
 	if (adapter.settle) adapter.settle();
 	identity.name = started_with.name;
+	peer_looks = 0;   // (by address: no lobby to say whether the other knows looks: none sent)
 	fighter_identity(started_with);   // (this player's fighter, in the hello: Cheats' random fighters)
 	adapter.hosting = true;
 	snapper.stop();
+	adapter.watching = false;
 	session = std::make_unique<vfnet::Session>(lagged(*link), adapter, match_identity(), config(started_with), true, adapter.host_blob());
 	session->trace = log_line;
 	ph = Phase::hosting;
@@ -287,9 +289,11 @@ bool Online::join(const OnlineSettings &s, tr::line &error)
 	link = std::make_unique<vfnet::UdpLink>();
 	if (std::string e; !link->connect(host, uint16_t(p), e)) { error = e; link.reset(); return false; }
 	identity.name = s.name;
+	peer_looks = 0;   // (by address: no lobby to say whether the other knows looks: none sent)
 	fighter_identity(s);
 	adapter.hosting = false;
 	snapper.stop();
+	adapter.watching = false;
 	session = std::make_unique<vfnet::Session>(lagged(*link), adapter, match_identity(), config(s), false);
 	session->trace = log_line;
 	joining_to = host + (p != 7700 ? ":" + std::to_string(p) : "");
@@ -447,7 +451,7 @@ bool Online::try_again(const OnlineSettings &s, tr::line &error)
 	case Try::room2_create: {   // (a Rooms 2 room's again: made, or entered by the same code; the rules the room was
 		// asked with, the create form's, not the ones saved)
 		OnlineSettings w = s;
-		w.rule_side = started_with.rule_side;
+		w.rule_side = false;   // (Winner may change side: no longer offered (the owner, 2 Dec; VF4 too): a room is always made and set with it Off; one an older build made with it On still plays it as the lobby says, rule_side)
 		w.rule_change = started_with.rule_change;
 		w.rule_dural = started_with.rule_dural;
 		w.rule_custom = started_with.rule_custom;
@@ -642,11 +646,17 @@ std::string Online::me_json(const std::string &extra) const
 			return a.size() > 3 && a[0] == '[' && (tolower(uint8_t(a[1])) == 'f') && strchr("cdeCDE", a[2]) != nullptr;
 		};
 		cands.erase(std::remove_if(cands.begin(), cands.end(), lan), cands.end());
+		if (const std::string h = room ? room->lan_hint() : std::string(); !h.empty()) cands.push_back(h);   // (readable on this network only)
 	}
-	return "{\"game\":" + vfnet::json::quote(identity.game) + ",\"version\":" + vfnet::json::quote(identity.build) + ",\"content\":" +
+	// (Customize's looks: this game's version with "+" vf2net::LOOKS_FLAG, its pool and the flags it accepts with it:
+	// the lobby's terms the same as a release's, which it meets as ever (the pool's, or an older one's version), and the
+	// other told this one's version ("them"), so it sends a look only to a game that knows them)
+	std::vector<std::string> acc = accepts;
+	if (!pool.empty()) acc.push_back(vf2net::LOOKS_FLAG);
+	return "{\"game\":" + vfnet::json::quote(identity.game) + ",\"version\":" + vfnet::json::quote(identity.build + vf2net::LOOKS_TAG) + ",\"content\":" +
 	       vfnet::json::quote(hex64(identity.content)) + ",\"name\":" + vfnet::json::quote(identity.name) + ",\"cands\":" + vfnet::json::list(cands) +
 	       ",\"relay\":" + vfnet::json::quote(room ? room->relay_address() : "") +
-	       (pool.empty() ? std::string() : ",\"pool\":" + vfnet::json::quote(pool) + ",\"accepts\":" + vfnet::json::list(accepts)) + ",\"watchable\":true" +
+	       (pool.empty() ? std::string() : ",\"pool\":" + vfnet::json::quote(pool) + ",\"accepts\":" + vfnet::json::list(acc)) + ",\"watchable\":true" +
 	       (random ? std::string(",\"qm_listed\":") + (started_with.quick_listed ? "true" : "false") : std::string()) + extra + "}";
 }
 
@@ -714,6 +724,11 @@ void Online::room_session(bool host)
 		room2_send("connecting", ",\"n\":" + std::to_string(r2->n), false, r2->n);
 	}
 	adapter.hosting = host;
+	adapter.watching = false;
+	set_extra();   // (as use_terms made it: the same, the session's hello and the adapter's own alike)
+	if (!started_with.look.empty() || peer_looks)
+		log_line(std::string("Customize's looks: the other's game ") + (peer_looks > 0 ? "knows them" : peer_looks < 0 ? "not known yet (a code's room)" : "doesn't know them") +
+		         (adapter.random_fighters ? "" : " (these terms carry no fighters: no look)") + "; this side's extra \"" + identity.extra + "\"");
 	snapper.stop();
 	session = std::make_unique<vfnet::Session>(lagged(*room), adapter, match_identity(), c, host, host ? adapter.host_blob() : std::vector<uint8_t>());
 	session->trace = log_line;
@@ -790,7 +805,13 @@ std::string Online::player_name(int p) const
 std::string Online::player_extra(int p) const
 {
 	if (ph == Phase::watching) return adapter.extras[p & 1];
-	return p == local_player() ? identity.extra : opponent_extra();
+	return !session ? std::string() : adapter.extras[p & 1];   // (as the match plays them: a look only in a looks match)
+}
+
+bool Online::look_left_out() const
+{
+	// (not in a Rooms 2 room whose Random and custom fighters rule is Off: no look goes there, by the room's rule)
+	return session && ph != Phase::watching && fighter_choice.empty() && started_with.look.size() > 1 && !adapter.looks_match && !room_rule_off();
 }
 
 std::string Online::player_country(int p) const
@@ -820,16 +841,19 @@ void Online::feed_begin()
 	vfnet::watch::Start s;
 	s.match = vfnet::watch::new_match_id();
 	s.meta.game = identity.game;
-	s.meta.terms = terms;
+	// (a match with Customize's looks: its terms with vf2net::LOOKS_TAG, so a release's game, which can't play its start,
+	// says it's another version's ("The players have another version (CUSTOMIZE)"), its build as a name shows it)
+	s.meta.terms = terms + (adapter.looks_match ? vf2net::LOOKS_TAG : std::string());
 	s.meta.content = hex64(identity.content);
-	s.meta.build = identity.build;
+	s.meta.build = adapter.looks_match ? std::string("Customize") : identity.build;
 	for (int p = 0; p < 2; p++) {
 		s.meta.name[p] = player_name(p);
 		s.meta.country[p] = player_country(p);
 	}
 	// (the session's blob, and after it the guest's fighter, which its hello carried: a watcher plays the match from
 	// both, as the host does; vf2net::watch_blob)
-	s.blob = vf2net::watch_blob(session->blob(), session->opponent_extra());
+	s.blob = adapter.looks_match ? vf2net::watch_blob_looks(session->blob(), adapter.extras[0], adapter.extras[1])
+	                             : vf2net::watch_blob(session->blob(), vf2net::release_form(session->opponent_extra()));   // (no look worn: a release's blob, its watchers' too)
 	s.meta.snap = adapter.snap_format() != 0;   // (a watcher come late asks for its snapshot)
 	adapter.sound_log = true;   // (the sound bytes of the frames before a snapshot go with it)
 	snapper.stop();
@@ -1143,8 +1167,13 @@ bool Online::watch_start(const vfnet::watch::Start &sent, tr::line &why)
 	vfnet::watch::Start st = sent;
 	std::string guest;
 	if (!vf2net::watch_blob_split(sent.blob, st.blob, guest)) { why = tr::WATCH_START_BAD; return false; }
-	if (!use_terms(sent.meta.terms)) { why = tr::line(tr::WATCH_OTHER_VERSION, { { "version", online_menu::clean_name(sent.meta.build) } }); return false; }
+	// (a match with Customize's looks: its terms the pool's with vf2net::LOOKS_TAG, which this build plays)
+	std::string t = sent.meta.terms;
+	const size_t lt = t.size() > vf2net::LOOKS_TAG.size() ? t.size() - vf2net::LOOKS_TAG.size() : std::string::npos;
+	if (lt != std::string::npos && t.compare(lt, std::string::npos, vf2net::LOOKS_TAG) == 0) t.resize(lt);
+	if (!use_terms(t)) { why = tr::line(tr::WATCH_OTHER_VERSION, { { "version", online_menu::clean_name(sent.meta.build) } }); return false; }
 	adapter.hosting = false;
+	adapter.watching = true;
 	adapter.own_extra = adapter.random_fighters ? guest : std::string();
 	watch_meta = st.meta;
 	if (r2) { r2->watch_epoch = r2->epoch; r2->watch_started_at = now; }   // (a Rooms 2 room's: the seat it came in, its streak shown over it)
@@ -1777,6 +1806,19 @@ void Online::fighter_identity(const OnlineSettings &s)
 	use_terms("");
 }
 
+// This player's extra for the match (the session's hello or welcome, and the adapter's own): their fighter (Cheats'
+// random fighters, in a pool's match), and Customize's look, its form only to a game that knows looks (peer_looks: the
+// lobby's word; a code room's host before anyone's in it, its welcome's); vf2_netplay.h
+void Online::set_extra()
+{
+	identity.extra = adapter.random_fighters ? vf2net::fighter_extra(fighter_choice, board) : std::string();
+	// (a Rooms 2 room whose Random and custom fighters rule is Off: no look, by the room's rule, whatever terms the lobby
+	// gave (it strips the random fighters' flags there, so the extra's empty as a release's: the select's fighters as made))
+	if (adapter.random_fighters && !room_rule_off() && (peer_looks > 0 || (peer_looks < 0 && is_host)))
+		identity.extra = vf2net::look_extra(identity.extra, started_with.look);
+	adapter.own_extra = identity.extra;
+}
+
 bool Online::use_terms(const std::string &as)
 {
 	const std::string t = as.empty() ? identity.build : as;
@@ -1784,8 +1826,7 @@ bool Online::use_terms(const std::string &as)
 	if (!vf2net::terms_of(t, identity.build, pool, random)) return false;
 	terms = t;
 	adapter.random_fighters = random;
-	identity.extra = random ? vf2net::fighter_extra(fighter_choice, board) : std::string();
-	adapter.own_extra = identity.extra;
+	set_extra();
 	if (t != identity.build) log_line("the match's terms: " + t + (t == pool ? " (each player's own fighter)" : " (the other player's version)"));
 	return true;
 }
@@ -1969,6 +2010,7 @@ void Online::room_poll()
 				log_line(std::string(started_with.room_who >= 1 ? "a listed room" : "a room") + ": its matches may be watched with its code");
 			}
 			job.reset();
+			peer_looks = -1;   // (a code's room: whoever comes, not known yet)
 			use_terms("");   // (its own till a player comes: then the lobby's terms for the two)
 			room_session(true);
 			st = Step::waiting;
@@ -2004,8 +2046,10 @@ void Online::room_poll()
 					peer_name = g["name"].str();
 					country_peer = country(g["country"].str());   // (the guest's flag: the lobby sends it, as it does the host's to the guest)
 					const std::string was = terms;
+					const int looks_were = peer_looks;
+					peer_looks = vf2net::looks_version(g["them"].str()) ? 1 : 0;   // (Customize's looks: the guest's version, the lobby's word)
 					if (!use_terms(g["as"].str())) { host_again(tr::THEIR_SETTINGS_UNPLAYABLE); return; }
-					if (terms != was) room_session(true);   // (the session for the two's terms: the pool's, or the player's version)
+					if (terms != was || peer_looks != looks_were) room_session(true);   // (the session for the two's terms: the pool's, or the player's version; and the look)
 					room->set_peer(g["cands"].strings(), g["relay"].str(), true);
 					st = Step::connecting;
 					step_at = now;
@@ -2084,6 +2128,7 @@ void Online::room_poll()
 				country_peer = country(v["country"].str());
 				if (lobby_code(v["wid"].str()) && lobby_hex(v["wkey"].str(), 32)) { wid = v["wid"].str(); wkey = v["wkey"].str(); }   // (watchable by its code)
 				ticket.clear();
+				peer_looks = vf2net::looks_version(v["them"].str()) ? 1 : 0;
 				if (!use_terms(v["as"].str())) { room_failed(tr::MATCHED_UNPLAYABLE); return; }
 				room_session(true);
 				st = Step::waiting;
@@ -2141,6 +2186,7 @@ void Online::joined(const vfnet::json::Value &v)
 	peer_name = v["name"].str();
 	country_peer = country(v["country"].str());
 	if (v["wid"].str().size() == 6) wid = online_menu::clean_code(v["wid"].str());   // (the host's room may be watched: the count's asked by it)
+	peer_looks = vf2net::looks_version(v["them"].str()) ? 1 : 0;   // (Customize's looks: the host's version, the lobby's word)
 	if (!use_terms(v["as"].str())) { room_failed(tr::MATCHED_UNPLAYABLE); return; }
 	room->set_peer(v["cands"].strings(), v["relay"].str(), false);
 	room_session(false);
@@ -2276,6 +2322,9 @@ void Online::begin_match(const std::string &who)
 		if (is_host && persist) hold_at = now;   // (a room that stays: held while its match is on, its line waiting)
 		else close_room();   // (the code's done its job)
 	}
+	if (adapter.looks_match) log_line("Customize's looks in this match: player 1 " + adapter.extras[0] + ", player 2 " + adapter.extras[1]);
+	else if (look_left_out()) log_line("Customize's look not in this match (the other's game doesn't know looks): this player's fighters as made");
+	else if (room_rule_off() && started_with.look.size() > 1) log_line("Customize's look not in this match (the room's Random and custom fighters rule is Off): the select's fighters as made");
 	notices.push_back({ Notice::joined, tr::line(tr::PLAYING_PRESS_START, { { "name", who } }) });
 	notices.push_back({ Notice::tip, match_said() });
 	log_line("this match: " + match_said().en());
@@ -2300,6 +2349,8 @@ void Online::begin_match(const std::string &who)
 	out_from[0] = out_from[1] = SIZE_MAX;
 	in_before = 0;
 	decided_in = 3;
+	r2_peer_repick = false;
+	r2_repick_scan = 0;
 	held_before = 0;
 	select_off_from = UINT32_MAX;
 	select_was = -1;
@@ -2576,7 +2627,7 @@ bool Online::step(uint16_t input)
 	else if (r2_to_win >= 1 && r2_to_win <= 5 ? score.rounds_now(me ^ 1) >= r2_to_win && score.rounds_now(me ^ 1) > score.rounds_now(me) : score.rounds_now(me ^ 1) > score.rounds_now(me)) r2_lost = true;   // (R-49: a tie at the rounds to win isn't lost)
 	else if (score.players_now() == 3 && score.rounds_now(0) == 0 && score.rounds_now(1) == 0) r2_lost = false;
 	const bool r2_beaten = r2_lost;
-	if (room2_in_seat() && (input & 0x7fff)) r2->touched = true;   // (this player's own input in this match: not away)
+	if (room2_in_seat() && (input & 0x7fff & ~REPICK_BIT)) r2->touched = true;   // (this player's own input in this match: not away)
 	if (room2_in_seat() && r2_lost && (input & vf2net::START_BUTTON)) r2->playon_pressed = true;   // (their rematch's Start: the play-on's 20 s stopped)
 	// The loser's Start for a rematch, with the lobby moving on to the next in the room's line: taken out. Once the match is
 	// decided (room2_moving_on: the lobby calling the next, or about to), the player out of the game's; and before the held
@@ -2746,7 +2797,13 @@ bool Online::step(uint16_t input)
 	if (room2_in_seat() && ph == Phase::playing && session && r2->has_rules && !r2->rule_dural && vf2net::in_select(board))
 		input = uint16_t(input & ~vf2net::START_BUTTON);
 	if (session) snapper.before_step(*session);   // (a snapshot's copy the step could save over: stopped first, tried again)
+	if (room2_in_seat() && ph == Phase::playing && session) input = uint16_t(input | REPICK_BIT);   // (this game knows the winner's re-pick: room2_repick)
 	if (!(ph == Phase::playing && session && session->step(input))) return false;
+	if (room2_in_seat() && !r2_peer_repick) {
+		const std::vector<uint16_t> &theirs = session->inputs(local_player() ^ 1);
+		for (; r2_repick_scan < theirs.size(); r2_repick_scan++)
+			if (theirs[r2_repick_scan] & REPICK_BIT) { r2_peer_repick = true; log_line("Rooms 2: the other's game knows the winner's re-pick"); break; }
+	}
 	score.frame(board);   // (the score between the two, from the game's RAM: vf2net::Score)
 	if (feed.on()) {   // (the frames confirmed since, to go to the lobby with the score: nothing waits for it)
 		feed.take(*session);
@@ -3510,7 +3567,7 @@ menu_page create_room_page(Online &o, OnlineSettings &s, game_menu &menu, std::f
 	struct rules_now { bool change = false, side = false, random = false; int max = 0; std::vector<bool> extra; };
 	auto r = std::make_shared<rules_now>();
 	// (the rules the player last made a room with, kept with their settings: the owner, 28 Nov (none kept before))
-	r->change = s.rule_change; r->side = s.rule_side; r->random = s.rule_random; r->max = s.rule_max;
+	r->change = s.rule_change; r->side = false; r->random = s.rule_random; r->max = s.rule_max;
 	r->extra.assign(size_t(std::max(0, test_create_extra)), false);
 	auto onoff = [](bool v) { return std::string(v ? tr::ON : tr::OFF); };
 	const int name = 0, listed = listing ? 1 : -1;
@@ -3520,7 +3577,6 @@ menu_page create_room_page(Online &o, OnlineSettings &s, game_menu &menu, std::f
 		p.items.push_back({ tr::LISTED_IN_ROOMS, tr::CREATE_ROOM_NOTE, [&s, onoff] { return onoff(s.room_who != 0); }, [&s, changed](int) { s.room_who = s.room_who ? 0 : 2; changed(); } });
 	// the rules, in Room settings' order: Left / Right, Enter, the pad's A or a click its next value (the "<" back)
 	const int first_rule = int(p.items.size());
-	p.items.push_back({ tr::ROOM2_RULE_SIDE, tr::ROOM2_RULE_SIDE_HELP, [r, onoff] { return onoff(r->side); }, [r](int) { r->side = !r->side; } });
 	p.items.push_back({ tr::ROOM2_RULE_RANDOM, tr::ROOM2_RULE_RANDOM_HELP, [r, onoff] { return onoff(r->random); }, [r](int) { r->random = !r->random; } });
 	p.items.push_back({ tr::ROOM2_RULE_MAX, tr::ROOM2_RULE_MAX_HELP, [r] { return r->max ? std::to_string(r->max) : std::string(tr::ROOM2_NO_LIMIT); },
 		[r](int d) { r->max = room2_next_max(r->max, d); } });
@@ -3532,7 +3588,7 @@ menu_page create_room_page(Online &o, OnlineSettings &s, game_menu &menu, std::f
 		if (s.room_name.empty()) s.room_name = room_name_of(s);
 		// (the form's rules kept as this player's, the next room's to start with: its name and Listed are already)
 		s.rule_change = r->change;
-		s.rule_side = r->side; s.rule_random = r->random; s.rule_max = r->max;
+		s.rule_side = false; s.rule_random = r->random; s.rule_max = r->max;
 		changed();
 		OnlineSettings with = s;
 		tr::line err;
@@ -3619,11 +3675,10 @@ menu_page room2_settings_page(Online &o, OnlineSettings &s, game_menu &menu, std
 		f(r);
 		OnlineSettings with = s;   // (the room's, never kept as this player's: Create room starts at the defaults)
 		with.rule_change = r.change;
-		with.rule_side = r.side; with.rule_max = r.max; with.rule_random = r.random;
+		with.rule_side = false; with.rule_max = r.max; with.rule_random = r.random;
 		o.room2_rules(with);
 	};
 	auto onoff = [](bool v) { return std::string(v ? tr::ON : tr::OFF); };
-	p.items.push_back({ tr::ROOM2_RULE_SIDE, tr::ROOM2_RULE_SIDE_HELP, [now, onoff] { return onoff(now().side); }, [rules](int) { rules([](ruled &r) { r.side = !r.side; }); } });
 	// (random fighters (Online > Settings > Your fighter): Off, the lobby seats the plain match's terms, the select's fighters
 	// for both whatever each chose, a game's own build or another's alike)
 	p.items.push_back({ tr::ROOM2_RULE_RANDOM, tr::ROOM2_RULE_RANDOM_HELP, [now, onoff] { return onoff(now().random); }, [rules](int) { rules([](ruled &r) { r.random = !r.random; }); } });
@@ -3760,6 +3815,90 @@ menu_page room2_page(Online &o, OnlineSettings &s, game_menu &menu, std::functio
 }
 
 } // namespace
+
+// (Game > Customize's: a look's or a profile's name, a colour of one's own; VF4 Recomp's, the same)
+menu_page text_page(game_menu &menu, const std::string &title, const std::string &sub, const std::string &initial, size_t max,
+                    std::function<bool(const std::string &text, std::string &problem)> save)
+{
+	menu_page p{ title, "", {} };
+	auto t = std::make_shared<Entry>();
+	add_to(*t, NAME_LETTERS, max, initial);
+	auto done = [&menu, t, save] {
+		std::string text = t->text;
+		while (!text.empty() && text.back() == ' ') text.pop_back();
+		if (save(text, t->problem)) menu.pop();
+	};
+	for (char ch : NAME_PAD)
+		p.items.push_back({ std::string(1, ch), "", {}, {}, [t, ch, max] { add_to(*t, NAME_LETTERS, max, std::string(1, ch)); } });
+	p.items.push_back({ tr::KEY_DELETE, "", {}, {}, [t] { if (!t->text.empty()) t->text.pop_back(); } });
+	p.items.push_back({ tr::KEY_OK, "", {}, {}, done });
+	p.start = 0;
+	p.text = true;
+	p.on_event = [&menu, t, done, max](const SDL_Event &e) {
+		return entry_event(menu, *t, NAME_LETTERS, max, e, done, [&menu] { menu.pop(); }, [] {});
+	};
+	p.screen = [t, max, title, sub](int sel, bool pad) {
+		std::string r = "<div class=\"scr\"><div class=\"col\"><div class=\"title\">" + E(title) + "</div>"
+		                "<div class=\"sub\">" + E(sub) + "</div>"
+		                "<div style=\"margin-top: " + std::string(pad ? "36dp" : "64dp") + "\">" + boxes(t->text, max, "nm", true, false) + "</div>";
+		if (pad) r += keypad(NAME_PAD, 14, 0, sel, true, "name");
+		else r += "<div class=\"typed\"><div>" + E(tr::JUST_TYPE_IT) + "</div><div class=\"small\">" + E(tr::NAME_LETTERS) + "</div></div>";
+		if (!t->problem.empty()) r += "<div class=\"problem\">" + E(t->problem) + "</div>";
+		r += "</div>";
+		return r + (pad ? foot(true, { { "A", "", tr::HINT_TYPE }, { "X", "", tr::HINT_DELETE }, { "Start", "", tr::HINT_SAVE }, { "B", "", tr::HINT_CANCEL } })
+		                : foot(false, { { "", "Enter", tr::HINT_SAVE }, { "", "Backspace", tr::HINT_DELETE }, { "", "Esc", tr::HINT_CANCEL } })) + "</div>";
+	};
+	return p;
+}
+
+menu_page hex_page(game_menu &menu, const std::string &title, const std::string &sub, const std::string &initial,
+                   std::function<bool(const std::string &text, std::string &problem)> save)
+{
+	static const std::string HEX = "0123456789ABCDEF";
+	menu_page p{ title, "", {} };
+	auto t = std::make_shared<Entry>();
+	add_to(*t, HEX, 6, initial);
+	// (the colour it begins with as if selected: the first digit typed starts a new one, Delete edits it)
+	auto fresh = std::make_shared<bool>(!t->text.empty());
+	auto done = [&menu, t, save] { if (save(t->text, t->problem)) menu.pop(); };
+	for (char ch : HEX)
+		p.items.push_back({ std::string(1, ch), "", {}, {}, [t, fresh, ch] {
+			if (*fresh) t->text.clear(), *fresh = false;
+			add_to(*t, HEX, 6, std::string(1, ch));
+		} });
+	p.items.push_back({ tr::KEY_DELETE, "", {}, {}, [t, fresh] { *fresh = false; if (!t->text.empty()) t->text.pop_back(); t->problem.clear(); } });
+	p.items.push_back({ tr::KEY_OK, "", {}, {}, done });
+	p.start = 0;
+	p.text = true;
+	p.on_event = [&menu, t, fresh, done](const SDL_Event &e) {
+		if (*fresh) {
+			const bool digit = e.type == SDL_EVENT_KEY_DOWN && !(e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) &&
+			                   ((e.key.key >= '0' && e.key.key <= '9') || (e.key.key >= 'a' && e.key.key <= 'f'));
+			const bool typed = e.type == SDL_EVENT_TEXT_INPUT && e.text.text && HEX.find(char(toupper(uint8_t(e.text.text[0])))) != std::string::npos;
+			const bool edit = (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_BACKSPACE) ||
+			                  (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_WEST);
+			if (digit || typed) t->text.clear(), *fresh = false;
+			else if (edit) *fresh = false;
+		}
+		return entry_event(menu, *t, HEX, 6, e, done, [&menu] { menu.pop(); }, [] {});
+	};
+	p.screen = [t, title, sub](int sel, bool pad) {
+		// (the colour itself beside the digits once there are 6 of them)
+		const std::string swatch = t->text.size() == 6 ? "#" + t->text : "transparent";
+		std::string r = "<div class=\"scr\"><div class=\"col\"><div class=\"title\">" + E(title) + "</div>"
+		                "<div class=\"sub\">" + E(sub) + "</div>"
+		                "<div style=\"margin-top: " + std::string(pad ? "36dp" : "64dp") + "\">" + boxes(t->text, 6, "nm", true, false) + "</div>"
+		                "<div style=\"margin: 18dp auto 0dp auto; width: 160dp; height: 44dp; border-radius: 6dp; border: 2dp #ffffff40; background-color: " + swatch + ";\"></div>";
+		if (pad) r += keypad(HEX, 8, 0, sel, true, "name");
+		else r += "<div class=\"typed\"><div>" + E(tr::JUST_TYPE_IT) + "</div><div class=\"small\">" + E(tr::HEX_LETTERS) + "</div></div>";
+		if (!t->problem.empty()) r += "<div class=\"problem\">" + E(t->problem) + "</div>";
+		r += "</div>";
+		return r + (pad ? foot(true, { { "A", "", tr::HINT_TYPE }, { "X", "", tr::HINT_DELETE }, { "Start", "", tr::HINT_SAVE }, { "B", "", tr::HINT_CANCEL } })
+		                : foot(false, { { "", "Enter", tr::HINT_SAVE }, { "", "Backspace", tr::HINT_DELETE }, { "", "Esc", tr::HINT_CANCEL } })) + "</div>";
+	};
+	return p;
+}
+
 
 // ---- the room browser (the Online screen): the lobby's rooms, this game's, nearest first; a window of them on screen ----
 

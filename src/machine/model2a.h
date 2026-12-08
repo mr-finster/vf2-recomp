@@ -25,6 +25,7 @@
 #include "parallel.h"
 #include "scsp.h"
 #include "state_io.h"
+#include "fighter_look.h"
 #include "../../third_party/mame/m68000/m68000.h"
 #include "hud_names.h"
 #include <array>
@@ -333,6 +334,11 @@ public:
 	// the timer, the names, the rounds won, the round calls' text), isn't drawn, nor the names put in it; the backdrop's
 	// maps (2, 3) are, their tiles over the 3D too. The picture only: what's drawn never reaches the board's state
 	void set_hud_hidden(bool hidden) { m_hud_hidden = hidden; }
+	// TESTONLY (vf2looks' stage check): what the polygons not the fighters' use, gathered while set (model2_video::
+	// test_use); the video's RAMs as they are now (texture sheets, palette, luma, colour tables)
+	void test_use(model2_video::test_use *u) { render_wait(); m_video->m_test_use = u; }
+	std::vector<u32> test_fighter_obas(int f);   // (every model fighter number f draws: its parts at every distance, what swings from them, its shadow's)
+	void test_video_rams(std::vector<u32> &t0, std::vector<u32> &t1, std::vector<u16> &pal, std::vector<u8> &luma, std::vector<u16> &xlat) { render_wait(); t0 = m_tex0; t1 = m_tex1; pal = m_palram; luma = m_lumaram; xlat = m_colorxlat; }
 	// A Rooms 2 room's match: the game's own CHAMPION n WIN(S) over the energy bars (m2hud::champion_at) and the
 	// CHALLENGER over the other (challenger_at) not drawn, as if map 0 had nothing there, nor what map 0 has in the place of
 	// the room's run of wins (drawn over its holder's bar, in the game's letters: set_hud_names' tags); the rest of the
@@ -385,8 +391,9 @@ public:
 	bool freecam_scene() const;   // a stage's scene is up (its backdrop): the free camera's
 	// (tests: a free camera's path, the host's) the fighters' models now, by their polygon ROM addresses, into the
 	// video's m_fc_pilot's reach (m_fc_fighters): each side's fighter's record (its number in its block, +1b0), its 16
-	// parts near and far. The board is only read
-	void freecam_fighters();
+	// parts near and far; only: that side's alone (the other's none: the pilot's middle that fighter's). The board is
+	// only read
+	void freecam_fighters(int only = -1);
 	void set_freecam_pilot(std::function<void(model2_video::freecam_pilot_state &)> f) { render_wait(); m_video->m_fc_pilot = std::move(f); }
 	bool backdrop_filter() const { return m_backdrop_smooth; }
 	// The attract's SEGA logo is up (it sets bit 16 of the flags at 0x500068 every frame it
@@ -442,6 +449,45 @@ public:
 	static constexpr uint32_t RANDOM_SEEDS = 32768;   // (the numeric seeds VF2's own names are made from)
 	bool set_random_player(int pl, const std::string &setting);
 	void set_random_opponents(bool on);
+	// Game > Customize (fighter_look.h): a player's looks by fighter number (the cast's, fighter_look::VF2: by_number[0]
+	// Akira's ... [10] Lion's), each worn when they pick that fighter. One not as made is made on their carrier at the VS
+	// screen, as a random fighter (the same path, its bytes in the save states); as made, the fighter plays as ever. Any
+	// not as made turns the random fighters' path on (apply_random_fighters, the menu restarting the game); a player on
+	// Random or a Seed (set_random_player) wears none. n: how many by_number holds
+	void set_custom_looks(int pl, const fighter_look::Look *by_number, int n);
+	// What a look would be refused for, for a base fighter (0-10) in a costume (0, 1), as its build would find it
+	// (nothing written; a few ms): arms 1 bigger than the torso's frame (upper arms or forearms), 2 smaller (Random
+	// fighter's size guard; -1 not a fighter); lost: textures with no room on the side's sheet (they'd draw what's
+	// there); unmatched: colour rows put in another's (drawn in its colours: said, not refused). A look refused is
+	// never made (the fighter plays as made): the screen dims it, with the reason
+	struct look_fit { int arms = 0, lost = 0, unmatched = 0; bool refused() const { return arms != 0 || lost != 0; } };
+	look_fit check_look(const fighter_look::Look &l, int base, int costume);
+	// The Customize preview's board (src/host/look_preview.h), never a match's: hide_side's fighter (0, 1; -1 none) not
+	// drawn in a fight (its models, its shadow's pieces: as a random fighter's not built yet); READY held (hold_ready: the
+	// round's countdown, 0x500024, kept while its stage, 0x500030, is 7: READY, the fighters in their stance; the intro's
+	// camera sweep, stage 5, cut short); random fighters' path on
+	// with nothing else (apply_random_fighters, then reset)
+	void set_preview(int hide_side, bool hold_ready);
+	// The picture's own zoom (Customize's preview: its close views drawn sharp, not a picture enlarged): the 3D projected
+	// z times larger about the point (x, y) of the picture (arcade pixels, its left and top 0), the backdrop and the 2D
+	// enlarged as much about it, the textures' levels as from z times nearer. 1: as ever. Drawing only
+	void set_view_zoom(float z, float x, float y);
+	float view_zoom() const { return m_view_zoom; }
+	// A look worn now by player pl: their carrier made from it (the match's path) and their block given what the game's
+	// loader gives it from the record (parts, skeleton, basic moves, hands' poses, colour entry, texture set), its
+	// textures and colours asked for again (the select's way). The preview's (a fight's board as it goes: a change of
+	// look shown the next frame). False: refused (check_look), no fighter, random fighters' path not on
+	bool wear_look_now(int pl, const fighter_look::Look &l, int base, int costume);
+	bool look_settled(int pl);   // (pl's textures and colours in: nothing asked for still loading)
+	// A record's costume colours as a swatch (Customize's chips: its main colour's brightest, from the colour tables as
+	// loaded), 0x00RRGGBB; -1 none
+	int32_t outfit_colour(int record);
+	// Looks put on or taken off without a restart (the menu's, offline): random fighters' path on or off now, between
+	// frames, as apply_random_fighters (the looks set first: set_custom_looks), and turned on, each player's block's
+	// colour entry given its record's, as the loader would have. Only where looks_switch_safe: the attract, no player on
+	// a carrier (a fighter mid-match keeps the tables it loaded with). Never on a match's board
+	bool switch_looks_now();
+	bool looks_switch_safe() const;
 	// The settings into the game's tables: the ROMs as loaded when none is on. The program changed (made again) when
 	// the first goes on or the last off. False if the program isn't the one known (then all off). Before a reset.
 	bool apply_random_fighters();
@@ -465,12 +511,16 @@ public:
 	// for them at once: who they got is a surprise as the fight comes in. A player picking as ever there, it shows
 	bool random_select_hidden() const;
 	std::string random_fighter_name(int pl);   // (a player's fighter's now, "" none: the energy bar's)
+	std::string random_made_look(int side);    // TESTONLY: the look a side's carrier was last made with (its words, hex; "-" none)
 	// What a name's fighter is made of, by whose: "head|body|arms|legs|moves (move groups)|voice" ("" none)
 	std::string random_fighter_makeup(const std::string &name);
 	// The book in its order: each name's recipe as the recipe spec's table has it ("name leader second third head
 	// voice", "-" none: what the next game carries), or (owners) "name leader second third head voice" (the head as
 	// in this game) then its 8 move groups' owners and "|" its 7 part groups' (0 the first)
 	std::vector<std::string> random_fighter_book(bool owners);
+	// TEST (tools/vf2looks --book): fighter number f made the book's fighter at place (from 1) for a side, a digest of
+	// every byte that made (random_fighter.cpp)
+	uint64_t random_book_digest(int f, uint32_t place, int side);
 
 	// Milestones (TGP upload, IRQs, first scheduler dispatch...) as they happen, to stderr.
 	std::function<void(const std::string &)> on_milestone;
@@ -495,6 +545,7 @@ public:
 	// Inputs, active low as on the cabinet (IN0: coins, service, start; IN1/IN2: players)
 	u8 m_in0 = 0xff, m_in1 = 0xff, m_in2 = 0xff, m_sw = 0xff;
 	bool m_debug_mode = false;   // (set_debug_mode: not in the saved state, a setting)
+	bool m_preview_hold = false;  // (set_preview's READY held: the Customize preview's board only)
 
 	// The sound board's output since the host last took it: stereo pairs at SOUND_RATE (the
 	// SCSP's 22.5792 MHz / 512). Empty while the board is held (set_sound(false)).
@@ -732,13 +783,17 @@ private:
 	int m_fc_fx = 0, m_fc_fy = 0;   // (and the rest of it in the render scale's pixels)
 	void freecam_sky_move();
 	uint64_t m_2d_version = 0;
-	uint64_t m_2d_key[5] = { ~0ull };              // smooth motion: the frame, scale, width, filter and parts it was drawn for
+	uint64_t m_2d_key[6] = { ~0ull };              // smooth motion: the frame, scale, width, filter, parts and free camera's move it was drawn for
 	void compose(u32 *out, size_t stride, const bitmap_rgb32 *layer3d, int x0, int x1, bool smooth, u32 pen0, int bdx = 0, int bdy = 0);
 	// Antialiasing's Low (set_edge_aa): the 3D's edges smoothed once it's on the picture beneath it
 	bool m_edge_aa = false;
 	std::vector<std::pair<u32, std::vector<u8>>> m_free_play_text;   // the data hide_free_play_text replaced
 	std::vector<std::vector<std::pair<uint32_t, uint32_t>>> m_aa_changes;   // each band's blends (pixel, colour)
 	u32 below_3d(int X, int Y, bool smooth, u32 pen0, int bdx, int bdy) const;
+	u32 below_3d_at(int X, int Y, bool smooth, u32 pen0, int bdx, int bdy) const;   // (unzoomed)
+	float m_view_zoom = 1, m_view_at[2] = { 0, 0 };   // (set_view_zoom)
+	void view_unzoom(int X, int Y, int &x, int &y) const;   // (a pixel of the render scale's to the one the zoom enlarged there)
+	void compose_zoomed(u32 *out, size_t stride, const bitmap_rgb32 *layer3d, int x0, int x1, bool smooth, u32 pen0, int bdx, int bdy);
 	void edge_smooth(u32 *px, size_t stride, const bitmap_rgb32 *layer3d, int x0, int x1, int r0, int r1, bool smooth, u32 pen0, int bdx, int bdy);
 	// smooth motion: the backdrop's scroll each frame, and how far to move it for a moment
 	struct scroll_sample { int64_t frame = -1; u16 h = 0, v = 0; };

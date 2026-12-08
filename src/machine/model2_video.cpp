@@ -721,6 +721,16 @@ void model2_video::model2_3d_process_polygon(raster_state *raster, u32 attr)
 	object.texheader[2] = thr(2);
 	object.texheader[3] = thr(3);
 
+	if (m_test_use && m_test_use_obj) {   // TESTONLY: an object not the fighters': what its polygons use
+		const u16 *h = object.texheader;
+		m_test_use->colours.insert((h[3] >> 6) & 0x3ff);
+		if ((h[0] >> 13) & 2) {
+			m_test_use->lumas.insert(h[1] & 0xff);
+			const u32 w = 32u << (h[0] & 7), ht = 32u << ((h[0] >> 3) & 7), x = 32u * (h[2] & 0x3f), y = 32u * ((h[2] >> 6) & 0x1f), sheet = (h[2] & 0x1000) ? 1 : 0;
+			for (u32 ty = y / 32; ty < (y + ht) / 32 && ty < 64; ty++)
+				for (u32 tx = x / 32; tx < (x + w) / 32 && tx < 64; tx++) m_test_use->tiles.insert(sheet << 16 | ty << 8 | tx);
+		}
+	}
 	/* extract the texture header offset */
 	tho = (attr >> 12) & 0x1f;
 
@@ -737,6 +747,7 @@ void model2_video::model2_3d_process_polygon(raster_state *raster, u32 attr)
 	/* set the texture LOD of this polygon */
 	object.texlod = ((raster->command_buffer[10] >> 8) & 0x7f80) - 0x3f80;
 	object.texlod += raster->log_ram[raster->command_buffer[10] & 0x7fff];
+	object.texlod += m_view_lod;   // (the preview's zoom: its levels as from nearer; 0 as ever)
 
 	/* determine whether we can cull this polygon */
 	cull = check_culling(raster,attr,min_z,max_z) || raster->build_tint == 1;   // (the build's: not on yet)
@@ -946,7 +957,14 @@ void model2_renderer::prepare(polygon *poly, const rectangle &cliprect, model2_v
 	if (poly->hue >= 0 && (poly->texheader[1] & 0xff) == 0 && (renderer & 2)) {
 		const u32 hc = model2_video::hair_colour(u16(m_state.m_palram[extra.colorbase + 0x1000] & 0x7fff), poly->hue);
 		extra.pal = u16(hc);
-		if (hc >> 16) extra.luma = u16(std::min<u32>(u32(extra.luma) * (hc >> 16) / 16, 0xffff));
+		// (a dark hair's light lifted, but no texel of its luma table past 47: the colour ramps are the colour to there, the
+		// game's lumas 48-63 hold other ramps (Jeffry's black dreadlocks, lifted past them, came out purple under green))
+		if (hc >> 16) {
+			u32 top = 1;
+			for (u32 i = 0; i < 128; i++) top = std::max<u32>(top, m_state.m_lumaram[extra.lumabase + i]);
+			const u32 lifted = std::min<u32>(u32(extra.luma) * (hc >> 16) / 16, 47u * 256u / top);
+			extra.luma = u16(std::max<u32>(extra.luma, lifted));
+		}
 	}
 	// (Cheats' random fighters' build: a polygon landing (white), or on but grey (its light's grey): drawn solid)
 	if (poly->build == 4) {   // (Practice's test chamber's floor: flat grey)
@@ -1275,6 +1293,11 @@ inline void model2_video::model2_3d_project(polygon *poly)
 		poly->v[i].x = m_crtc_xoffset + m_ext + poly->center[0] + (poly->v[i].x / (poly->v[i].pz + std::numeric_limits<float>::min()));
 		poly->v[i].y = ((384 - poly->center[1])+m_crtc_yoffset) - (poly->v[i].y / (poly->v[i].pz + std::numeric_limits<float>::min()));
 	}
+	if (m_view_zoom != 1)   // (the preview's zoom: model2a::set_view_zoom)
+		for (int i = 0; i < poly->num_vertices; i++) {
+			poly->v[i].x = m_view_at[0] + m_view_zoom * (poly->v[i].x - m_view_at[0]);
+			poly->v[i].y = m_view_at[1] + m_view_zoom * (poly->v[i].y - m_view_at[1]);
+		}
 }
 
 /* 3D Rasterizer frame start: Resets frame variables */
@@ -2404,6 +2427,8 @@ u32 *model2_video::geo_object_data(geo_state *geo, u32 opcode, u32 *input)
 	if (obc == 0)
 		obc = 0xfffff;
 
+	if (m_test_use)   // TESTONLY
+		m_test_use_obj = !m_test_use->fighters.count(oba);
 	// (Cheats' random fighters' round-1 build: this object's, if it's a fighter's being built)
 	m_build_obj.side = -1;
 	raster->hue = -1;
@@ -3280,6 +3305,9 @@ u32 model2_video::hair_colour(u16 pal, int hue)
 	if (dl > 0) { hh = mx == fr ? (fg - fb) / dl : mx == fg ? 2 + (fb - fr) / dl : 4 + (fr - fg) / dl; hh /= 6; if (hh < 0) hh += 1; }
 	const bool skin = hh > 0.015f && hh < 0.13f && ss > 0.15f && ss < 0.75f && vv > 0.45f;
 	if (skin) return 0;
+	// (a full red is the face's, as VF1 Recomp's lips: Wolf's war paint, 0x001b, took the hair's colour; his hair's orange
+	// red, 0x00db, is hair)
+	if (ss > 0.9f && hh < 0.02f && vv > 0.5f) return 0;
 	const bool no_lift = hue >= 1000;   // (Kage's head: his mask black, not lifted)
 	hh = float(hue % 1000) / 1000.f;
 	ss = std::max(ss, 0.6f);
@@ -3290,7 +3318,8 @@ u32 model2_video::hair_colour(u16 pal, int hue)
 	float rr = 0, gg = 0, bb = 0;
 	const int sx = int(hh * 6) % 6;
 	if (sx == 0) rr = c, gg = x; else if (sx == 1) rr = x, gg = c; else if (sx == 2) gg = c, bb = x; else if (sx == 3) gg = x, bb = c; else if (sx == 4) rr = x, bb = c; else rr = c, bb = x;
-	auto q = [](float v) { return u16(std::clamp(int(std::lround(v * 31)), 0, 31)); };
+	// (5 bits a channel, but 28-31 are the game's own ramps, not the colour's: kept to 27)
+	auto q = [](float v) { return u16(std::clamp(int(std::lround(v * 31)), 0, 27)); };
 	return u32(0x8000 | q(rr + m) | q(gg + m) << 5 | q(bb + m) << 10) | lift << 16;
 }
 

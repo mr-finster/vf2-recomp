@@ -6,6 +6,7 @@
 // the members of model2_state the functions in model2_video.cpp use, under the same names.
 #pragma once
 #include <atomic>
+#include <set>
 #include <unordered_map>
 #include <array>
 #include <functional>
@@ -301,9 +302,23 @@ public:
 		double u[3] = {}, h0[3] = {}, s0[3] = {};      // the world's up, and level ahead and to the right as it came on
 		double gp[3] = {}, gf[3] = {};                 // the game's camera now: its place and the way it looks
 		double mid[3] = {}; bool mid_ok = false;       // the fighters' middle in this picture's frame (m_fc_fighters')
+		double side[2][3] = {}; bool side_ok[2] = {};  // each side's fighter's place (its models' middle), and its lowest
+		double low[2] = {};                            // model's height along u (the feet's: the floor's, nearly)
+		double focal[2] = {};                          // the game's focal lengths this frame (x, y: the view's angle)
+		double arm[2][2][3] = {}; bool arms_ok[2] = {}; // each side's upper arms' places (record slots 3 and 6: the shoulders)
 	};
 	std::function<void(freecam_pilot_state &)> m_fc_pilot;
+	// The picture's own zoom (model2a::set_view_zoom: Customize's preview only): the 3D projected z times larger about the
+	// point (arcade pixels of the picture), its textures' levels as from z times nearer; 1 as ever
+	float m_view_zoom = 1, m_view_at[2] = { 0, 0 };
+	s32 m_view_lod = 0;
 	std::vector<u32> m_fc_fighters[2];   // (each side's fighter's models, their polygon ROM addresses: the board's freecam_fighters)
+	std::vector<u32> m_fc_arms[2][2];    // (each side's upper arms' models, slot 3's and slot 6's at every distance: the same)
+	// TESTONLY (vf2looks' stage check): what the polygons of objects not the fighters' (m_fc_fighters) use: texture RAM's
+	// 32 x 32 tiles at their own level (sheet << 16 | ty << 8 | tx), colour numbers (+1000 into palette RAM), luma tables
+	struct test_use { std::set<u32> tiles, colours, lumas, fighters; };   // (fighters: every model of the two fighters, model2a::test_fighter_obas)
+	test_use *m_test_use = nullptr;
+	bool m_test_use_obj = false;
 
 	u32 m_geo_read_start_address = 0;
 	u16 *m_fbvramA = nullptr, *m_fbvramB = nullptr;

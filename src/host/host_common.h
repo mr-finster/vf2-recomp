@@ -11,6 +11,7 @@
 #include "crt_colours.h"
 #include "update_check.h"
 #include "menu.h"
+#include "safe_file.h"
 #include "../machine/parallel.h"   // (parallel_rows: the screen filter's glass)
 #include <SDL3/SDL.h>
 #ifdef _WIN32
@@ -276,25 +277,7 @@ bool load_blob(const std::string &path, void *dst, size_t n)
 	return true;
 }
 
-// Writes a file's data through to the disk before it replaces the old one: a rename alone can reach
-// the disk first, and a power cut would then leave an empty file.
-bool flush_to_disk(FILE *f)
-{
-	if (fflush(f) != 0) return false;
-#ifdef _WIN32
-	return _commit(_fileno(f)) == 0;
-#else
-	return fsync(fileno(f)) == 0;
-#endif
-}
-
-bool replace_file(const std::string &path, const std::string &tmp)
-{
-	std::error_code ec;
-	std::filesystem::rename(tmp, path, ec);
-	if (ec) { std::filesystem::remove(tmp, ec); return false; }
-	return true;
-}
+// (a file written beside the old one, flushed to the disk, then swapped in: safe_file.h's flush_to_disk, replace_file)
 
 // The GPU's start marker: written in place and flushed (no swap: a rename's not on the disk until the folder is, and
 // a crash that takes the machine down in the driver would lose it). (VF2's, moved here from main.cpp as it was, for
@@ -355,6 +338,7 @@ struct settings
 	bool practice_hitboxes = false; // Practice: the fighters' collision spheres drawn over the fight (the attack's red while it can hit), by the host
 	int practice_stage = 0;         // Practice: the stage, 0 the game's pick, 1-10 stages 0-9, 11 Dural's (work RAM 0x64: 11; whose: practice::STAGE_FIGHTER)
 	bool debug_mode = false;        // Arcade settings: Debug mode, the arcade's own (model2a::set_debug_mode), offline only
+	int customize_stage = 0;        // Game > Customize: the stage behind the fighter (the game's count, 0-9, 10 Dural's)
 	// settings.ini's version: 2 from v0.1.2 (none before), 3 from the GPU's failures forgotten once
 	// (v0.1.15) or the phone's fullscreen, 4 from Rounds to win (vs player) 3 (v0.1.17), 5 the same
 	// once more, for everyone (v0.1.18). Its upgrades, once, as it's read:
@@ -465,13 +449,13 @@ struct settings
 		if (auto it = kv.find("online_fighter"); it != kv.end()) { std::string v = it->second; while (!v.empty() && isspace(uint8_t(v.back()))) v.pop_back(); online.fighter = v.substr(0, 16); }
 		if (auto it = kv.find("online_room_name"); it != kv.end()) online.room_name = online_menu::clean_room(it->second);
 		num("online_room_listed", online.room_who, 0, 2);
-		num("online_rooms_show", online.rooms_show, 0, 2);
+		// (online_rooms_show: still written, no longer read: the Rooms list starts on All each run, so a filter left on Playing never hides open rooms)
 		flag("online_quick_listed", online.quick_listed);
 		if (auto it = kv.find("online_room_rules"); it != kv.end()) {   // (a Rooms 2 room's rules: side dural custom max stage)
 			int a = 0, b = 0, c = 0, d = 0, e = 1, f = 0, g = 0;   // (a 6th: random fighters; beta 2's first lines had 5; a 7th, change: the winner may change character)
 			const int got = sscanf(it->second.c_str(), "%d %d %d %d %d %d %d", &a, &b, &c, &d, &e, &f, &g);
 			if (got >= 5) {
-				online.rule_side = a != 0; online.rule_dural = b != 0; online.rule_custom = c != 0; online.rule_max = std::clamp(d, 0, 32); online.rule_stage = e != 0; online.rule_random = f != 0;
+				online.rule_side = false; (void)a; online.rule_dural = b != 0; online.rule_custom = c != 0; online.rule_max = std::clamp(d, 0, 32); online.rule_stage = e != 0; online.rule_random = f != 0;
 				online.rule_change = got >= 7 && g != 0;
 			}
 		}
@@ -555,6 +539,7 @@ struct settings
 		flag("practice_hitboxes", practice_hitboxes);
 		num("practice_stage", practice_stage, 0, 11);
 		flag("debug_mode", debug_mode);
+		num("customize_stage", customize_stage, 0, vf2net::STAGES);
 		num("stage_select", stage, -1, vf2net::STAGES);
 		if (stage == 0) stage = -1;   // (the versus order's first: the game's own)
 		if (ring && (ring < 1300 || ring % 100)) ring = 0;   // 0: by difficulty
@@ -670,6 +655,7 @@ struct settings
 		if (kage_mask) fprintf(f, "kage_mask = 1\n");
 		fprintf(f, "practice_dummy = %d\npractice_fighter = %d\npractice_inputs = %d\npractice_damage = %d\npractice_stage = %d\npractice_counter = %d\npractice_ring = %d\npractice_counter_hit = %d\npractice_hitboxes = %d\n", practice_dummy == 7 ? 2 : practice_dummy, practice_fighter, practice_inputs, int(practice_damage), practice_stage, practice_counter, practice_ring, int(practice_counter_hit), int(practice_hitboxes));
 		if (debug_mode) fprintf(f, "debug_mode = 1\n");
+		if (customize_stage) fprintf(f, "customize_stage = %d\n", customize_stage);
 		if (stage >= 0) fprintf(f, "stage_select = %d\n", stage);
 		fprintf(f, "crt_colours = %d\nbrightness = %d\ngamma = %d\n", crt_colours, brightness, gamma);
 		fprintf(f, "on_screen_controls = %d\n", on_screen);

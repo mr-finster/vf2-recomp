@@ -37,11 +37,21 @@ struct menu_page
 	// element with menu_row(i, sel) as its attributes; Up / Down / Left / Right go to the nearest one that way.
 	std::function<std::string(int sel, bool pad)> screen;
 	std::function<bool(const SDL_Event &)> on_event;   // (a screen's) the input first: true if it used it (typing)
+	std::function<void(int)> on_select;   // (a screen's) another item selected (a panel that follows the selection)
+	// (a screen's) a click on an element that isn't a row: one with data-act="..." (that string here: Customize's pills),
+	// or one with data-key="Name" (an SDL key name: a key's hint, an arrow), which is that key pressed, the row it's in
+	// selected first; neither selects anything on hover. Run once the click is over (the page may be made again)
+	std::function<void(const std::string &)> on_action;
+	// (a screen's) a picture of the host's, drawn before the RML (under it), given the box of the element with id
+	// "picture" (window pixels): it may fill more than the box (Customize's fills the window)
+	std::function<void(SDL_Renderer *, const SDL_FRect &)> picture;
 	bool text = false;                    // (a screen's) typed into: the keyboard's text on while it's shown
 	bool own_note = false;                // (a screen's) a note (toast) shown in the page's own place for it, its element
 	                                      // #pagenote (#pagehelp hidden meanwhile), not over the page; its time counted there
 	bool by_select = false;               // (a screen's) made again when the selection moves (what it shows under its rows
 	                                      // depends on it: the create form's rule help)
+	bool timed_note = false;              // (a screen's) a note (toast) over it, at the bottom right, its time counted while it's
+	                                      // shown (Customize's, VF4's 2-5 s), not kept up till the menu closes
 	bool by_height = false;               // (a screen's) made again when the window's height in dp changes (height_dp: what
 	                                      // it shows depends on it, the room page's line)
 };
@@ -78,6 +88,7 @@ public:
 	bool row_box(int i, box &out);                         // (tests: row i's element as drawn: false not there or not drawn)
 	std::string class_text(const std::string &classes);    // (tests: the words in the first element with all these classes, space apart)
 	size_t row_count() const { return m_stack.empty() ? 0 : m_stack.back().items.size(); }   // (tests: the page's rows, and a row's value)
+	std::string row_label(size_t i) const { return i < row_count() ? m_stack.back().items[i].label : std::string(); }   // (tests: row i's label)
 	std::string row_value(size_t i) const { return i < row_count() && m_stack.back().items[i].value ? m_stack.back().items[i].value() : std::string(); }
 	void set_fps(const std::string &text);      // the small FPS at the top right; empty hides it
 	// Practice: player p's inputs (practice::InputLog's RML, at that side) and the damage over their bar (a hit on them);
@@ -108,12 +119,18 @@ public:
 	bool m_vs_under = false;   // (the versus screen's names hidden under an open page)
 	std::string m_vs_rml;      // (its words as last laid out)
 	void keep_versus(double seconds) { if (versus_showing()) m_vs_until = std::max(m_vs_until, SDL_GetTicks() + uint64_t(seconds * 1000)); }   // (hotfix 5: held through a match's boot)
+	const std::string &toast_text() const { return m_toast_text; }           // (tests: the note's words)
 	void hide_versus() { if (m_vs_until) m_vs_until = SDL_GetTicks(); }   // (gone at the next draw: a match over before its time)
 	// At the bottom in the middle over the game, while it's set: what the players are waited for (Press Start)
 	void set_banner(const std::string &title, const std::string &sub = "", const std::string &key = "");   // (key: a button, shown as one after the title)
 
 	bool is_open() const { return m_open; }
 	bool capturing() const { return bool(m_capture); }   // (a key or a name being typed: every key its)
+	bool typing() const;                  // (or a screen with a text field: its letters typed, not keys)
+	bool over_row() const;                // the pointer is over a row (a screen's on_event: a click there is the row's)
+	// A key pressed once the click being handled is over (a screen's row activated by a click doing what that key does
+	// there: Customize's Moves); outside a click (Space's activate), once the row's activate is over
+	void press_after_click(const std::string &key) { m_clicked_keys.push_back(key); }
 	void open(menu_page root);            // opens at this page
 	void close();
 	void push(menu_page p);               // a sub-page
@@ -122,6 +139,7 @@ public:
 	                                      // selected before if it has an id the new page has too, else the page's start)
 	size_t depth() const { return m_stack.size(); }
 	const std::string &top_name() const { static const std::string none; return m_stack.empty() ? none : m_stack.back().name; }
+	const menu_page *top_page() const { return m_stack.empty() ? nullptr : &m_stack.back(); }   // (tests: the page shown, its items)
 	SDL_Window *window() const;
 	int selected() const { return m_sel; }
 	bool pad_mode() const { return m_pad; }  // the last input a pad's (else the keyboard's or the mouse's)
@@ -156,6 +174,7 @@ private:
 	void draw_spinner();                  // a notice's spinner, over its card
 	std::string m_toast_text;             // (the note up, or waiting)
 	bool page_owns_note() const { return m_open && on_screen() && m_stack.back().own_note; }
+	bool page_times_note() const { return m_open && on_screen() && m_stack.back().timed_note; }
 	void place_note(bool force = false);  // (the note: over the game, in the page's own place, or held back)
 	std::string m_note_was;               // (place_note's last: not set again each picture)
 	long m_built_h = 0;                   // (the window's height in dp the page was made for: menu_page::by_height)
@@ -174,7 +193,14 @@ private:
 	size_t m_built_depth = 0;
 	std::string m_built_name;
 	int m_dropped = 0;                   // (clicks on a row gone since it was drawn: dropped_clicks)
+	std::vector<std::string> m_clicked_keys;   // (data-key clicks: the keys pressed once the click is over)
+	std::string m_clicked_act;           // (a data-act click: the page's on_action once the click is over)
+	void clicked_run();
+	bool m_in_click = false;             // (a click's events being handled: clicked_run waits for their end)
 	bool m_redraw_soon = false;          // (a screen with by_select: made again at the next render)
+	int m_dispatching = 0;               // (inside RmlUi's handling of the pointer: its events going out to the rows)
+	bool m_build_deferred = false;       // (a page's making held back meanwhile: build, dispatched_build)
+	void dispatched_build();
 	uint64_t m_redraw_at = 0;            // (redraw_at's, 0 none)
 	std::string m_scroll_page;           // (a screen's list that scrolls: the page it's of, and where it was)
 	float m_scroll_top = 0;
