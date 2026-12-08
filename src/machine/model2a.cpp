@@ -451,6 +451,56 @@ void model2a::hitbox_snapshot()
 			if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) || !(q.r > 0 && q.r < 2)) q.r = 0;
 		}
 	}
+	// The fades: an attack's red kept HB_LINGER frames after it stops, fading (a new attack replaces it); a strike that
+	// lands (the game's own result: the defender's energy, +0x1ac, dropped, a hit; or its stun, +0x1a4, newly 3 or 4
+	// with no drop, a guard's) marks the defender's spheres the attacking ones (on now, or lingering) overlap, the
+	// nearest if none quite do, yellow for a hit, orange for a guard (yellow after all if a drop or a hit's stun, 1 or
+	// 5, follows)
+	hitbox_fades &F = m_hb_fade;
+	if (!h.ok) F = hitbox_fades();
+	for (int p = 0; p < 2 && h.ok; p++) {
+		bool any = false;
+		for (int i = 0; i < 30; i++) any |= h.s[p][i].attack && h.s[p][i].r > 0;
+		if (any) { for (int i = 0; i < 30; i++) F.linger[p][i] = h.s[p][i].attack; F.lt[p] = 0; }
+		else if (F.lt[p] < HB_LINGER) F.lt[p]++;
+	}
+	for (int d = 0; d < 2 && h.ok; d++) {
+		const int a = d ^ 1;
+		const s64 rec = rd(d ? 0x500808 : 0x500804, 4);
+		const int stun = int(rd(u32(rec) + 0x1a4, 1)), energy = int(rd(u32(rec) + 0x1ac, 2));
+		const bool dropped = F.energy[d] >= 0 && energy >= 0 && energy < F.energy[d];
+		const bool impact = (stun == 3 || stun == 4) && !(F.stun[d] >= 1 && F.stun[d] <= 5);   // (a guard's or a hit's first stun)
+		if (dropped || impact) {
+			bool m[30] = {}, hit = false;
+			float best = 1e9f; int bj = -1;
+			for (int i = 0; i < 30; i++) {
+				const hitboxes::sphere &x = h.s[a][i];
+				if (x.r <= 0 || !(x.attack || (F.lt[a] < HB_LINGER && F.linger[a][i]))) continue;
+				for (int j = 0; j < 30; j++) {
+					const hitboxes::sphere &y = h.s[d][j];
+					if (y.r <= 0) continue;
+					const float g = std::sqrt((x.x - y.x) * (x.x - y.x) + (x.y - y.y) * (x.y - y.y) + (x.z - y.z) * (x.z - y.z)) - x.r - y.r;
+					if (g <= 0) m[j] = hit = true;
+					if (g < best) { best = g; bj = j; }
+				}
+			}
+			if (!hit && bj >= 0) m[bj] = hit = true;
+			if (hit) { memcpy(F.struck[d], m, sizeof m); F.st[d] = 0; F.guarded[d] = !dropped; F.hurt[d] = dropped; }
+		}
+		if (F.st[d] < HB_STRUCK) {
+			if (dropped || stun == 1 || stun == 5) F.hurt[d] = true;
+		}
+		F.stun[d] = stun; F.energy[d] = energy;
+	}
+	for (int p = 0; p < 2 && h.ok; p++) {
+		const float la = F.lt[p] < HB_LINGER ? float(HB_LINGER - F.lt[p]) / HB_LINGER : 0, sa = F.st[p] < HB_STRUCK ? float(HB_STRUCK - F.st[p]) / HB_STRUCK : 0;
+		for (int i = 0; i < 30; i++) {
+			h.s[p][i].linger = !h.s[p][i].attack && F.linger[p][i] ? la : 0;
+			h.s[p][i].struck = F.struck[p][i] ? sa : 0;
+		}
+		h.guarded[p] = F.guarded[p] && !F.hurt[p];
+		if (F.st[p] < HB_STRUCK) F.st[p]++;
+	}
 	std::lock_guard<std::mutex> lk(m_hitbox_mx);
 	m_hitbox = h;
 }

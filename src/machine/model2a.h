@@ -357,8 +357,9 @@ public:
 	struct hitboxes {
 		bool ok = false;
 		float cam[12] = {}, focus[2] = {}, origin[2] = {};   // (the world to the camera, as model2_video's matrices; the projection)
-		struct sphere { float x, y, z, r; bool attack; };
+		struct sphere { float x, y, z, r; bool attack; float linger, struck; };   // (linger, struck: the fades' alphas, 0 none)
 		sphere s[2][30] = {};
+		bool guarded[2] = {};   // (the struck spheres' strike was guarded)
 		int width = 0;   // (the picture's width then, in arcade pixels)
 	};
 	void set_hitbox_watch(bool on) { m_hitbox_watch.store(on, std::memory_order_relaxed); }
@@ -366,6 +367,10 @@ public:
 	std::atomic<bool> m_hitbox_watch{ false };
 	mutable std::mutex m_hitbox_mx;
 	hitboxes m_hitbox;
+	// The overlay's fades, the host's own (never the game's RAM, a savestate or netplay): an attack's spheres kept red
+	// HB_LINGER frames after it stops hitting, and the defender's spheres a strike struck HB_STRUCK frames
+	static constexpr int HB_LINGER = 20, HB_STRUCK = 30;
+	struct hitbox_fades { bool linger[2][30] = {}, struck[2][30] = {}; int lt[2] = { HB_LINGER, HB_LINGER }, st[2] = { HB_STRUCK, HB_STRUCK }, stun[2] = {}, energy[2] = { -1, -1 }; bool guarded[2] = {}, hurt[2] = {}; } m_hb_fade;
 	void hitbox_snapshot();
 	void set_practice_hud(bool on) { m_practice_hud.store(on, std::memory_order_relaxed); }
 	// The free camera (model2_video's freecam_*: the picture only, never the board's state): on, the 3D of a stage's

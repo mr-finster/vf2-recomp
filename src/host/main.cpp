@@ -197,7 +197,9 @@
 //                        in then (not at the start); "1": no presses. Player 1's controls logged as they change
 //   VF2_TEST_RAM_LOG=f   the game's work RAM hashed every 30 game frames to f (a display setting changes no frame)
 //   VF2_TEST_RAM_DUMP=d  the game's work RAM to d/ram_<frame>.bin every 10 game frames (tests: finding a place)
-//   VF2_TEST_HITBOXES=1  Practice > Hitboxes on (with VF2_TEST_PRACTICE: the spheres drawn over the fight)
+//   VF2_TEST_HITBOXES=1  Practice > Hitboxes on (with VF2_TEST_PRACTICE: the spheres drawn over the fight).
+//                        VF2_TEST_HITBOXES_SHOT=n: the first n pictures with a fading attack and a struck sphere to
+//                        build/host_hitboxes_k.png
 //   VF2_TEST_POKE=a=v@f  the work RAM's byte a (hex, from 0x500000) set to v (hex) at game frame f (tests)
 //   VF2_TEST_CHIME_WAV=f the match found chime's sound (the game's coin, made at the start) to f, a .wav
 //   VF2_TEST_ADD_KIDS=a.zip,b.zip  Game > Add Virtua Fighter Kids' file picker answering with these at pass 60
@@ -3879,9 +3881,12 @@ int main(int argc, char **argv)
 	} prac;
 	// Practice's hitboxes (Practice > Hitboxes): each fighter's collision spheres as the game tests them (the board's
 	// hitbox_frame: its record's 30, the world's) put on the picture through the game's camera of that list, as see-through
-	// discs: player 1's green, player 2's blue, a sphere the move on hits with red while it can hit. Only the picture's:
+	// discs: player 1's green, player 2's blue, a sphere the move on hits with red while it can hit (and 20 frames after,
+	// fading), the spheres a strike struck yellow (orange guarded) 30 frames, fading (the board's hitbox_snapshot). Only the picture's:
 	// the game's RAM is only read, and never online, nor with the free camera (another camera's picture)
+	bool hb_fades_shown = false;   // (tests, VF2_TEST_HITBOXES_SHOT: the picture has a fading attack and a struck sphere)
 	auto draw_hitboxes = [&] {
+		hb_fades_shown = false;
 		if (prac.phase != practice_state::FIGHT || !cfg.practice_hitboxes || freecam || online.phase() != Online::Phase::off || g_match_board) return;
 		const model2a::hitboxes h = m.hitbox_frame();
 		if (!h.ok || h.width <= 0) return;
@@ -3891,7 +3896,7 @@ int main(int argc, char **argv)
 		if (lw <= 0 || lh <= 0) return;
 		const float sx = float(lw) / float(h.width), sy = float(lh) / float(model2a::HEIGHT);
 		const float *c = h.cam;
-		struct disc { float x, y, r, z; SDL_FColor fill, edge; };
+		struct disc { float x, y, r, z; SDL_FColor fill, edge; int layer; };   // (layer: 0 bodies, 1 struck, 2 attacks)
 		std::vector<disc> ds;
 		for (int p = 0; p < 2; p++)
 			for (const auto &q : h.s[p]) {
@@ -3908,10 +3913,22 @@ int main(int argc, char **argv)
 				const SDL_FColor col = q.attack ? SDL_FColor{ 1.0f, 0.12f, 0.1f, 1 } : p == 0 ? SDL_FColor{ 0.15f, 1.0f, 0.3f, 1 } : SDL_FColor{ 0.2f, 0.55f, 1.0f, 1 };
 				d.fill = col; d.fill.a = q.attack ? 0.45f : 0.22f;
 				d.edge = col; d.edge.a = 0.9f;
+				d.layer = q.attack ? 2 : 0;
 				ds.push_back(d);
+				if (q.struck > 0) {   // (struck by a strike: yellow, orange guarded, fading; over the body)
+					const SDL_FColor sc = h.guarded[p] ? SDL_FColor{ 1.0f, 0.55f, 0.0f, 1 } : SDL_FColor{ 1.0f, 0.95f, 0.1f, 1 };
+					d.fill = sc; d.fill.a = 0.5f * q.struck; d.edge = sc; d.edge.a = q.struck; d.layer = 1;
+					ds.push_back(d);
+				}
+				if (q.linger > 0.3f && q.linger < 0.8f)
+					for (const auto &o : h.s[p ^ 1]) hb_fades_shown |= o.struck > 0.3f;
+				if (q.linger > 0) {   // (an attack just over: red, fading)
+					d.fill = SDL_FColor{ 1.0f, 0.12f, 0.1f, 0.45f * q.linger }; d.edge = SDL_FColor{ 1.0f, 0.12f, 0.1f, 0.9f * q.linger }; d.layer = 2;
+					ds.push_back(d);
+				}
 			}
 		// (the far ones first; the attack's last, on top)
-		std::stable_sort(ds.begin(), ds.end(), [](const disc &a, const disc &b) { return (a.fill.r > 0.9f) != (b.fill.r > 0.9f) ? b.fill.r > 0.9f : a.z > b.z; });
+		std::stable_sort(ds.begin(), ds.end(), [](const disc &a, const disc &b) { return a.layer != b.layer ? a.layer < b.layer : a.z > b.z; });
 		constexpr int N = 24;
 		std::vector<SDL_Vertex> v;
 		std::vector<int> ix;
@@ -5947,6 +5964,10 @@ int main(int argc, char **argv)
 				(unsigned long long)flicker.pics, (unsigned long long)flicker.total, flicker.pics ? double(flicker.total) / flicker.pics : 0.0, (unsigned long long)flicker.worst);
 		for (int64_t at : shots_at)
 			if (at == pass) write_window(("build/host_window_at_" + std::to_string(at) + ".png").c_str());
+		if (static const int hb_shots = getenv("VF2_TEST_HITBOXES_SHOT") ? atoi(getenv("VF2_TEST_HITBOXES_SHOT")) : 0; hb_shots > 0) {   // (tests: the first n pictures with a fading attack and a struck sphere)
+			static int taken = 0;
+			if (hb_fades_shown && taken < hb_shots) write_window(("build/host_hitboxes_" + std::to_string(++taken) + ".png").c_str());
+		}
 		if (!story_shot.empty()) { write_window(("build/" + story_shot + ".png").c_str()); story_shot.clear(); }
 		if (static const bool sel_shot = getenv("VF2_ROOM2_SELECT_SHOT") != nullptr; sel_shot) {   // (tests: the window 4 s after each room seat's select ends)
 			static int seen = 0;
