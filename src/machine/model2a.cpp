@@ -694,6 +694,51 @@ void model2a::restore_warning()
 	if (m_rec) m_rec->code_changed(0xa950, 4);
 }
 
+// Practice's Counter hit. The game decides a counter as the hit lands, by the defender's record's +0x1a4: a strike's
+// (0x22a28) on its bit 8, a move under way (a standing K's startup has +0x1a4 0x103, active 0x101, its recovery 0x005),
+// the damage x1.5 and the hit's reaction 3 (a major counter's: its float from the move's own +0x85e, 0x22cfc); a
+// throw's (0x14598) on its bit 0, x1.25. Each test's branch (bbc) goes to a few instructions past the program's end
+// (zeros in the 2 MB ROM space, by the select's copy) that also take the counter when the defender (g8) is the fighter
+// at the word FLAG holds. Nothing in the record is changed, so the fighter itself plays on as it is (forcing its
+// +0x1a4 made its own code run a move: it slid forward, and its last attack hit again)
+namespace {
+constexpr u32 CH_FLAG = 0x1ffe00, CH_STRIKE = 0x1ffe10, CH_THROW = 0x1ffe30, CH_N = 24;
+constexpr u32 CH_AT[2] = { 0x22a2c, 0x1459c };
+constexpr u32 CH_ORIG[2] = { 0x3043e028, 0x3003e014 };   // bbc 8,r15,0x22a54; bbc 0,r15,0x145b0
+u32 ctrl(u8 op, u32 from, u32 to) { return u32(op) << 24 | ((to - from) & 0xfffffc); }
+}
+
+void model2a::set_counter_hit(bool want, u32 rec)
+{
+	auto &rom = m_roms.regions[romset::MAINCPU];
+	if (rom.size() < CH_THROW + CH_N) return;
+	auto word = [&](u32 a) { u32 v; memcpy(&v, &rom[a], 4); return v; };
+	auto put = [&](u32 a, u32 v) { memcpy(&rom[a], &v, 4); };
+	const bool on = word(CH_AT[0]) != CH_ORIG[0];
+	if (want && !on) {
+		if (word(CH_AT[0]) != CH_ORIG[0] || word(CH_AT[1]) != CH_ORIG[1]) return;   // (not the program known)
+		const u32 cave[2] = { CH_STRIKE, CH_THROW }, bit[2] = { 8, 0 };
+		for (int k = 0; k < 2; k++) {
+			const u32 at = CH_AT[k], c = cave[k], yes = at + 4, no = at + (CH_ORIG[k] & 0x1ffc);
+			const u32 code[6] = {
+				0x5a03c800 | 0xe << 7 | bit[k],   // chkbit bit,r15
+				ctrl(0x12, c + 4, yes),           // be yes (the bit set: the game's own counter)
+				0x90783000, CH_FLAG,              // ld CH_FLAG,r15
+				0x5a06000f,                       // cmpo r15,g8
+				ctrl(0x12, c + 20, yes),          // be yes
+			};
+			for (int i = 0; i < 6; i++) put(c + 4 * i, code[i]);
+			put(c + 24, ctrl(0x08, c + 24, no));   // b no
+			if (m_rec) m_rec->code_changed(c, 28);
+		}
+		for (int k = 0; k < 2; k++) { put(CH_AT[k], ctrl(0x08, CH_AT[k], cave[k])); if (m_rec) m_rec->code_changed(CH_AT[k], 4); }
+	} else if (!want && on) {
+		for (int k = 0; k < 2; k++) { put(CH_AT[k], CH_ORIG[k]); if (m_rec) m_rec->code_changed(CH_AT[k], 4); }
+		memset(&rom[CH_FLAG], 0, CH_THROW + 32 - CH_FLAG);
+	}
+	if (want) put(CH_FLAG, rec);
+}
+
 // The player select's fighters by slot (0x33e4c: Akira, Pai, Lau, Wolf, Jeffry, Kage, Sarah,
 // Jacky, Shun, Lion, then Dural's hidden slot) are read for the fighter a slot sets (12 places
 // in the select's code, each `ldib 0x33e4c(r4),r15` then `stib r15,0x1b0(g7)`: the fighter, which

@@ -415,6 +415,7 @@ bool Adapter::begin(const std::vector<uint8_t> &blob)
 	board.random_fighters_forget();
 	board.set_scenery_culling(MATCH_CULLING);
 	board.set_secret_character(secret);
+	board.set_counter_hit(false);   // (Practice's Counter hit: the program as it is)
 	board.shorten_warning();
 	board.hide_free_play_text();
 	if (program_changed) program_changed();

@@ -417,6 +417,10 @@ public:
 	// profile. Takes effect as a cursor next moves onto him: set before the game starts (the
 	// menu restarts it). False for another number, or if the program isn't the one known.
 	bool set_secret_character(int fighter);
+	// Practice's Counter hit: the game's own counter (a strike's at 0x22a28, a throw's at 0x14598: the defender in a
+	// move of its own) also, while `on`, for the fighter whose record is at `rec` (0x5xxxxx; 0 none for now), as if it
+	// were in a standing K's startup. Off: the program as it is. Offline only (the program changed: never online)
+	void set_counter_hit(bool on, u32 rec = 0);
 	int select_slot_fighter(int slot) const;   // (the fighter the select's slot 0-9 sets, as its code reads the table (the Secret character's copy or not); -1 not known)
 	// Arcade settings > Debug mode: the arcade's own debug mode, as its secret code gives it (hold Service, then P1 Left, P, K,
 	// Right, Right, Down, P, Up, K, K: bit 14 of 0x508000, which lets the game read all of the board's switches) with

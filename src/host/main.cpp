@@ -208,6 +208,9 @@
 //   VF2_TEST_HITBOXES=1  Practice > Hitboxes on (with VF2_TEST_PRACTICE: the spheres drawn over the fight).
 //                        VF2_TEST_HITBOXES_SHOT=n: the first n pictures with a fading attack and a struck sphere to
 //                        build/host_hitboxes_k.png
+//   VF2_TEST_PRACTICE_P1=n  with VF2_TEST_PRACTICE: player 1 steered to Practice's fighter n on the select
+//   VF2_TEST_CH_LOG=1    with VF2_TEST_PRACTICE: each fighter's +0x1a4 word, energy, height (+0x1c) and rise (+0x30) a
+//                        frame, "chlog" lines (Counter hit's checks: a float's height)
 //   VF2_TEST_POKE=a=v@f  the work RAM's byte a (hex, from 0x500000) set to v (hex) at game frame f (tests)
 //   VF2_TEST_CHIME_WAV=f the match found chime's sound (the game's coin, made at the start) to f, a .wav
 //   VF2_TEST_ADD_KIDS=a.zip,b.zip  Game > Add Virtua Fighter Kids' file picker answering with these at pass 60
@@ -4144,8 +4147,6 @@ int main(int argc, char **argv)
 		bool picked = false;
 		std::vector<uint8_t> start_state;   // (the machine as the fight began: a ring out goes back to it)
 		int music = -1;               // (the stage's music as the fight began, the sound board's number)
-		int ch_prev = -1;             // (Counter hit: the dummy's state (its record's +0x1a5) last frame)
-		int ch_grab = 0;              // (Counter hit: the dummy grabbed by a throw (its state 0x48): 1 free when grabbed, 2 not; 0 none)
 		uint64_t out_at = 0;          // (the frame the round ended, a ring out; 0 none)
 		bool was_recording = false;
 		bool dummy_left = false;   // (the dummy on the left of the screen, facing right: the sides switched)
@@ -5635,6 +5636,7 @@ int main(int argc, char **argv)
 			if (prac.phase != practice_state::OFF && (g_match_board || online.playing())) practice_restarted();
 			m.set_side_watch(prac.phase == practice_state::FIGHT);   // (Practice: the fighters' sides on screen, the picture's)
 			m.set_hitbox_watch(prac.phase == practice_state::FIGHT && cfg.practice_hitboxes);   // (Practice's hitboxes: the picture's, never online)
+			bool counter_hit = false;   // (Practice's Counter hit set for this frame: else the program as it is)
 			if (prac.phase != practice_state::OFF) {   // Practice: its way into the fight, the dummy, the damage read before the refill
 				prac.frame++;
 				const int mode = m.game_mode(), since = int(prac.frame - prac.phase_at);
@@ -5665,6 +5667,11 @@ int main(int argc, char **argv)
 						ram[b2 - 0x500000 + 0x1b1] = u8(id);
 						ram[b2 - 0x500000 + 0x1b0] = u8(ram[b1 - 0x500000 + 0x1b1] == id ? id + 13 : id);
 					}
+				}
+				if (static const int tp1 = getenv("VF2_TEST_PRACTICE_P1") ? atoi(getenv("VF2_TEST_PRACTICE_P1")) : -1; tp1 >= 0 && prac.phase == practice_state::SELECT && mode == 7) {   // (tests: player 1 steered to that fighter (0-9, Practice's numbers))
+					int col = -1, want = -1;
+					for (int k = 0; k < 10; k++) if (m.select_slot_fighter(k) == practice::FIGHTER_ID[tp1]) { want = k; break; }
+					if (m.select_cursor(0, col) && want >= 0 && col != want && since % 12 < 2) press(m.m_in1, col < want ? practice::RIGHT : practice::LEFT);
 				}
 				if (prac.phase == practice_state::SELECT && !cpu && mode == 7) {   // (player 2 in, steered to the dummy's fighter)
 					int col = -1;
@@ -5732,22 +5739,15 @@ int main(int argc, char **argv)
 						int st = -1;   // (the fighter's state: its record's +0x1a5, +0x1a4 over it; see practice::Damage)
 						u32 r = 0; memcpy(&r, &ram[p ? 0x808 : 0x804], 4);
 						if (r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) st = ram[r - 0x500000 + 0x1a5] | ram[r - 0x500000 + 0x1a4] << 8;
-						// Counter hit: the first hit on the dummy while it's free (a combo's first, or a throw's first damage when it
-						// was free as it was grabbed) made a counter hit's, as the game's own (a strike x1.5, a throw x1.25, 0x22a28
-						// and 0x14598), by taking the extra off its energy; not when it was in an attack of its own (its state's bit 0,
-						// last frame: the game's counter already). Not by setting the dummy's +0x1a4 bits 8 and 0 (the game's
-						// "attacking") as before: with them on, the dummy's last attack hit player 1 again, unseen, as player 1 struck
-						if (p == 1 && st >= 0 && cfg.practice_counter_hit) {
-							if ((st & 0xff) == 0x48 && !prac.ch_grab) prac.ch_grab = prac.dmg[1].free && !(prac.ch_prev & 1) ? 1 : 2;
-							if (prac.dmg[1].last >= 0 && e < prac.dmg[1].last) {
-								const int d = prac.dmg[1].last - e;
-								const bool counter = prac.ch_grab ? prac.ch_grab == 1 : prac.dmg[1].free && prac.ch_prev >= 0 && !(prac.ch_prev & 1);
-								const int extra = counter ? (prac.ch_grab ? d / 4 : d / 2) : 0;
-								if (extra) { e = std::max(1, e - extra); m.set_fighter_energy(1, e); }
-								if (prac.ch_grab) prac.ch_grab = 2;   // (a throw's later damage: plain)
-							}
-							if (!practice::Damage::helpless(st)) prac.ch_grab = 0;
-							prac.ch_prev = st;
+						// Counter hit: the dummy, while free (standing or crouching, out of any hit, guard or move of its own),
+						// countered by the game's own test as it would be in a standing K's startup (model2a::set_counter_hit): a
+						// strike's x1.5 and a major counter's float, a throw's x1.25, only on a hit that starts a combo. Its state
+						// as the frame starts; its record untouched
+						if (p == 1 && cfg.practice_counter_hit && !g_match_board && !online.playing()) { m.set_counter_hit(true, st >= 0 && ((st & 0xff) == 2 || (st & 0xff) == 8) ? r : 0); counter_hit = true; }
+						if (static const bool chl = getenv("VF2_TEST_CH_LOG") != nullptr; chl && r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) {   // (tests: each fighter's +0x1a4 word, energy, height a frame)
+							u32 w = 0; memcpy(&w, &ram[r - 0x500000 + 0x1a4], 4);
+							float y = 0, vy = 0; memcpy(&y, &ram[r - 0x500000 + 0x1c], 4); memcpy(&vy, &ram[r - 0x500000 + 0x30], 4);   // (its height, its rise a frame)
+							fprintf(stderr, "chlog %llu g%llu p%d w=%08x e=%d y=%.3f vy=%.3f\n", (unsigned long long)(prac.frame - prac.phase_at), (unsigned long long)game_frame, p + 1, w, e, y, vy);
 						}
 						prac.dmg[p].frame(e, prac.frame, st);
 						if (prac.dmg[p].at != at || prac.dmg[p].hits != was)
@@ -5788,7 +5788,9 @@ int main(int argc, char **argv)
 					menu.set_practice(p, in ? prac.log[p].rml() : std::string(),
 					                  fight && cfg.practice_damage && prac.dmg[p].shown(prac.frame) ? prac.dmg[p].rml(prac.dmg[p].shown(prac.frame), L_COMBO, L_DMG, L_TOTAL, L_BEST) : std::string());
 				}
-			} else if (!g_match_board && !online.playing())   // (all off too: Ring back to Normal puts the game's width back)
+			}
+			if (!counter_hit) m.set_counter_hit(false);
+			if (prac.phase == practice_state::OFF && !g_match_board && !online.playing())   // (all off too: Ring back to Normal puts the game's width back)
 				m.fight_cheats(cfg.infinite_energy, cfg.one_hit_ko, cfg.no_time_limit, cfg.ring_cheat, cfg.jacky_bird);
 			if (!g_match_board && !online.playing()) {   // (Kage's mask: the flag 20 wins in a row with Kage toggles, 0x500230, held on; off again: cleared as power-on has it. Offline only: it changes the fight)
 				static bool forced = false;
