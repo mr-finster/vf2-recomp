@@ -2426,6 +2426,21 @@ int main(int argc, char **argv)
 			ctrl(SDL_SCANCODE_V);
 			check(ak == made && code == looks::share_code(0, made), ("Ctrl+C then Ctrl+V: the look's code (" + code + ") copied and worn again: \"" + gm.toast_text() + "\"").c_str());
 			book.profiles[0].worn(0) = looks::Look{};
+			{   // (a code with a part this build refuses (the stub: Wolf's torso): the part left out, the rest worn, said)
+				looks::Look bad;
+				bad.part[fighter_look::TORSO] = 7;
+				bad.hair = 40;
+				bad = looks::normalise(bad);
+				looks::Look kept = bad;
+				kept.part[fighter_look::TORSO] = fighter_look::OWN;
+				kept = looks::normalise(kept);
+				customise::test_clipboard(looks::share_code(0, bad));
+				ctrl(SDL_SCANCODE_V);
+				const std::string said = gm.toast_text();
+				check(ak == kept && said.find(tr::CU_PART_LEFT_OUT) != std::string::npos,
+				      ("Ctrl+V of a code with a refused part: the part left out, the hair kept: \"" + said + "\"").c_str());
+				book.profiles[0].worn(0) = looks::Look{};
+			}
 		}
 		// (Options in VF4's order: Rename, Copy to next look, Copy share code, Paste share code, Clear this look, then
 		// VF2's own: Random changes, Online look; Back)

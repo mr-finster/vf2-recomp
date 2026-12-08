@@ -60,6 +60,11 @@ struct Host
 // The screen (a page to push: menu.push(customise::page(host)))
 menu_page page(Host &host);
 
+// A pasted share code's or looks.ini's look made to fit: the parts the game would refuse on this fighter in this
+// costume (fit: model2a::check_look's) taken off, one at a time, the one whose loss fits it (or comes nearest) first,
+// till nothing's refused; the number taken off (0: it fitted as it was)
+int drop_refused(looks::Look &look, int fighter, int costume, const std::function<model2a::look_fit(const looks::Look &, int, int)> &fit);
+
 // A fighter's name as the game's own screens print it ("Akira Yuki"), by number (0-10)
 const char *fighter_name(int fighter);
 

@@ -1616,6 +1616,17 @@ int main(int argc, char **argv)
 	const std::string looks_path = data + "/looks.ini";
 	looks::Book look_book;
 	look_book.load(looks_path);
+	// (a look's parts the game would refuse on its fighter, a looks.ini written by hand or another build's, taken off,
+	// the file saved again and the player told once the menu's up: looks_left_out)
+	int looks_left_out = 0;
+	for (looks::Profile &pr : look_book.profiles)
+		for (int fi = 0; fi < looks::FIGHTERS; fi++)
+			for (looks::Slot &sl : pr.slots[size_t(fi)]) {
+				bool parts = false;
+				for (int8_t v : sl.look.part) parts |= v != fighter_look::OWN;
+				if (parts) looks_left_out += customise::drop_refused(sl.look, fi, 0, [&m](const looks::Look &l, int f, int c) { return m.check_look(l, f, c); });
+			}
+	if (looks_left_out && !look_book.save(looks_path)) fprintf(stderr, "Customize: couldn't save the looks to %s\n", looks_path.c_str());
 	// (the look this player takes online: Player 1's looks' online fighter's, OnlineSettings::look)
 	auto online_look = [&] {
 		const looks::Profile &p = look_book.profiles[size_t(std::clamp(look_book.player[0], 0, looks::PROFILES - 1))];
@@ -3775,6 +3786,10 @@ int main(int argc, char **argv)
 	// ---- Game > Customize: its screen (customise.cpp), the fighter drawn live by a hidden board of its own
 	// (customise_preview.h), the looks in looks.ini ----
 	customise::Host cu{ menu, look_book };
+	if (looks_left_out) {
+		menu.toast(looks_left_out == 1 ? std::string(tr::CU_PART_LEFT_OUT) : tr::fill(tr::CU_PARTS_LEFT_OUT, { { "n", std::to_string(looks_left_out) } }), 6);
+		fprintf(stderr, "Customize: looks.ini: %d part(s) refused on their fighter, left out\n", looks_left_out);
+	}
 	// Looks put on or taken off without a restart: random fighters' path is on while a look's worn (or Cheats wants it),
 	// switched between frames where it's safe (the attract, no player on a carrier: model2a::looks_switch_safe), the
 	// main loop's (looks_due below); meanwhile a change of look is the machine's at once (set_custom_looks: worn from

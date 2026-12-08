@@ -645,10 +645,14 @@ menu_page page(Host &h)
 		Look l;
 		if (!looks::read_code(clip_get(), f, l)) { h.menu.toast(tr::CU_CODE_BAD, 3); return; }
 		at = f;
+		// (parts this fighter can't wear in the costume shown taken off, and said)
+		const int dropped = drop_refused(l, f, shown_costume(), h.fit);
 		profile().worn(f) = l;
 		h.changed();
 		show();
-		h.menu.toast(tr::fill(tr::CU_CODE_PASTED, { { "fighter", NAMES[f] } }), 3);
+		const std::string pasted = tr::fill(tr::CU_CODE_PASTED, { { "fighter", NAMES[f] } });
+		if (!dropped) h.menu.toast(pasted, 3);
+		else h.menu.toast(pasted + " · " + (dropped == 1 ? std::string(tr::CU_PART_LEFT_OUT) : tr::fill(tr::CU_PARTS_LEFT_OUT, { { "n", std::to_string(dropped) } })), 5);
 	};
 	// (online: one look a side, the profile's online fighter's; shown, stepped through those wearing one, Enter this one's)
 	auto online = [&h, profile](int d) {
@@ -1816,6 +1820,32 @@ menu_page page(Host &h)
 	dragging = false;
 	held_j = held_l = held_i = held_k = held_u = held_m = false;
 	return p;
+}
+
+int drop_refused(looks::Look &look, int fighter, int costume, const std::function<model2a::look_fit(const looks::Look &, int, int)> &fit)
+{
+	if (!fit) return 0;
+	int dropped = 0;
+	look = looks::normalise(look);
+	for (model2a::look_fit g = fit(look, fighter, costume); g.refused();) {
+		int best = -1, best_score = 0;
+		model2a::look_fit best_fit;
+		for (int p = 0; p < fighter_look::PARTS; p++) {
+			if (look.part[p] == fighter_look::OWN) continue;
+			looks::Look t = look;
+			t.part[p] = fighter_look::OWN;
+			const model2a::look_fit tg = fit(looks::normalise(t), fighter, costume);
+			const int score = tg.refused() ? (tg.arms ? 100000 : 0) + tg.lost + 1 : 0;
+			if (best < 0 || score < best_score) { best = p; best_score = score; best_fit = tg; }
+			if (!score) break;
+		}
+		if (best < 0) break;   // (no part left to take off)
+		look.part[best] = fighter_look::OWN;
+		look = looks::normalise(look);
+		dropped++;
+		g = best_fit;
+	}
+	return dropped;
 }
 
 const char *fighter_name(int fighter) { return fighter >= 0 && fighter < FIGHTERS ? NAMES[fighter] : ""; }
