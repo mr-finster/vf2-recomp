@@ -149,7 +149,7 @@ std::vector<uint8_t> watch_blob_looks(const std::vector<uint8_t> &blob, const st
 	if (blob.size() < 5 + n) return watch_blob(blob, guest);
 	memcpy(&magic, blob.data(), 4);
 	const size_t at = blob.size() - 1 - n;
-	if (magic != BLOB_MAGIC_RANDOM || blob[at] != n) return watch_blob(blob, guest);
+	if ((magic != BLOB_MAGIC_RANDOM && magic != BLOB_MAGIC_STAGE) || blob[at] != n) return watch_blob(blob, guest);   // (VF2D: the random stage fix's, the same layout)
 	std::vector<uint8_t> b(blob.begin(), blob.begin() + ptrdiff_t(at));
 	const std::string h = host.substr(0, vfnet::MAX_EXTRA);
 	b.push_back(uint8_t(h.size()));
