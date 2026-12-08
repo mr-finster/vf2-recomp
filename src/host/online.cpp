@@ -3664,7 +3664,7 @@ menu_page room2_page(Online &o, OnlineSettings &s, game_menu &menu, std::functio
 		ready = add({ tr::BUTTON_READY_NOW, "", {}, {}, [&o, redo] { o.room2_ready(); redo(); } }, "r2.ready");
 		not_now = add({ tr::BUTTON_NOT_NOW, "", {}, {}, [&o, &menu, redo] { o.room2_set_ready(false); menu.toast(tr::line(tr::ROOM2_AWAY_SAID).str(), 6); redo(); } }, "r2.notnow");
 	} else if (member && !watcher)
-		ready = add({ m->me_ready ? tr::BUTTON_READY_ON : tr::BUTTON_READY_OFF, "", {}, {}, [&o, redo] { if (o.room2()) o.room2_set_ready(!o.room2()->me_ready); redo(); } }, "r2.ready");
+		ready = add({ m->me_ready ? tr::BUTTON_READY_ON : tr::BUTTON_READY_OFF, "", {}, {}, [&o, redo] { o.room2_toggle_ready(); redo(); } }, "r2.ready");
 	if (watcher) join = add({ tr::BUTTON_JOIN_LINE, "", {}, {}, [&o, redo] { o.room2_line(true); redo(); } }, "r2.join");
 	if ((in_line || watcher) && !o.watching() && m->has_a && m->has_b) watch = add({ tr::BUTTON_WATCH, "", {}, {}, [&o, &menu] { o.room2_watch(true); menu.close(); } }, "r2.watch");   // (hotfix 5: the page closed at once, the VS screen and its catching up in its place)
 	if (in_line) leave_line = add({ tr::BUTTON_LEAVE_LINE, "", {}, {}, [&o, redo] { o.room2_line(false); redo(); } }, "r2.leaveline");

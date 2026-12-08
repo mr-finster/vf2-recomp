@@ -33,6 +33,7 @@
 #include <map>
 #include <vector>
 #include <mutex>
+#include <cmath>
 
 class random_fighters;
 
@@ -66,6 +67,14 @@ public:
 	// Between frames only (after run_frame()).
 	void save_state(std::vector<uint8_t> &out, std::vector<m2::StateSection> *sections = nullptr);
 	bool load_state(const uint8_t *p, size_t n);
+	// Practice's ring out: a state put back with the clock kept where it is now (every time in it moved on by the
+	// difference), not rewound: the sound board, not in a state, carries on rather than waiting for the clock again
+	bool load_state_keep_clock(const uint8_t *p, size_t n);
+	// The music the game last asked the sound board for (its MIDI "ad 10 nn", nn; -1 none yet), and that asked again
+	// straight into the SCSP's MIDI input (Practice: after a ring out's reset, the stage's music back, not the ring
+	// out's tune's last note held)
+	int last_music() const { return m_last_music; }
+	void play_music(int nn);
 	size_t fixed_state_size() const;   // (the memories' part, and its header: a state's least)
 	static constexpr uint32_t STATE_MAGIC = 0x53324656, STATE_VERSION = 1;   // "VF2S"
 	// The state's first bytes are for this board's saves alone (which board, since which reset, which save): two
@@ -258,6 +267,7 @@ public:
 	// Memory, as the i960 sees it (no side effects for RAM; devices are read as the CPU would).
 	u32 peek32(u32 a) { return read_dword(a); }
 	const std::vector<u8> &workram() const { return m_workram; }
+	const std::vector<u8> &bufferram() const { return m_bufferram; }
 	const segas24_tile &tiles() const { return m_tiles; }
 	// Online play's names under the energy bars (hud_names.h), in the 2D picture only, and their flags: "" none
 	// tags: each player's Rooms 2 room run of wins ("" none; "3 WINS"), over their bar where the game's CHAMPION is
@@ -329,6 +339,40 @@ public:
 	// line (PUSH START BUTTON) as the game draws it. The picture only,
 	// never the board's state (no RAM written): both sides, and a rollback, run the same whatever it is
 	void set_hide_champion(bool hide) { m_hide_champion.store(hide, std::memory_order_relaxed); }
+	// Practice: the fight's HUD without the clock, the round's mark and the WIN boxes (the energy bars and names stay)
+	// Practice's test chamber (the picture only): in a fight (game_mode() 9) the stage's 3D isn't drawn, only the fighters'
+	// Practice's test chamber: in a fight, the stage's 3D left out and a flat grey floor drawn (model2_video's chamber_*)
+	void set_test_chamber(bool on) { m_test_chamber.store(on, std::memory_order_relaxed); }
+	std::atomic<bool> m_test_chamber{ false };
+	// Practice: each side's fighter's place in the game's camera (x right, y, z ahead), from the last list set up in a
+	// fight while set_side_watch is on (the picture's, model2_video's side_*: the board's state only read); false if
+	// that list didn't have both
+	void set_side_watch(bool on) { m_side_watch = on; }
+	bool m_side_watch = false;
+	bool fighters_in_view(float (&at)[2][3]) const { if (!m_video->m_side_ok) return false; memcpy(at, m_video->m_side_at, sizeof at); return true; }
+	// Practice's hitboxes (the picture's, the board only read): each fighter's 30 collision spheres as the game has them
+	// when a fight's list is set up (its record's +0xd00: x, y, z, radius, the world's; put there each frame by 0x2396c
+	// from the bones' places the TGP worked out), which of them the move on hits with now (the attack's), and the
+	// game's camera of that list (model2_video's m_hb_*) to put them on the picture. See hitbox_snapshot
+	struct hitboxes {
+		bool ok = false;
+		float cam[12] = {}, focus[2] = {}, origin[2] = {};   // (the world to the camera, as model2_video's matrices; the projection)
+		struct sphere { float x, y, z, r; bool attack; float linger, struck; };   // (linger, struck: the fades' alphas, 0 none)
+		sphere s[2][30] = {};
+		bool guarded[2] = {};   // (the struck spheres' strike was guarded)
+		int width = 0;   // (the picture's width then, in arcade pixels)
+	};
+	void set_hitbox_watch(bool on) { m_hitbox_watch.store(on, std::memory_order_relaxed); }
+	hitboxes hitbox_frame() const { std::lock_guard<std::mutex> lk(m_hitbox_mx); return m_hitbox; }
+	std::atomic<bool> m_hitbox_watch{ false };
+	mutable std::mutex m_hitbox_mx;
+	hitboxes m_hitbox;
+	// The overlay's fades, the host's own (never the game's RAM, a savestate or netplay): an attack's spheres kept red
+	// HB_LINGER frames after it stops hitting, and the defender's spheres a strike struck HB_STRUCK frames
+	static constexpr int HB_LINGER = 20, HB_STRUCK = 30;
+	struct hitbox_fades { bool linger[2][30] = {}, struck[2][30] = {}; int lt[2] = { HB_LINGER, HB_LINGER }, st[2] = { HB_STRUCK, HB_STRUCK }, stun[2] = {}, energy[2] = { -1, -1 }; bool guarded[2] = {}, hurt[2] = {}; } m_hb_fade;
+	void hitbox_snapshot();
+	void set_practice_hud(bool on) { m_practice_hud.store(on, std::memory_order_relaxed); }
 	// The free camera (model2_video's freecam_*: the picture only, never the board's state): on, the 3D of a stage's
 	// scene (its backdrop up: a fight, the attract's) seen from it, the 2D of maps 0 and 1 (the HUD) not drawn and
 	// the backdrop (maps 2 and 3) moved by its yaw and pitch against the game's camera (from the stage's panorama where
@@ -376,10 +420,16 @@ public:
 	// Cheats > Fight switches (offline only: never called on a match's board): written into work RAM before each frame
 	// of a fight (game_mode() 9). infinite: bit 0 player 1's energy, bit 1 player 2's, kept full; one_hit: every other
 	// fighter's energy down to 1; no_time: the round's clock held at its start; ring: 0 the game's (put back if a cheat's
-	// was on), 1 tiny (650), 2 huge (5000: no ring outs), the width the round checks ring outs against. See model2a.cpp's fight_cheats
+	// was on), 1 tiny (650), 2 huge (5000: no ring outs), 3 Practice's huge (endless), the width the round checks ring outs against. See model2a.cpp's fight_cheats
 	// bird: Jacky's stage's bird (the arcade's code, both players holding Start, Down and P+K+G): 0 as the arcade, 1 one
 	// player's code calls it, 2 it's called as each fight on the stage starts
 	void fight_cheats(int infinite, bool one_hit, bool no_time, int ring, int bird = 0);
+	// Practice: fighter p's energy in a fight (game_mode() 9, the round on) and the round's full energy; false if not known
+	bool fighter_energy(int p, int &energy, int &full) const;
+	// Practice: player p's cursor at the select (its column 0-9), false when not at it
+	bool select_cursor(int p, int &col) const;
+	// Practice: fighter p's energy set (as fighter_energy finds it; nothing if it isn't there)
+	void set_fighter_energy(int p, int energy);
 	bool debug_mode() const { return m_debug_mode; }
 	// Cheats' random fighters (random_fighter.cpp). Each player's fighter: "" the select as ever, "*" a random
 	// fighter, a new one each game, or a name's (as on its energy bar: a seed's, the same fighter on any machine).
@@ -676,6 +726,7 @@ private:
 	void draw_2d(bool polygons, bool parts);
 	bool m_2d_wide = false, m_2d_filter = false;   // what the last draw_2d drew
 	bool m_hud_hidden = false;   // (set_hud_hidden: the host's, read when a picture's 2D is drawn)
+	std::atomic<bool> m_practice_hud{ false };   // (set_practice_hud)
 	std::atomic<bool> m_hide_champion{ false };   // (set_hide_champion: the host's, read while a picture's drawn alongside)
 	int m_fc_dx = 0, m_fc_dy = 0;   // (the free camera's move of the backdrop for the picture being drawn: arcade pixels)
 	int m_fc_fx = 0, m_fc_fy = 0;   // (and the rest of it in the render scale's pixels)
@@ -799,6 +850,8 @@ private:
 	void link_schedule();
 	void link_event();
 	std::vector<u8> m_uart_log;
+	u8 m_tx_last[2] = {};   // (the two bytes sent before this one: an "ad 10 nn" seen)
+	int m_last_music = -1;
 
 	// the sound board (MAME's model2_snd map, model2_scsp config)
 	std::vector<u16> m_soundram;       // 512 KB shared by the 68000 and the SCSP, 16-bit words

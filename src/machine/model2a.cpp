@@ -395,6 +395,140 @@ bool model2a::set_ring_width(int width)
 //   down from the rock and flies round the fighters). The players' inputs as the game reads them at 0x500700 (the
 //   starts, 0x10 1P and 0x20 2P), 0x500701 (1P: 0x10 down, 0x07 P+K+G) and 0x500702 (2P); the stage at 0x500064
 //   (Jacky's, 7).
+bool model2a::fighter_energy(int p, int &energy, int &full) const
+{
+	// (fight_cheats' addresses: the records at [0x500804], [0x500808], each one's energy at +0x1ac; the full at 0x5000a0)
+	if (game_mode() != 9 || m_workram.size() < 0x900 || m_workram[0x30] != 9) return false;
+	auto rd = [&](u32 a, int n) -> s64 {
+		if (a < 0x500000 || a - 0x500000 + n > m_workram.size()) return -1;
+		u32 v = 0; for (int k = 0; k < n; k++) v |= u32(m_workram[a - 0x500000 + k]) << (8 * k);
+		return n == 2 ? s64(int16_t(v)) : s64(v);
+	};
+	const s64 rec = rd(p ? 0x500808 : 0x500804, 4), e = rec > 0 ? rd(u32(rec) + 0x1ac, 2) : -1, f = rd(0x5000a0, 2);
+	if (e < 0 || f <= 0 || f > 1000) return false;
+	energy = int(e); full = int(f);
+	return true;
+}
+
+// Practice's hitboxes. VF2's hit test (0x23524, each frame of a fight): each fighter's 30 spheres are put in its record
+// at +0xd00 (0x2396c: x, y, z, radius as floats, 16 bytes each; the places the TGP's bones, the radii from the data ROM's
+// table at 0x20078a8), and the TGP tests the attacker's spheres against the other's (command 0x1d803b3b; its answers at
+// buffer RAM 0x91f880, a mask of the other's spheres for each), turned into a table of the parts that touched at
+// 0x510040 (0x238f8). The attacker's spheres (0x238a4): none unless the move's hit is live (+0x1a4 bit 8, its frame
+// +0x1aa at least +0x808, the move +0x820 not 41); then every sphere whose part (the program's byte 0x23284 + sphere)
+// is in the move's mask (the data ROM's word at 0x2007aca + 4 x move). The parts' table is in the bones' order: bone b's
+// sphere is the record's (byte 0x2394c + b)th. A hit (0x22404) is a touch on a part the
+// defender doesn't have out of reach (+0x6dc) that the move hasn't already hit
+void model2a::hitbox_snapshot()
+{
+	hitboxes h;
+	h.ok = m_video->m_hb_ok && m_rom.size() > 0x232a4;
+	memcpy(h.cam, m_video->m_hb_cam, sizeof h.cam);
+	memcpy(h.focus, m_video->m_hb_focus, sizeof h.focus);
+	memcpy(h.origin, m_video->m_hb_origin, sizeof h.origin);
+	h.width = width();
+	auto rd = [&](u32 a, int n) -> s64 {
+		if (a < 0x500000 || a - 0x500000 + n > m_workram.size()) return -1;
+		u32 v = 0; for (int k = 0; k < n; k++) v |= u32(m_workram[a - 0x500000 + k]) << (8 * k);
+		return s64(v);
+	};
+	for (int p = 0; p < 2 && h.ok; p++) {
+		const s64 rec = rd(p ? 0x500808 : 0x500804, 4);
+		if (rec < 0x500000 || rd(u32(rec) + 0xd00 + 30 * 16 - 4, 4) < 0) { h.ok = false; break; }
+		const u32 r = u32(rec);
+		u32 mask = 0;
+		const s64 state = rd(r + 0x1a4, 4), at = rd(r + 0x1aa, 2), from = rd(r + 0x808, 2), move = rd(r + 0x820, 1);
+		if ((state & 0x100) && at >= from && move != 41) {
+			const size_t o = 0x7aca + 4 * size_t(move);
+			if (o + 4 <= m_data.size()) memcpy(&mask, &m_data[o], 4);
+		}
+		for (int b = 0; b < 30; b++) {   // (the bones' order, the parts' table's; each one's sphere where 0x2396c put it)
+			const u8 i = m_rom[0x2394c + b], part = m_rom[0x23284 + b];
+			if (i >= 30) continue;
+			hitboxes::sphere &q = h.s[p][i];
+			memcpy(&q, &m_workram[r - 0x500000 + 0xd00 + 16 * i], 16);
+			q.attack = part < 32 && (mask >> part & 1);
+			if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z) || !(q.r > 0 && q.r < 2)) q.r = 0;
+		}
+	}
+	// The fades: an attack's red kept HB_LINGER frames after it stops, fading (a new attack replaces it); a strike that
+	// lands (the game's own result: the defender's energy, +0x1ac, dropped, a hit; or its stun, +0x1a4, newly 3 or 4
+	// with no drop, a guard's) marks the defender's spheres the attacking ones (on now, or lingering) overlap, the
+	// nearest if none quite do, yellow for a hit, orange for a guard (yellow after all if a drop or a hit's stun, 1 or
+	// 5, follows)
+	hitbox_fades &F = m_hb_fade;
+	if (!h.ok) F = hitbox_fades();
+	for (int p = 0; p < 2 && h.ok; p++) {
+		bool any = false;
+		for (int i = 0; i < 30; i++) any |= h.s[p][i].attack && h.s[p][i].r > 0;
+		if (any) { for (int i = 0; i < 30; i++) F.linger[p][i] = h.s[p][i].attack; F.lt[p] = 0; }
+		else if (F.lt[p] < HB_LINGER) F.lt[p]++;
+	}
+	for (int d = 0; d < 2 && h.ok; d++) {
+		const int a = d ^ 1;
+		const s64 rec = rd(d ? 0x500808 : 0x500804, 4);
+		const int stun = int(rd(u32(rec) + 0x1a4, 1)), energy = int(rd(u32(rec) + 0x1ac, 2));
+		const bool dropped = F.energy[d] >= 0 && energy >= 0 && energy < F.energy[d];
+		const bool impact = (stun == 3 || stun == 4) && !(F.stun[d] >= 1 && F.stun[d] <= 5);   // (a guard's or a hit's first stun)
+		if (dropped || impact) {
+			bool m[30] = {}, hit = false;
+			float best = 1e9f; int bj = -1;
+			for (int i = 0; i < 30; i++) {
+				const hitboxes::sphere &x = h.s[a][i];
+				if (x.r <= 0 || !(x.attack || (F.lt[a] < HB_LINGER && F.linger[a][i]))) continue;
+				for (int j = 0; j < 30; j++) {
+					const hitboxes::sphere &y = h.s[d][j];
+					if (y.r <= 0) continue;
+					const float g = std::sqrt((x.x - y.x) * (x.x - y.x) + (x.y - y.y) * (x.y - y.y) + (x.z - y.z) * (x.z - y.z)) - x.r - y.r;
+					if (g <= 0) m[j] = hit = true;
+					if (g < best) { best = g; bj = j; }
+				}
+			}
+			if (!hit && bj >= 0) m[bj] = hit = true;
+			if (hit) { memcpy(F.struck[d], m, sizeof m); F.st[d] = 0; F.guarded[d] = !dropped; F.hurt[d] = dropped; }
+		}
+		if (F.st[d] < HB_STRUCK) {
+			if (dropped || stun == 1 || stun == 5) F.hurt[d] = true;
+		}
+		F.stun[d] = stun; F.energy[d] = energy;
+	}
+	for (int p = 0; p < 2 && h.ok; p++) {
+		const float la = F.lt[p] < HB_LINGER ? float(HB_LINGER - F.lt[p]) / HB_LINGER : 0, sa = F.st[p] < HB_STRUCK ? float(HB_STRUCK - F.st[p]) / HB_STRUCK : 0;
+		for (int i = 0; i < 30; i++) {
+			h.s[p][i].linger = !h.s[p][i].attack && F.linger[p][i] ? la : 0;
+			h.s[p][i].struck = F.struck[p][i] ? sa : 0;
+		}
+		h.guarded[p] = F.guarded[p] && !F.hurt[p];
+		if (F.st[p] < HB_STRUCK) F.st[p]++;
+	}
+	std::lock_guard<std::mutex> lk(m_hitbox_mx);
+	m_hitbox = h;
+}
+
+void model2a::set_fighter_energy(int p, int energy)
+{
+	int e, full;
+	if (!fighter_energy(p, e, full)) return;
+	u32 rec = 0;
+	memcpy(&rec, &m_workram[p ? 0x808 : 0x804], 4);
+	const u32 a = rec + 0x1ac - 0x500000;
+	m_workram[a] = u8(energy); m_workram[a + 1] = u8(u16(energy) >> 8);
+}
+
+bool model2a::select_cursor(int p, int &col) const
+{
+	// (Online::sel_cursor's: the select's object for the player at [0x50083c] / [0x500840], in when bit 31 and 0xa of its
+	// flags are set, its column at +6)
+	if (m_workram.size() < 0x900 || m_workram[0x2b] != 7) return false;
+	u32 o = 0, flags = 0;
+	memcpy(&o, &m_workram[p ? 0x840 : 0x83c], 4);
+	if (o < 0x500000 || o - 0x500000 + 8 >= m_workram.size() || m_workram[o - 0x500000 + 4] != p) return false;
+	memcpy(&flags, &m_workram[o - 0x500000], 4);
+	if (!(flags >> 31) || (flags & 0xa) != 0xa) return false;
+	col = m_workram[o - 0x500000 + 6];
+	return col < 10;
+}
+
 void model2a::fight_cheats(int infinite, bool one_hit, bool no_time, int ring, int bird)
 {
 	if (bird && game_mode() == 9 && m_workram.size() > 0x15d44 && m_workram[0x64] == 7 && m_workram[0x15d40] == 0) {
@@ -419,10 +553,10 @@ void model2a::fight_cheats(int infinite, bool one_hit, bool no_time, int ring, i
 	}
 	// The ring: its half width each frame of a fight (a replay's too: its record holds the width it was played on). The
 	// game sets it only as a match starts, so the width it set is kept (any not a cheat's), and Normal again puts it back
-	static const float HALF[2] = { 3.25f, 25.0f };   // (Tiny 650: half the smallest ring, 1300; Huge 5000: far past the stage's floor)
+	static const float HALF[3] = { 3.25f, 25.0f, 1000.0f };   // (Tiny 650: half the smallest ring, 1300; Huge 5000: far past the stage's floor; Practice's Huge: no ring out ever, the floor is endless in the chamber)
 	u8 *width = at(0x50a00c, 4);
-	const bool cheat_width = !memcmp(width, &HALF[0], 4) || !memcmp(width, &HALF[1], 4);
-	if (ring == 1 || ring == 2) {
+	const bool cheat_width = !memcmp(width, &HALF[0], 4) || !memcmp(width, &HALF[1], 4) || !memcmp(width, &HALF[2], 4);
+	if (ring >= 1 && ring <= 3) {
 		if (!cheat_width) { memcpy(&m_ring_own, width, 4); m_ring_own_kept = true; }
 		memcpy(width, &HALF[ring - 1], 4);
 	} else if (cheat_width && m_ring_own_kept)
@@ -956,6 +1090,46 @@ void model2a::save_state(std::vector<uint8_t> &out, std::vector<m2::StateSection
 	m_snap_gen++;   // (writes from now on are after this save)
 }
 
+void model2a::play_music(int nn)
+{
+	if (nn < 0) return;
+	// (as each round's start sends it: the levels, all notes off on the music's two channels: the ring out's notes
+	// left sounding otherwise)
+	static const u8 START[] = { 0xcd, 0x74, 0xf8, 0xca, 0x7e, 0xf8, 0xcb, 0x7f, 0xf8, 0xba, 0x7b, 0x00, 0xbb, 0x7b, 0x00 };
+	for (u8 b : START) m_scsp->midi_in_byte(b);   // (the music itself goes on, as from round to round)
+}
+
+bool model2a::load_state_keep_clock(const uint8_t *p, size_t n)
+{
+	const atime now = m_base;
+	// (the main board's UART, its bits on their way to the SCSP's MIDI input, kept as they are: the SCSP and its
+	// driver aren't in a state, and a byte cut off or sent again there loses a note's end (a note held for seconds))
+	const uart8251 uart = m_uart;
+	const auto link_fast = m_link_fast; const auto link_edge = m_link_mode_edge; const atime link_t0 = m_link_t0;
+	const auto link_del = m_link_delivered; const auto link_in = m_link_in_step; const auto link_byte = m_link_byte;
+	// (and the sound side's clocks: the 68000's, the SCSP's timers, the sound update's, the UART's: the sound board
+	// went on and was never put back, so they stay where they are, not moved on with the rest (else it waited seconds,
+	// a note held))
+	const cpu_sched snd_cpu = m_sched[CPU_68K];
+	timer snd_timers[N_TIMERS]; bool snd[N_TIMERS] = {};
+	for (int t = 0; t < N_TIMERS; t++) if (t == T_UART || (t >= T_SCSP0 && t <= T_SOUND_UPDATE)) { snd[t] = true; snd_timers[t] = m_timer[t]; }
+	if (!load_state(p, n)) return false;
+	m_uart = uart; m_link_fast = link_fast; m_link_mode_edge = link_edge; m_link_t0 = link_t0;
+	m_link_delivered = link_del; m_link_in_step = link_in; m_link_byte = link_byte;
+	if (now <= m_base) { m_sched[CPU_68K] = snd_cpu; for (int t = 0; t < N_TIMERS; t++) if (snd[t]) m_timer[t] = snd_timers[t]; m_head = -1; return true; }
+	const atime d = now - m_base;
+	for (int t = 0; t < N_TIMERS; t++) {
+		if (snd[t]) { m_timer[t] = snd_timers[t]; continue; }
+		if (m_timer[t].expire) m_timer[t].expire += d;
+		if (m_timer[t].start) m_timer[t].start += d;
+	}
+	for (cpu_sched &c : m_sched) c.local += d;
+	m_sched[CPU_68K] = snd_cpu;
+	m_base += d;
+	m_head = -1;
+	return true;
+}
+
 bool model2a::load_state(const uint8_t *p, size_t n)
 {
 	const size_t fixed = fixed_state_size();
@@ -1250,7 +1424,15 @@ void model2a::timer_fired(int id)
 		// if 60 Hz mode or frame number is even, trigger geometrizer to start new frame
 		if ((m_videocontrol & 1) == 0 || (m_framenum & 1) == 0) {
 			m_video->m_geo_frame = m_frame_number;   // (smooth motion's)
+			m_video->m_chamber = m_test_chamber.load(std::memory_order_relaxed) && game_mode() == 9;
+			m_video->m_side_watch = m_side_watch && game_mode() == 9;
+			if (!m_video->m_side_watch) m_video->m_side_ok = false;
+			if (m_video->m_chamber || m_video->m_side_watch) freecam_fighters();
+			const bool hb = m_hitbox_watch.load(std::memory_order_relaxed) && game_mode() == 9;
+			m_video->m_hb_watch = hb; m_video->m_hb_ok = false;
 			m_video->geo_parse();
+			if (hb) hitbox_snapshot();
+			else if (m_hitbox.ok) { std::lock_guard<std::mutex> lk(m_hitbox_mx); m_hitbox.ok = false; }
 		}
 		const u32 line = 1 << 0;
 		if (m_intena & line) {
@@ -2431,6 +2613,52 @@ void model2a::draw_2d(bool polygons, bool parts)
 			}
 		}
 	});
+	// Practice's floor: in the backdrop, from the ground's horizon (the video's, chamber_finish) down: the stage's sky's
+	// own colour, lighter at the horizon and darker near, the sky over it mirrored in it faintly
+	if (const int h16 = m_video->m_chamber_horizon.load(std::memory_order_relaxed); m_test_chamber.load(std::memory_order_relaxed) && game_mode() == 9 && h16 >= 0) {
+		const int hy = h16 >> 4, H = HEIGHT, W = m_sys24.width();
+		float sky[3] = { 0x90, 0x90, 0x98 };   // (the sky's average, the rows over the horizon; grey with none)
+		{
+			double sum[3] = {}; int n = 0;
+			for (int y = 0; y < std::min(hy, H); y += 3)
+				for (int x = 0; x < W; x += 7) { const u32 c = (&m_sys24.pix(y))[x]; sum[0] += (c >> 16) & 0xff; sum[1] += (c >> 8) & 0xff; sum[2] += c & 0xff; n++; }
+			// (a sky only a few rows tall (the horizon near the top: round 1's sweep) is the screen's dark top, not the
+			// sky: the last tall sky's colour kept, eased toward each new one so the floor never jumps)
+			static float kept[3] = { 0x90, 0x90, 0x98 };
+			if (n && hy >= 60) for (int k = 0; k < 3; k++) kept[k] += (float(sum[k] / n) - kept[k]) * 0.15f;
+			for (int k = 0; k < 3; k++) sky[k] = kept[k];
+		}
+		float top[3], bot[3];
+		for (int k = 0; k < 3; k++) {
+			top[k] = sky[k] * 0.7f + 0xb8 * 0.3f;   // (the horizon: the sky's colour, toward a light grey)
+			bot[k] = top[k] * 0.42f;                // (near: darker)
+		}
+		for (int y = std::max(hy, 0); y < H; y++) {
+			const float t = float(y - hy) / float(std::max(H - hy, 1));
+			float g[3];
+			for (int k = 0; k < 3; k++) g[k] = top[k] + t * (bot[k] - top[k]);
+			const int my = 2 * hy - y - 1;        // (the row mirrored over the horizon)
+			const float a = my >= 0 ? 0.22f * (1.0f - t) : 0.0f;   // (fainter as it comes near)
+			u32 *row = &m_sys24.pix(y);
+			const u32 *src = my >= 0 ? &m_sys24.pix(my) : nullptr;
+			for (int x = 0; x < W; x++) {
+				const u32 c = src ? src[x] : 0;
+				const int r = int(g[0] + a * (int((c >> 16) & 0xff) - g[0])), gg = int(g[1] + a * (int((c >> 8) & 0xff) - g[1])), b = int(g[2] + a * (int(c & 0xff) - g[2]));
+				row[x] = (row[x] & 0xff000000u) | u32(std::clamp(r, 0, 255)) << 16 | u32(std::clamp(gg, 0, 255)) << 8 | u32(std::clamp(b, 0, 255));
+			}
+		}
+	}
+	if (m_practice_hud.load(std::memory_order_relaxed) && !hud_off && game_mode() == 9) {
+		// (Practice: the clock's box with the round's mark over it, and each side's WIN and its boxes, taken out of the 2D over
+		// and under the 3D; arcade pixels, measured on a fight's HUD)
+		static const rectangle GONE[3] = { rectangle(214, 281, 0, 56), rectangle(114, 212, 44, 66), rectangle(284, 382, 44, 66) };
+		for (const rectangle &r : GONE) {
+			const rectangle fm(std::max(r.min_x + e, 0), std::min(r.max_x + e, m_sys24_mid.width() - 1), r.min_y, r.max_y);
+			const rectangle ft(std::max(r.min_x + e, 0), std::min(r.max_x + e, m_sys24_top.width() - 1), r.min_y, r.max_y);
+			if (fm.min_x <= fm.max_x) m_sys24_mid.fill(0, fm);
+			if (ft.min_x <= ft.max_x) m_sys24_top.fill(0, ft);
+		}
+	}
 	const bool hide_champion = m_hide_champion.load(std::memory_order_relaxed);
 	if (hide_champion && !hud_off) {   // (a Rooms 2 room's match: the game's CHAMPION n WINS and CHALLENGER drawn again without map 0, and the streak's own place; the room's streak in it below)
 		int tag_n[2] = {};
@@ -3682,6 +3910,8 @@ void model2a::uart_start_tx()
 		m_link_t0 = m_link_in_step ? time() : link_next_step(time());
 	}
 	if (m_uart_log.size() < 4096) m_uart_log.push_back(m_uart.tx_data);
+	if (m_tx_last[0] == 0xad && m_tx_last[1] == 0x10) m_last_music = m_uart.tx_data;
+	m_tx_last[0] = m_tx_last[1]; m_tx_last[1] = m_uart.tx_data;
 	if (on_uart_tx) on_uart_tx(m_uart.tx_data);
 }
 

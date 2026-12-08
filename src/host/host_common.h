@@ -342,7 +342,18 @@ struct settings
 	int infinite_energy = 0;        // bit 0 player 1, bit 1 player 2
 	bool one_hit_ko = false, no_time_limit = false;
 	int ring_cheat = 0;             // 0 the game's (Arcade settings' Ring size), 1 tiny (650), 2 huge (5000: no ring outs)
+	bool kage_mask = false;         // Cheats: Kage's mask off whenever he's knocked down (the arcade's 20-win flag, work RAM 0x230)
+	int kids_ring_cheat = 0;        // VF Kids' own, as ring_cheat (not shared: VF2's Tiny gave Kids a ring out on every knockdown, #45)
 	int jacky_bird = 0;             // Jacky's stage's bird: 0 the arcade's code (both players), 1 one player's, 2 always
+	int practice_dummy = 2;         // Practice: the dummy (practice::Dummy: 0 stand, 1 crouch, 2 guard, 3 guard crouching, 4 guard at random, 5 the CPU, 6 guard then counter)
+	int practice_ring = 0;          // Practice: the ring (0 the game's, 1 tiny, 2 huge), as Cheats' Ring
+	int practice_counter = 18;      // Practice: Guard, then counter's move (practice::COUNTERS: 18 d+P)
+	int practice_fighter = 0;       // Practice: the dummy's fighter, practice::FIGHTER_ID's 0-10 (10 Dural)
+	int practice_inputs = 2;        // Practice: the input display: 0 off, 1 player 1, 2 both
+	bool practice_damage = true;    // Practice: each hit's damage shown
+	bool practice_counter_hit = false;   // Practice: every hit on the dummy a counter hit (a combo's first: strikes x1.5, throws x1.25, as the game's), by the host
+	bool practice_hitboxes = false; // Practice: the fighters' collision spheres drawn over the fight (the attack's red while it can hit), by the host
+	int practice_stage = 0;         // Practice: the stage, 0 the game's pick, 1-10 stages 0-9, 11 Dural's (work RAM 0x64: 11; whose: practice::STAGE_FIGHTER)
 	bool debug_mode = false;        // Arcade settings: Debug mode, the arcade's own (model2a::set_debug_mode), offline only
 	// settings.ini's version: 2 from v0.1.2 (none before), 3 from the GPU's failures forgotten once
 	// (v0.1.15) or the phone's fullscreen, 4 from Rounds to win (vs player) 3 (v0.1.17), 5 the same
@@ -530,7 +541,19 @@ struct settings
 		flag("one_hit_ko", one_hit_ko);
 		flag("no_time_limit", no_time_limit);
 		num("ring_cheat", ring_cheat, 0, 2);
+		num("kids_ring_cheat", kids_ring_cheat, 0, 2);
 		num("jacky_bird", jacky_bird, 0, 2);
+		{ int km = kage_mask; num("kage_mask", km, 0, 1); kage_mask = km; }
+		num("practice_dummy", practice_dummy, 0, 6);   // (not Playback: a recording isn't kept)
+		if (practice_dummy == 5) practice_dummy = 2;   // (CPU, no longer offered: Guard)
+		num("practice_counter", practice_counter, 0, 53);
+		num("practice_ring", practice_ring, 0, 2);
+		num("practice_fighter", practice_fighter, 0, 10);
+		num("practice_inputs", practice_inputs, 0, 2);
+		flag("practice_damage", practice_damage);
+		flag("practice_counter_hit", practice_counter_hit);
+		flag("practice_hitboxes", practice_hitboxes);
+		num("practice_stage", practice_stage, 0, 11);
 		flag("debug_mode", debug_mode);
 		num("stage_select", stage, -1, vf2net::STAGES);
 		if (stage == 0) stage = -1;   // (the versus order's first: the game's own)
@@ -642,7 +665,10 @@ struct settings
 		if (one_hit_ko) fprintf(f, "one_hit_ko = 1\n");
 		if (no_time_limit) fprintf(f, "no_time_limit = 1\n");
 		if (ring_cheat) fprintf(f, "ring_cheat = %d\n", ring_cheat);
+		if (kids_ring_cheat) fprintf(f, "kids_ring_cheat = %d\n", kids_ring_cheat);
 		if (jacky_bird) fprintf(f, "jacky_bird = %d\n", jacky_bird);
+		if (kage_mask) fprintf(f, "kage_mask = 1\n");
+		fprintf(f, "practice_dummy = %d\npractice_fighter = %d\npractice_inputs = %d\npractice_damage = %d\npractice_stage = %d\npractice_counter = %d\npractice_ring = %d\npractice_counter_hit = %d\npractice_hitboxes = %d\n", practice_dummy == 7 ? 2 : practice_dummy, practice_fighter, practice_inputs, int(practice_damage), practice_stage, practice_counter, practice_ring, int(practice_counter_hit), int(practice_hitboxes));
 		if (debug_mode) fprintf(f, "debug_mode = 1\n");
 		if (stage >= 0) fprintf(f, "stage_select = %d\n", stage);
 		fprintf(f, "crt_colours = %d\nbrightness = %d\ngamma = %d\n", crt_colours, brightness, gamma);

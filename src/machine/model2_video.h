@@ -5,6 +5,7 @@
 // Galibert, ElSemi, Angelo Salese, Matthew Daniels), in a class of their own: model2_video holds
 // the members of model2_state the functions in model2_video.cpp use, under the same names.
 #pragma once
+#include <atomic>
 #include <unordered_map>
 #include <array>
 #include <functional>
@@ -213,6 +214,30 @@ public:
 	// (Cheats' random fighters at a select that shows: a side's portrait not drawn while the random player's cursor
 	// walks to its fighter's head's slot, the cast's it passes not shown; player 1's the left (its objects' x below 0))
 	bool m_hide_portrait[2] = { false, false };
+	// (Practice's test chamber, the board's set_test_chamber in a fight: the stage's 3D not drawn, a grey floor instead;
+	// chamber_note_object, chamber_finish)
+	bool m_chamber = false;
+	std::atomic<int> m_chamber_horizon{ -1 };   // (the chamber's horizon: its row on screen, x16; -1 none)
+	struct ch_obj { u32 first; u8 kind; };   // (kind: 0 the stage's, 1 a fighter's model, 2 a shadow, 3 another window's)
+	std::vector<ch_obj> m_ch_objs;
+	bool m_ch_have_plane = false;
+	float m_ch_n[3] = {}, m_ch_p[3] = {}, m_ch_focus[2] = {};
+	u8 m_ch_window = 0; u16 m_ch_center_sel = 0; int16_t m_ch_viewport[4] = {}, m_ch_center[2] = {};
+	void chamber_note_object(u32 oba, const float *m, raster_state *raster, float fx, float fy);
+	void chamber_finish(raster_state *raster);
+	// (Practice: which side of the screen each fighter is on: each side's fighter's models' places in the game's camera
+	// (the full-screen window's, as the list is set up: m_fc_fighters'), the middle one of each of x, y, z; m_side_ok
+	// for a list that had both. The board's fighters_on_screen)
+	bool m_side_watch = false, m_side_ok = false;
+	float m_side_at[2][3] = {};
+	std::vector<float> m_sw_at[2][3];
+	void side_note_object(u32 oba, const float *m, raster_state *raster);
+	void side_finish();
+	// (Practice's hitboxes: the game's camera as the list is set up, the full-screen window's first matrix (the stage's,
+	// placed in the world as it is: the world to the camera), its focal lengths and where the camera's axis meets the
+	// picture (in the picture's pixels: x across from its left, y down from its top), for the board's hitboxes)
+	bool m_hb_watch = false, m_hb_ok = false;
+	float m_hb_cam[12] = {}, m_hb_focus[2] = {}, m_hb_origin[2] = {};
 	// (each side's random fighter's hair hue in 1/1000ths (-1 none: a cast fighter, Dural's head): its head's models' polygons
 	// that aren't skin, eyes or a mouth drawn in it, as VF1 Recomp's: hair, hoods, bands; m_build_parts' group 8 by side.
 	// At the select (m_portraits), a side's by where it's drawn: player 1's portrait the left)

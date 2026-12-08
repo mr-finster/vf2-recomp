@@ -504,7 +504,7 @@ int run(const start &s)
 	opt.aspect = pic.aspect;
 	opt.backdrop_turns = cfg.backdrop_turns;
 	opt.fix_bugs = true;
-	opt.infinite = cfg.infinite_energy; opt.one_hit = cfg.one_hit_ko; opt.no_time = cfg.no_time_limit; opt.ring = cfg.ring_cheat;
+	opt.infinite = cfg.infinite_energy; opt.one_hit = cfg.one_hit_ko; opt.no_time = cfg.no_time_limit; opt.ring = cfg.kids_ring_cheat;
 	opt.hide_free_play = !cfg.arcade;   // (Play style PC: free play, its notices blanked, VF2's way)
 	b->set_options(opt);
 	b->set_volumes(cfg.music / 100.0f, cfg.effects / 100.0f);   // (Sound > Music and Effects, VF2's: the board's own mix)
@@ -1439,7 +1439,7 @@ int run(const start &s)
 		o.infinite = cfg.infinite_energy;
 		o.one_hit = cfg.one_hit_ko;
 		o.no_time = cfg.no_time_limit;
-		o.ring = cfg.ring_cheat;
+		o.ring = cfg.kids_ring_cheat;
 		set_options(o);
 	};
 	auto fight_page = [&] {
@@ -1456,8 +1456,8 @@ int run(const start &s)
 			[&](int) { cfg.no_time_limit = !cfg.no_time_limit; cfg_dirty = true; fight_options(); } });
 		static const tr::text RING[] = { tr::C_RING_NORMAL, tr::C_RING_TINY, tr::C_RING_HUGE };
 		p.items.push_back({ tr::C_RING, tr::C_RING_HELP,
-			[&] { return std::string(RING[std::clamp(cfg.ring_cheat, 0, 2)]); },
-			[&](int d) { cfg.ring_cheat = wrap(cfg.ring_cheat + d, 3); cfg_dirty = true; fight_options(); } });
+			[&] { return std::string(RING[std::clamp(cfg.kids_ring_cheat, 0, 2)]); },
+			[&](int d) { cfg.kids_ring_cheat = wrap(cfg.kids_ring_cheat + d, 3); cfg_dirty = true; fight_options(); } });
 		p.items.push_back(back_item());
 		return p;
 	};
@@ -1467,7 +1467,7 @@ int run(const start &s)
 		h.heading = true;
 		p.items.push_back(h);
 		p.items.push_back({ tr::C_FIGHT_SWITCHES, listed({ tr::C_INFINITE, tr::C_ONE_HIT, tr::C_NO_TIME, tr::C_RING }),
-			[&] { return on_off(cfg.infinite_energy || cfg.one_hit_ko || cfg.no_time_limit || cfg.ring_cheat); },
+			[&] { return on_off(cfg.infinite_energy || cfg.one_hit_ko || cfg.no_time_limit || cfg.kids_ring_cheat); },
 			{}, [&] { menu.push(fight_page()); } });
 		p.items.push_back(back_item());
 		return p;
@@ -1666,7 +1666,9 @@ int run(const start &s)
 		p.items.push_back({ tr::M_ARCADE, tr::KD_ARCADE_HELP, {}, {}, [&] { menu.push(arcade_page()); } });
 		p.items.push_back({ tr::P_CONTROLS, tr::M_CONTROLS_HELP, {}, {}, [&] { menu.push(controls_page()); } });
 		p.items.push_back({ tr::P_CHEATS, tr::KD_CHEATS_HELP, {}, {}, [&] { menu.push(cheats_page()); } });
-		p.items.push_back({ tr::M_QUIT, tr::M_QUIT_HELP, {}, {}, [&] { running = false; } });
+		p.items.push_back({ tr::M_QUIT, tr::M_QUIT_HELP, {}, {}, [&] {   // (asked first, Back selected: the menu wraps, so one Up from Resume is Quit)
+			menu.push(menu_page{ tr::M_QUIT, "", { back_item(), { tr::M_QUIT, tr::M_QUIT_HELP, {}, {}, [&] { fprintf(stderr, "%s: quit from the menu\n", "Kids"); running = false; } } } });
+		} });
 		return p;
 	};
 	menus_relabelled = [&] {   // (Game > Language: the menus made again in it, Language selected)
@@ -1753,7 +1755,7 @@ int run(const start &s)
 		const bool menu_was_open = menu.is_open();
 		SDL_Event e;
 		while (SDL_PollEvent(&e)) {
-			if (e.type == SDL_EVENT_QUIT) running = false;
+			if (e.type == SDL_EVENT_QUIT) { fprintf(stderr, "Kids: the window was closed (quit event)\n"); running = false; }
 			if (e.type == SDL_EVENT_WINDOW_MOVED || e.type == SDL_EVENT_WINDOW_RESIZED || e.type == SDL_EVENT_WINDOW_MAXIMIZED || e.type == SDL_EVENT_WINDOW_RESTORED)
 				window_moved = true;
 			if ((e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || e.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) && !fs_win_on &&
