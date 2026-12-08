@@ -143,7 +143,7 @@ int hue_of(uint32_t rgb)
 
 // A key's box, clicked as that key (menu_page::on_action's data-key: the mouse does what the key or button does): a pad's
 // button as the keyboard's key it stands for; "Z/C", "LT/RT", "Left/Right" each half its own; the camera's held keys
-// (J/L, I/K, U/M, the right stick) none (the mouse turns, zooms and pans the picture by dragging it and its wheel)
+// (J/L, I/K, U/M, A/D, W/S, the right stick) none (the mouse turns, zooms and pans the picture by dragging it and its wheel)
 const char *key_of(const std::string &k)
 {
 	static const std::map<std::string, const char *> KEYS = {
@@ -154,7 +154,7 @@ const char *key_of(const std::string &k)
 	const auto it = KEYS.find(k);
 	return it == KEYS.end() ? nullptr : it->second;
 }
-std::string key_box(const std::string &label, const std::string &cls = "key")
+std::string key_box(const std::string &label, const std::string &cls = "key", bool click = true)
 {
 	std::string in;
 	for (size_t a = 0; a <= label.size();) {
@@ -162,14 +162,14 @@ std::string key_box(const std::string &label, const std::string &cls = "key")
 		if (b == std::string::npos) b = label.size();
 		const std::string part = label.substr(a, b - a);
 		if (a) in += "/";
-		const char *k = key_of(part);
+		const char *k = click ? key_of(part) : nullptr;   // (a camera key: none, its "A" not the pad's A, Enter)
 		in += k ? "<span class=\"click k-" + std::string(k) + "\" data-key=\"" + std::string(k) + "\">" + E(part) + "</span>" : E(part);
 		a = b + 1;
 	}
 	return "<div class=\"" + cls + "\">" + in + "</div>";
 }
 // The hints at the bottom: a pad's button or a keyboard's key (clicked: that key), then what it does
-std::string hint(const char *key, tr::text what) { return "<div class=\"hint\">" + key_box(key) + "<div>" + E(what) + "</div></div>"; }
+std::string hint(const char *key, tr::text what, bool click = true) { return "<div class=\"hint\">" + key_box(key, "key", click) + "<div>" + E(what) + "</div></div>"; }
 
 bool is_list(int c) { return c != C_COLOURS && c != C_MOVES; }
 bool has_tabs(int c) { return c == C_UPPER || c == C_LOWER; }
@@ -255,6 +255,7 @@ void steered() { if (!easing_reset) easing = false; }   // (the player's own mov
 SDL_FRect cam_box{};
 bool dragging = false;
 bool held_j = false, held_l = false, held_i = false, held_k = false, held_u = false, held_m = false;
+bool held_a = false, held_d = false, held_w = false, held_s = false;   // (W/A/S/D: the same as I/J/K/L)
 
 // Trying on: the tile under the cursor is shown on the fighter once the cursor has rested on it a moment (a sweep across
 // the list starts nothing); A keeps it, leaving it goes back to the look kept
@@ -272,10 +273,10 @@ int listing = -1, list_top = 0;
 void steer(float dt)
 {
 	float turn = 0, zoom = 0, rise = 0;
-	if (held_j) turn -= 1;
-	if (held_l) turn += 1;
-	if (held_i) zoom -= 1;
-	if (held_k) zoom += 1;
+	if (held_j || held_a) turn -= 1;
+	if (held_l || held_d) turn += 1;
+	if (held_i || held_w) zoom -= 1;
+	if (held_k || held_s) zoom += 1;
 	if (held_u) rise += 1;
 	if (held_m) rise -= 1;
 	int n = 0;
@@ -1222,14 +1223,19 @@ menu_page page(Host &h)
 			break;
 		}
 		case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: {
-			bool *k = e.key.scancode == SDL_SCANCODE_J ? &held_j : e.key.scancode == SDL_SCANCODE_L ? &held_l
-			        : e.key.scancode == SDL_SCANCODE_I ? &held_i : e.key.scancode == SDL_SCANCODE_K ? &held_k
-			        : e.key.scancode == SDL_SCANCODE_U ? &held_u : e.key.scancode == SDL_SCANCODE_M ? &held_m : nullptr;
+			// (W/A/S/D as VF4's: A and D turn as J and L, W and S zoom as I and K; each its own flag, so letting go of
+			// one of a pair still held by the other key keeps the camera moving)
+			const SDL_Scancode sc = e.key.scancode;
+			bool *k = sc == SDL_SCANCODE_J ? &held_j : sc == SDL_SCANCODE_L ? &held_l
+			        : sc == SDL_SCANCODE_I ? &held_i : sc == SDL_SCANCODE_K ? &held_k
+			        : sc == SDL_SCANCODE_U ? &held_u : sc == SDL_SCANCODE_M ? &held_m
+			        : sc == SDL_SCANCODE_A ? &held_a : sc == SDL_SCANCODE_D ? &held_d
+			        : sc == SDL_SCANCODE_W ? &held_w : sc == SDL_SCANCODE_S ? &held_s : nullptr;
 			if (k) { *k = e.type == SDL_EVENT_KEY_DOWN; return true; }
 			break;
 		}
 		case SDL_EVENT_WINDOW_FOCUS_LOST:   // (a key let go in another window never comes here: none held now)
-			held_j = held_l = held_i = held_k = held_u = held_m = false;
+			held_j = held_l = held_i = held_k = held_u = held_m = held_a = held_d = held_w = held_s = false;
 			dragging = false;
 			return false;
 		default: break;
@@ -1350,7 +1356,7 @@ menu_page page(Host &h)
 			r += "<div " + menu_row(STAGE, sel, "cu-tab stage") + "><span class=\"tri back\"></span>" + E(h.stage_name ? h.stage_name(it == h.stages.end() ? -1 : h.stage) : std::string(tr::CU_STAGE)) + "<span class=\"tri\"></span></div></div>";
 		}
 		r += "<div class=\"cu-camhints\">" + (pad ? hint("RS", tr::HINT_ROTATE) + (cat == C_MOVES && listing >= 0 ? std::string() : hint("LT/RT", tr::HINT_ZOOM)) + hint("R3", tr::HINT_RESET)
-		                                       : hint("J/L", tr::HINT_ROTATE) + hint("I/K", tr::HINT_ZOOM) + hint("U/M", tr::HINT_PAN) + hint("Home", tr::HINT_RESET)) + "</div>";
+		                                       : hint("A/D", tr::HINT_ROTATE, false) + hint("W/S", tr::HINT_ZOOM, false) + hint("U/M", tr::HINT_PAN, false) + hint("Home", tr::HINT_RESET)) + "</div>";
 		r += "<div class=\"cu-title\">" + E(tr::G_CUSTOMISE) + "</div>";
 		// the fighter: LB, an arrow, the name, an arrow, RB
 		r += "<div class=\"cu-fighter\">";
@@ -1823,7 +1829,7 @@ menu_page page(Host &h)
 	cam_goal = cam, cam_shown = shown, cam_middle = middle;   // (that view the goal: worked out again as the box's real size comes)
 	cam_last = 0;
 	dragging = false;
-	held_j = held_l = held_i = held_k = held_u = held_m = false;
+	held_j = held_l = held_i = held_k = held_u = held_m = held_a = held_d = held_w = held_s = false;
 	return p;
 }
 
