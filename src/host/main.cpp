@@ -947,7 +947,7 @@ int main(int argc, char **argv)
 	if (zip.empty()) {
 		static const data_folder::Game GAME = {
 			"Virtua Fighter 2 Recomp", "VF2_DATA", "VF2_SYSTEM_DATA", "roms/vf2.zip",
-			{ "settings.ini", "backup1", "eeprom", "arcade_coins", "ranking_names.txt", "gamecontrollerdb.txt", "looks.ini" },
+			{ "settings.ini", "backup1", "eeprom", "arcade_coins", "ranking_names.txt", "gamecontrollerdb.txt", "looks.ini", "kids/nvram.sav", "kids/arcade_coins" },
 			{ "backgrounds" },
 			{ "roms_folder" },
 		};
