@@ -346,6 +346,20 @@ int main()
 		std::filesystem::remove(path);
 		printf("looks.ini: saved and read back (4 profiles, 40 looks)\n");
 	}
+	{   // Online look picked by itself (Options' Online look not set): the first fighter whose look shows, not one of moves only
+		looks::Profile p;
+		expect(p.online_fighter() == -1, "online look: none worn, none");
+		p.worn(1).slot[0] = 3;   // (Jacky: Moves slots only)
+		p.worn(4).row[0] = 2;    // (Lau: a moves row only)
+		expect(p.online_fighter() == 1, "online look: only moves worn, the first wearing one");
+		p.worn(6).hair = 40;     // (Pai: her hair's colour)
+		expect(p.online_fighter() == 6, "online look: the first whose look shows, past moves-only looks");
+		p.worn(5).voice = 0;     // (Jeffry: Akira's voice)
+		expect(p.online_fighter() == 5, "online look: a voice shows");
+		p.online = 1;
+		expect(p.online_fighter() == 1, "online look: the one chosen, moves only or not");
+		printf("online look: the first visible look when none's chosen\n");
+	}
 	printf(failures ? "lookstest: %d FAILED\n" : "lookstest: all passed\n", failures);
 	return failures ? 1 : 0;
 }

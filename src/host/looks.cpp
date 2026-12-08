@@ -212,6 +212,15 @@ std::array<Look, FIGHTERS> Book::worn_by(int pl) const
 int Profile::online_fighter() const
 {
 	if (online >= 0 && online < FIGHTERS && !worn(online).made()) return online;
+	// (none chosen: the first fighter whose look shows (its parts, colours, costume, sizes, win pose or voice), else the
+	// first wearing one at all (a look of moves only))
+	auto shows = [](Look l) {
+		Look m;
+		l.moves = m.moves; memcpy(l.three, m.three, sizeof l.three); memcpy(l.group, m.group, sizeof l.group);
+		memcpy(l.row, m.row, sizeof l.row); memcpy(l.slot, m.slot, sizeof l.slot); l.stance = m.stance;
+		return !l.made();
+	};
+	for (int f = 0; f < FIGHTERS; f++) if (shows(worn(f))) return f;
 	for (int f = 0; f < FIGHTERS; f++) if (!worn(f).made()) return f;
 	return -1;
 }

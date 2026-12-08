@@ -31,7 +31,7 @@ struct Profile
 	std::array<std::array<Slot, SLOTS>, FIGHTERS> slots{};
 	std::array<uint8_t, FIGHTERS> active{};   // (the look each fighter wears: an index into slots)
 	// Online: one look a side (VF1's way: the handshake's extra holds one), the one this fighter wears (Customize's
-	// Options: Online look); -1 the first fighter, by number, wearing one
+	// Options: Online look); -1 the first fighter, by number, whose look shows (not moves only), else wearing one
 	int online = -1;
 	uint8_t random_lock = 0;   // Random (Y / R) changes: 0 everything, 1 the looks only, 2 the moves only (Options)
 	Look &worn(int fighter) { return slots[size_t(fighter)][active[size_t(fighter)]].look; }
