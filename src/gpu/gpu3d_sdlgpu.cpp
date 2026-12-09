@@ -78,15 +78,15 @@ public:
 	{
 		const auto t0 = clk::now();
 		const SDL_GPUShaderFormat fm = SDL_GetGPUShaderFormats(m_dev);
-		const bool dxil = (fm & SDL_GPU_SHADERFORMAT_DXIL) != 0, spirv = (fm & SDL_GPU_SHADERFORMAT_SPIRV) != 0;
-		if (!dxil && !spirv) { fprintf(stderr, "gpu3d sdl_gpu: %s takes neither SPIR-V nor DXIL\n", SDL_GetGPUDeviceDriver(m_dev)); return false; }
-		auto make = [&](const uint8_t *spv, size_t spv_n, const uint8_t *dx, size_t dx_n, const char *name,
+		const bool dxil = (fm & SDL_GPU_SHADERFORMAT_DXIL) != 0, spirv = (fm & SDL_GPU_SHADERFORMAT_SPIRV) != 0, msl = (fm & SDL_GPU_SHADERFORMAT_MSL) != 0;   // (MSL: Metal, Macs)
+		if (!dxil && !spirv && !msl) { fprintf(stderr, "gpu3d sdl_gpu: %s takes none of SPIR-V, DXIL or MSL\n", SDL_GetGPUDeviceDriver(m_dev)); return false; }
+		auto make = [&](const uint8_t *spv, size_t spv_n, const uint8_t *dx, size_t dx_n, const char *ms, size_t ms_n, const char *name,
 			uint32_t ro, uint32_t rwt, uint32_t rwb, uint32_t tx, uint32_t ty) -> SDL_GPUComputePipeline * {
 			SDL_GPUComputePipelineCreateInfo ci = {};
-			ci.code = spirv ? spv : dx;
-			ci.code_size = spirv ? spv_n : dx_n;
-			ci.format = spirv ? SDL_GPU_SHADERFORMAT_SPIRV : SDL_GPU_SHADERFORMAT_DXIL;
-			ci.entrypoint = "main";
+			ci.code = spirv ? spv : dxil ? dx : reinterpret_cast<const uint8_t *>(ms);
+			ci.code_size = spirv ? spv_n : dxil ? dx_n : ms_n - 1;   // (MSL: its source, less the end)
+			ci.format = spirv ? SDL_GPU_SHADERFORMAT_SPIRV : dxil ? SDL_GPU_SHADERFORMAT_DXIL : SDL_GPU_SHADERFORMAT_MSL;
+			ci.entrypoint = spirv || dxil ? "main" : "main0";   // (SPIRV-Cross's name for it: tools/gpu/shaders.sh)
 			ci.num_readonly_storage_buffers = ro;
 			ci.num_readwrite_storage_textures = rwt;
 			ci.num_readwrite_storage_buffers = rwb;
@@ -96,7 +96,7 @@ public:
 			if (!p) fprintf(stderr, "gpu3d sdl_gpu: %s: %s\n", name, SDL_GetError());
 			return p;
 		};
-#define K(n) gpu3d_##n##_spv, sizeof gpu3d_##n##_spv, gpu3d_##n##_dxil, sizeof gpu3d_##n##_dxil, #n
+#define K(n) gpu3d_##n##_spv, sizeof gpu3d_##n##_spv, gpu3d_##n##_dxil, sizeof gpu3d_##n##_dxil, gpu3d_##n##_msl, sizeof gpu3d_##n##_msl, #n
 		m_clear = make(K(clear), 0, 0, 1, 64, 1);
 		m_spans = make(K(spans), 6, 0, 3, 64, 1);
 		m_shade = make(K(shade), 7, 0, 1, 8, 8);
@@ -111,7 +111,7 @@ public:
 		}
 		// texture RAM 0 and 1; the luma RAM, colorxlat and gamma in one (gpu3d.hlsl's luts)
 		if (!(m_ram[0] = buffer(0x80000 * 4, false)) || !(m_ram[1] = buffer(0x80000 * 4, false)) || !(m_ram[2] = buffer(LUTS_BYTES, false))) return false;
-		snprintf(m_name, sizeof m_name, "%s (%s)", SDL_GetGPUDeviceDriver(m_dev), spirv ? "SPIR-V" : "DXIL");
+		snprintf(m_name, sizeof m_name, "%s (%s)", SDL_GetGPUDeviceDriver(m_dev), spirv ? "SPIR-V" : dxil ? "DXIL" : "MSL");
 		fprintf(stderr, "gpu3d sdl_gpu: %s, its pipelines ready in %.0f ms\n", m_name, ms_since(t0));
 		return true;
 	}
@@ -548,6 +548,7 @@ std::unique_ptr<gpu3d> gpu3d_create_sdlgpu(SDL_GPUDevice *dev)
 		SDL_PropertiesID props = SDL_CreateProperties();
 		SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
 		SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXIL_BOOLEAN, true);
+		SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true);
 		SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, getenv("GPU3D_VALIDATE") != nullptr);
 		SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false);
 		SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, false);
