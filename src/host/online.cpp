@@ -654,8 +654,11 @@ std::string Online::me_json(const std::string &extra) const
 	// pool's, or an older one's version), and the other told this one's version ("them"), so it sends a look only to a game
 	// that knows them, and a host plays the fix only with a guest whose game has it)
 	std::vector<std::string> acc = accepts;
+	// (only with a pool, as the flags it accepts: a game with none, which plays the version's match alone, asks as its
+	// version itself, so two such of the same build meet on it: terms_of takes the build, not the build with its flags)
 	if (!pool.empty()) { acc.push_back(vf2net::LOOKS_FLAG); acc.push_back(vf2net::STAGE_FLAG); }
-	return "{\"game\":" + vfnet::json::quote(identity.game) + ",\"version\":" + vfnet::json::quote(identity.build + "+" + vf2net::STAGE_FLAG + vf2net::LOOKS_TAG) + ",\"content\":" +
+	const std::string version = pool.empty() ? identity.build : identity.build + "+" + vf2net::STAGE_FLAG + vf2net::LOOKS_TAG;
+	return "{\"game\":" + vfnet::json::quote(identity.game) + ",\"version\":" + vfnet::json::quote(version) + ",\"content\":" +
 	       vfnet::json::quote(hex64(identity.content)) + ",\"name\":" + vfnet::json::quote(identity.name) + ",\"cands\":" + vfnet::json::list(cands) +
 	       ",\"relay\":" + vfnet::json::quote(room ? room->relay_address() : "") +
 	       (pool.empty() ? std::string() : ",\"pool\":" + vfnet::json::quote(pool) + ",\"accepts\":" + vfnet::json::list(acc)) + ",\"watchable\":true" +
