@@ -699,6 +699,9 @@ private:
 	uint64_t m_tgp_cycle_base = 0;   // MAME counts the TGP's cycles from its last reset
 	atime time() const;
 	mutable int m_head = -1;          // the first timer to fire (cached; -1: work it out again)
+	uint64_t m_on = 0;                // the timers enabled, a bit each (timer_head looks at these alone): timer_adjust's and
+	                                  // timer_disable's; timers_changed after any other change to m_timer (reset, a state)
+	void timers_changed();
 	int timer_head() const;
 	void timer_disable(int id);
 	void timer_adjust(int id, atime delay, u32 param = 0, atime period = 0);

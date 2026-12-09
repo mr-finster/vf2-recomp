@@ -11,6 +11,7 @@
 #include "parallel.h"
 #include <zlib.h>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <random>
 
@@ -826,7 +827,7 @@ void model2a::reset()
 	// model2_state::machine_reset and the devices' resets, at time 0
 	for (auto &t : m_timer) t = timer{};
 	m_timer_seq = 0;
-	m_head = -1;
+	timers_changed();
 	for (auto &q : m_line_queue) q.clear();
 	for (auto &c : m_sched) { c.local = 0; c.cycles = 0; c.suspend = c.nextsuspend = 0; c.eat = c.nexteat = false; }
 	for (int i = 0; i < N_CPUS; i++) m_order[i] = i;
@@ -1162,7 +1163,7 @@ bool model2a::load_state_keep_clock(const uint8_t *p, size_t n)
 	if (!load_state(p, n)) return false;
 	m_uart = uart; m_link_fast = link_fast; m_link_mode_edge = link_edge; m_link_t0 = link_t0;
 	m_link_delivered = link_del; m_link_in_step = link_in; m_link_byte = link_byte;
-	if (now <= m_base) { m_sched[CPU_68K] = snd_cpu; for (int t = 0; t < N_TIMERS; t++) if (snd[t]) m_timer[t] = snd_timers[t]; m_head = -1; return true; }
+	if (now <= m_base) { m_sched[CPU_68K] = snd_cpu; for (int t = 0; t < N_TIMERS; t++) if (snd[t]) m_timer[t] = snd_timers[t]; timers_changed(); return true; }
 	const atime d = now - m_base;
 	for (int t = 0; t < N_TIMERS; t++) {
 		if (snd[t]) { m_timer[t] = snd_timers[t]; continue; }
@@ -1172,7 +1173,7 @@ bool model2a::load_state_keep_clock(const uint8_t *p, size_t n)
 	for (cpu_sched &c : m_sched) c.local += d;
 	m_sched[CPU_68K] = snd_cpu;
 	m_base += d;
-	m_head = -1;
+	timers_changed();
 	return true;
 }
 
@@ -1221,7 +1222,7 @@ bool model2a::load_state(const uint8_t *p, size_t n)
 	}
 	m2::StateReader rd(p + fixed, n - fixed);
 	state(rd);
-	m_head = -1;
+	timers_changed();
 	// the geometrizer and rasterizer as they were at the save (kept by this board), not as the frames since left them
 	if (since) m_video->restore_geo(uint64_t(h.epoch) << 32 | h.gen);
 	// smooth motion's record of the 3D's RAMs changing: the frames from the one restored on are to run again
@@ -1265,22 +1266,34 @@ model2a::atime model2a::time() const
 	return m_base;
 }
 
+// (the enabled ones only, m_on's bits: a handful of the 33 at a time, where the scan of all of them was a tenth of a
+// frame's run (the FIFOs' sync timers and the lines' come and go thousands of times a frame). The same head: the
+// first by expire then seq, a seq each timer's own)
 int model2a::timer_head() const
 {
 	if (m_head >= 0) return m_head;
 	int head = -1;
-	for (int i = 0; i < N_TIMERS; i++) {
+	for (uint64_t on = m_on; on; on &= on - 1) {
+		const int i = std::countr_zero(on);
 		const timer &t = m_timer[i];
-		if (!t.enabled) continue;
 		if (head < 0 || t.expire < m_timer[head].expire || (t.expire == m_timer[head].expire && t.seq < m_timer[head].seq)) head = i;
 	}
 	m_head = head;
 	return head;
 }
 
+void model2a::timers_changed()
+{
+	static_assert(N_TIMERS <= 64, "m_on: a bit a timer");
+	m_on = 0;
+	for (int i = 0; i < N_TIMERS; i++) if (m_timer[i].enabled) m_on |= uint64_t(1) << i;
+	m_head = -1;
+}
+
 void model2a::timer_disable(int id)
 {
 	m_timer[id].enabled = false;
+	m_on &= ~(uint64_t(1) << id);
 	if (m_head == id) m_head = -1;
 	if (id == m_callback_timer) m_callback_modified = true;
 }
@@ -1300,6 +1313,7 @@ void model2a::timer_adjust(int id, atime delay, u32 param, atime period)
 	t.param = param;
 	t.period = period;
 	t.enabled = true;
+	m_on |= uint64_t(1) << id;
 	t.start = time();
 	t.expire = t.start + delay;
 	t.seq = ++m_timer_seq;
