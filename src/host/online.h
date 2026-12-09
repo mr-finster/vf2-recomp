@@ -320,6 +320,7 @@ private:
 	Step fail_step = Step::none;
 	tr::line note;
 	bool local_slow = false;
+	bool began_relayed = false;   // (the match began by a relay: its move to a direct way, when it comes, logged)
 	vf2net::Score score;
 	mutable size_t start_scan[2] = {};   // (start_wait: how far each player's inputs have been looked through)
 	mutable bool start_seen[2] = {};

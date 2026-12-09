@@ -188,6 +188,11 @@ $(BIN)/delaytest: $(call objs,$(NET) tools/delaytest.cpp)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $^ -o $@ $(LDLIBS)
 
+# relaytest: a room match's way when the relay answers first: forwarders standing in for both ways, no servers
+$(BIN)/relaytest: $(call objs,$(NET) tools/relaytest.cpp)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(LDLIBS)
+
 # roomtest: room links against a TURN server on 127.0.0.1:3478 (coturn: tools/roomtest.cpp)
 $(BIN)/roomtest: $(call objs,$(NET) tools/roomtest.cpp)
 	@mkdir -p $(dir $@)
