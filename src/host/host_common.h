@@ -956,6 +956,9 @@ static bool copy_whole(const std::filesystem::path &from, const std::filesystem:
 	for (const wchar_t *g : { L" --game=vf2", L" --game=kids", L" --game vf2", L" --game kids" })
 		for (size_t at; (at = cmd.find(g)) != std::wstring::npos && (at + wcslen(g) == cmd.size() || cmd[at + wcslen(g)] == L' ');)
 			cmd.erase(at, wcslen(g));
+	// (the new one may take the foreground: Windows else leaves its window behind, unfocused, and SDL gives pads' input
+	// only to the focused window (vf2-recomp#47); it raises its window at its first picture)
+	AllowSetForegroundWindow(ASFW_ANY);
 	if (!CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return false;
 	CloseHandle(pi.hThread);
 	CloseHandle(pi.hProcess);

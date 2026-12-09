@@ -6680,6 +6680,11 @@ int main(int argc, char **argv)
 			if (SDL_GetTicksNS() >= next_nvram) { next_nvram = SDL_GetTicksNS() + 60000000000ull; save_nvram(false); }
 		}
 	}
+#if defined(_WIN32) && defined(VF2_KIDS)
+	// (Game > Version: the new process may bring its window to the front; Windows lets a process do that only if the one
+	// in front allows it, while its window's still there: else no pad input in the new one, vf2-recomp#47, VF3's #17)
+	if (restart) AllowSetForegroundWindow(ASFW_ANY);
+#endif
 	finish_async(false);
 	msound.stop();
 	online.stop();   // (closed in a match: the other side is told at once, not after a silence)

@@ -2042,6 +2042,9 @@ int run(const start &s)
 		save_coins();
 		if (cfg_dirty || !fs::is_regular_file(settings_path, ec)) { cfg.aspect = aspect_i; save_cfg(); }
 	}
+#ifdef _WIN32
+	if (to_vf2) AllowSetForegroundWindow(ASFW_ANY);   // (VF2's window may come to the front: main.cpp's, vf2-recomp#47)
+#endif
 	drop_textures();
 	crt_paint.release();
 	marker_done(true);   // (quit: the GPU didn't close the game)
