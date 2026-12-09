@@ -209,6 +209,8 @@
 //                        VF2_TEST_HITBOXES_SHOT=n: the first n pictures with a fading attack and a struck sphere to
 //                        build/host_hitboxes_k.png
 //   VF2_TEST_PRACTICE_P1=n  with VF2_TEST_PRACTICE: player 1 steered to Practice's fighter n on the select
+//   VF2_TEST_PRACTICE_SEEDS=a,b  with VF2_TEST_PRACTICE: Practice's Your fighter and Dummy's fighter (- Normal, * Random,
+//                        a seed's name), the game restarted with them as Practice's Start does
 //   VF2_TEST_CH_LOG=1    with VF2_TEST_PRACTICE: each fighter's +0x1a4 word, energy, height (+0x1c) and rise (+0x30) a
 //                        frame, "chlog" lines (Counter hit's checks: a float's height)
 //   VF2_TEST_POKE=a=v@f  the work RAM's byte a (hex, from 0x500000) set to v (hex) at game frame f (tests)
@@ -1161,9 +1163,13 @@ int main(int argc, char **argv)
 		return f < 0 ? std::string() : looks::online_extra(f, p.worn(f));
 	};
 	cfg.online.look = online_look();
+	// Each player's fighter as the last boot gave the game: Cheats', or Practice's own as Practice starts (practice_boot:
+	// Practice > Your fighter and Dummy's fighter, the same forms; offline only, never a match's board)
+	bool practice_boot = false;
+	std::string booted_random[2];
 	auto apply_looks = [&] {   // (each player's profile's worn looks; none for one Cheats gives a fighter)
 		for (int p = 0; p < 2; p++) {
-			const std::array<looks::Look, looks::FIGHTERS> worn = cfg.random_player[p].empty() ? look_book.worn_by(p) : std::array<looks::Look, looks::FIGHTERS>{};
+			const std::array<looks::Look, looks::FIGHTERS> worn = booted_random[p].empty() ? look_book.worn_by(p) : std::array<looks::Look, looks::FIGHTERS>{};
 			m.set_custom_looks(p, worn.data(), int(worn.size()));
 		}
 	};
@@ -1240,17 +1246,20 @@ int main(int argc, char **argv)
 		m.set_ring_width(cfg.ring);
 		// Cheats' fighters (random_fighter.cpp): each player's; a name no seed gives now plays as Random. A player's
 		// random fighter is made in MUE's or KOJAC's place, so the Secret character's MUE and KOJAC are off meanwhile
-		for (int p = 0; p < 2; p++)
-			if (!m.set_random_player(p, cfg.random_player[p])) {
-				if (cfg.random_named[p] == cfg.random_player[p]) cfg.random_named[p].clear();
-				cfg.random_player[p] = "*";
+		for (int p = 0; p < 2; p++) {
+			std::string *const want = practice_boot ? cfg.practice_random : cfg.random_player, *const named = practice_boot ? cfg.practice_named : cfg.random_named;
+			if (!m.set_random_player(p, want[p])) {
+				if (named[p] == want[p]) named[p].clear();
+				want[p] = "*";
 				m.set_random_player(p, "*");
 				cfg_dirty = true;
 			}
+			booted_random[p] = want[p];
+		}
 		m.set_random_opponents(cfg.random_cpu);
 		// (each player's looks, by fighter: worn when they pick one, a player on Normal only; a look as made, nothing)
 		apply_looks();
-		const bool random_players = !cfg.random_player[0].empty() || !cfg.random_player[1].empty() || look_book.any();
+		const bool random_players = !booted_random[0].empty() || !booted_random[1].empty() || look_book.any();
 		const int secret = random_players && (cfg.secret == 11 || cfg.secret == 12) ? 0 : cfg.secret;
 		if (!m.set_secret_character(secret)) fprintf(stderr, "secret character: not the program known\n");
 		if (!m.apply_random_fighters()) fprintf(stderr, "random fighters: not the program known\n");
@@ -3315,7 +3324,7 @@ int main(int argc, char **argv)
 	// main loop's (looks_due below); meanwhile a change of look is the machine's at once (set_custom_looks: worn from
 	// the next pick)
 	bool looks_due = false;
-	auto looks_want_on = [&] { return look_book.any() || !cfg.random_player[0].empty() || !cfg.random_player[1].empty() || cfg.random_cpu; };
+	auto looks_want_on = [&] { return look_book.any() || !booted_random[0].empty() || !booted_random[1].empty() || cfg.random_cpu; };
 	cu.changed = [&] {
 		if (!look_book.save(looks_path)) {   // (every change kept at once, as VF4's; not saved: said, the old file left as it was, tried again at the next change)
 			menu.toast(std::string(tr::CU_NOT_SAVED), 4);
@@ -3646,16 +3655,106 @@ int main(int argc, char **argv)
 		return p;
 	};
 	// ---- cheats: each player's fighter (random fighters), Random opponents, the secret characters (in Akira's place) ----
-	// Each player's fighter's row state: typing a seed in it, what was typed, a mistake; and where the page put the
-	// rows (to make it again with the same one selected)
+	// A fighter's rows, Cheats' and Practice's: its kind (Normal, Random, Seed), and under it, when it's Seed, a row of its
+	// own for the seed (typed right in it, a mistake said under it). Its state: typing a seed in it, what was typed, a
+	// mistake; where the page put the rows (to make it again with the same one selected)
 	struct seed_entry { bool typing = false, pending = false; std::string typed; tr::line error; };   // (pending: Seed chosen, none typed yet: plays as Random)
-	std::shared_ptr<seed_entry> seed_st[2] = { std::make_shared<seed_entry>(), std::make_shared<seed_entry>() };
-	int fighter_row[2] = { 0, 0 }, fighter_sub[2] = { -1, -1 };
-	std::function<menu_page()> cheats_page;
-	// (out here: the rows' functions outlive the page's making)
-	auto kind_of = [&](int pl) { const std::string &v = cfg.random_player[pl]; return v.empty() ? 0 : v == "*" ? 1 : 2; };
+	struct fighter_rows {
+		std::string *setting = nullptr, *named = nullptr;   // (cfg's: random_player's forms, "" Normal, "*" Random, a seed; the last seed)
+		tr::text label, help, seed_help;
+		seed_entry st;
+		int row = 0, sub = -1;
+		std::function<void(int)> rebuild;              // (the page made again, this row selected)
+		std::function<void()> changed;                 // (after the setting's changed)
+		std::function<std::string()> in_use;           // (Random: the seed of the fighter playing now, offered first by Seed and said under the row; "" none)
+		std::function<void(std::vector<menu_item> &)> normal_rows;   // (Normal: rows of its own under it; none)
+	};
 	static const tr::text KINDS[] = { tr::FIGHTER_NORMAL, tr::FIGHTER_RANDOM, tr::FIGHTER_SEED };
-	auto rebuild = [&](int pl, bool sub) { menu_page pg = cheats_page(); menu.replace(std::move(pg), sub && fighter_sub[pl] >= 0 ? fighter_sub[pl] : fighter_row[pl]); };
+	auto add_fighter_rows = [&](std::vector<menu_item> &items, std::shared_ptr<fighter_rows> fr) {
+		seed_entry *const st = &fr->st;
+		auto kind = [fr] { const std::string &v = *fr->setting; return fr->st.typing || fr->st.pending ? 2 : v.empty() ? 0 : v == "*" ? 1 : 2; };
+		auto set_kind = [fr](const std::string &v) { *fr->setting = v; if (v != "" && v != "*") *fr->named = v; if (fr->changed) fr->changed(); };
+		auto entry = std::make_shared<std::function<bool(const SDL_Event &)>>();
+		auto start_typing = [&, fr, st, entry] {
+			st->typing = true; st->typed.clear(); st->error.clear();
+			fr->rebuild(fr->sub >= 0 ? fr->sub : fr->row);
+			menu.capture(tr::SEED_HINT, *entry, [fr, st] { st->typing = false; st->error.clear(); fr->rebuild(fr->row); });
+		};
+		*entry = [&, fr, st, set_kind](const SDL_Event &e) {
+			bool enter = false;
+			if (e.type == SDL_EVENT_KEY_DOWN) {
+				const SDL_Scancode sc = e.key.scancode;
+				SDL_Keycode k = e.key.key;   // (the letter on the key, the keyboard's layout: AZERTY's A is the scancode's Q)
+				if (k == SDLK_UNKNOWN && sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) k = SDLK_A + (sc - SDL_SCANCODE_A);   // (none given: by its place)
+				if (k >= SDLK_A && k <= SDLK_Z) { if (st->typed.size() < 12) st->typed += char('A' + (k - SDLK_A)); }
+				else if (sc == SDL_SCANCODE_BACKSPACE) { if (!st->typed.empty()) st->typed.pop_back(); }
+				else if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER) enter = true;
+				else return false;
+			} else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+				std::string &t = st->typed;
+				auto turn = [&](int d) { if (t.empty()) t.push_back('A'); else t.back() = char('A' + ((t.back() - 'A' + d) % 26 + 26) % 26); };
+				switch (e.gbutton.button) {
+				case SDL_GAMEPAD_BUTTON_EAST: st->typing = false; st->error.clear(); fr->rebuild(fr->row); return true;   // (B: as it was)
+				case SDL_GAMEPAD_BUTTON_SOUTH: enter = true; break;
+				case SDL_GAMEPAD_BUTTON_DPAD_UP: turn(+1); break;
+				case SDL_GAMEPAD_BUTTON_DPAD_DOWN: turn(-1); break;
+				case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: if (t.size() < 12) t.push_back(t.empty() ? 'A' : t.back()); break;
+				case SDL_GAMEPAD_BUTTON_DPAD_LEFT: if (!t.empty()) t.pop_back(); break;
+				default: return false;
+				}
+			} else
+				return false;
+			st->error.clear();
+			if (enter) {
+				if (st->typed.empty()) st->error = tr::SEED_TYPE_ONE;
+				else if (!m.random_fighter_names().count(st->typed)) st->error = tr::line(tr::SEED_NONE, { { "seed", st->typed } });
+				else { set_kind(st->typed); st->typing = st->pending = false; fr->rebuild(fr->sub >= 0 ? fr->sub : fr->row); return true; }
+			}
+			menu.refresh();
+			return false;
+		};
+		fr->row = int(items.size());
+		menu_item kr{ fr->label, fr->help,
+			[fr, kind] { return std::string(KINDS[kind()]); },
+			[&, fr, st, set_kind, kind](int d) {
+				const int k = (kind() + d + 3) % 3;
+				st->typing = st->pending = false; st->error.clear();
+				const std::string now = fr->in_use ? fr->in_use() : std::string();   // (Seed: the fighter playing now first, then the last seed)
+				if (k == 0) set_kind("");
+				else if (k == 1) set_kind("*");
+				else if (!now.empty() && m.random_fighter_names().count(now)) set_kind(now);
+				else if (!fr->named->empty() && m.random_fighter_names().count(*fr->named)) set_kind(*fr->named);
+				else { st->pending = true; set_kind("*"); }   // (no seed yet: Random until one is typed in its row)
+				fr->rebuild(fr->row);
+			},
+			{}, false,
+			[fr, st, set_kind] { st->typing = st->pending = false; set_kind(""); fr->rebuild(fr->row); } };
+		if (fr->in_use) {   // (Random: the seed playing now said under it, to be typed again later)
+			kr.below = [fr, kind] { const std::string n = kind() == 1 ? fr->in_use() : std::string(); return n.empty() ? n : tr::fill(tr::PR_SEED_NOW, { { "seed", n } }); };
+			kr.good = [] { return true; };
+		}
+		items.push_back(kr);
+		fr->sub = -1;
+		if (kind() == 0 && fr->normal_rows) fr->normal_rows(items);
+		if (kind() == 2) {
+			fr->sub = int(items.size());
+			menu_item it{ tr::FIGHTER_SEED, fr->seed_help,
+				[fr, st] { return st->typing ? st->typed + "_" : st->pending ? std::string(tr::SEED_PENDING) : *fr->setting; },
+				{}, start_typing };
+			it.below = [st] { return st->typing ? st->error.str() : std::string(); };
+			it.sub = true;
+			items.push_back(it);
+		}
+	};
+	std::function<menu_page()> cheats_page;
+	std::shared_ptr<fighter_rows> cheat_rows[2];
+	for (int pl = 0; pl < 2; pl++) {
+		auto fr = cheat_rows[pl] = std::make_shared<fighter_rows>();
+		fr->setting = &cfg.random_player[pl]; fr->named = &cfg.random_named[pl];
+		fr->label = pl ? tr::C_P2_FIGHTER : tr::C_P1_FIGHTER; fr->help = tr::C_FIGHTER_HELP; fr->seed_help = tr::C_SEED_HELP;
+		fr->rebuild = [&](int sel) { menu_page pg = cheats_page(); menu.replace(std::move(pg), sel); };
+		fr->changed = [&] { cfg_dirty = true; };
+	}
 	// Fight switches: a page of its own, as VF1's (Infinite energy, One-hit KO, No time limit, Ring). None restarts the
 	// game: each is written into the fight's RAM before each frame, offline only (an online match's board never)
 	auto fight_page = [&] {
@@ -3691,73 +3790,7 @@ int main(int argc, char **argv)
 		heading(tr::C_FIGHTERS);
 		// Each player's fighter (Normal, Random, Seed), and under it, when it's Seed, a row of its own for the seed
 		// (typed right in it, a mistake said under it). Anything but Normal is picked for that player at the select
-		for (int pl = 0; pl < 2; pl++) {
-			auto st = seed_st[pl];
-			auto entry = std::make_shared<std::function<bool(const SDL_Event &)>>();
-			auto set_kind = [&, pl](const std::string &v) { cfg.random_player[pl] = v; if (v != "" && v != "*") cfg.random_named[pl] = v; cfg_dirty = true; };
-			auto start_typing = [&, pl, st, entry] {
-				st->typing = true; st->typed.clear(); st->error.clear();
-				rebuild(pl, true);
-				menu.capture(tr::SEED_HINT, *entry, [&, pl, st] { st->typing = false; st->error.clear(); rebuild(pl, false); });
-			};
-			*entry = [&, pl, st, set_kind](const SDL_Event &e) {
-				bool enter = false;
-				if (e.type == SDL_EVENT_KEY_DOWN) {
-					const SDL_Scancode sc = e.key.scancode;
-					SDL_Keycode k = e.key.key;   // (the letter on the key, the keyboard's layout: AZERTY's A is the scancode's Q)
-					if (k == SDLK_UNKNOWN && sc >= SDL_SCANCODE_A && sc <= SDL_SCANCODE_Z) k = SDLK_A + (sc - SDL_SCANCODE_A);   // (none given: by its place)
-					if (k >= SDLK_A && k <= SDLK_Z) { if (st->typed.size() < 12) st->typed += char('A' + (k - SDLK_A)); }
-					else if (sc == SDL_SCANCODE_BACKSPACE) { if (!st->typed.empty()) st->typed.pop_back(); }
-					else if (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER) enter = true;
-					else return false;
-				} else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
-					std::string &t = st->typed;
-					auto turn = [&](int d) { if (t.empty()) t.push_back('A'); else t.back() = char('A' + ((t.back() - 'A' + d) % 26 + 26) % 26); };
-					switch (e.gbutton.button) {
-					case SDL_GAMEPAD_BUTTON_EAST: st->typing = false; st->error.clear(); rebuild(pl, false); return true;   // (B: as it was)
-					case SDL_GAMEPAD_BUTTON_SOUTH: enter = true; break;
-					case SDL_GAMEPAD_BUTTON_DPAD_UP: turn(+1); break;
-					case SDL_GAMEPAD_BUTTON_DPAD_DOWN: turn(-1); break;
-					case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: if (t.size() < 12) t.push_back(t.empty() ? 'A' : t.back()); break;
-					case SDL_GAMEPAD_BUTTON_DPAD_LEFT: if (!t.empty()) t.pop_back(); break;
-					default: return false;
-					}
-				} else
-					return false;
-				st->error.clear();
-				if (enter) {
-					if (st->typed.empty()) st->error = tr::SEED_TYPE_ONE;
-					else if (!m.random_fighter_names().count(st->typed)) st->error = tr::line(tr::SEED_NONE, { { "seed", st->typed } });
-					else { set_kind(st->typed); st->typing = st->pending = false; rebuild(pl, true); return true; }
-				}
-				menu.refresh();
-				return false;
-			};
-			fighter_row[pl] = int(p.items.size());
-			p.items.push_back({ pl ? tr::C_P2_FIGHTER : tr::C_P1_FIGHTER, tr::C_FIGHTER_HELP,
-				[&, pl, st] { return std::string(KINDS[st->typing || st->pending ? 2 : kind_of(pl)]); },
-				[&, pl, st, set_kind](int d) {
-					const int k = wrap((st->pending ? 2 : kind_of(pl)) + d, 3);
-					st->typing = st->pending = false; st->error.clear();
-					if (k == 0) set_kind("");
-					else if (k == 1) set_kind("*");
-					else if (!cfg.random_named[pl].empty() && m.random_fighter_names().count(cfg.random_named[pl])) set_kind(cfg.random_named[pl]);
-					else { st->pending = true; set_kind("*"); }   // (no seed yet: Random until one is typed in its row)
-					rebuild(pl, false);
-				},
-				{}, false,
-				[&, pl, st, set_kind] { st->typing = st->pending = false; set_kind(""); rebuild(pl, false); } });
-			fighter_sub[pl] = -1;
-			if ((st->typing || st->pending ? 2 : kind_of(pl)) == 2) {
-				fighter_sub[pl] = int(p.items.size());
-				menu_item it{ tr::FIGHTER_SEED, tr::C_SEED_HELP,
-					[&, pl, st] { return st->typing ? st->typed + "_" : st->pending ? std::string(tr::SEED_PENDING) : cfg.random_player[pl]; },
-					{}, start_typing };
-				it.below = [st] { return st->typing ? st->error.str() : std::string(); };
-				it.sub = true;
-				p.items.push_back(it);
-			}
-		}
+		for (int pl = 0; pl < 2; pl++) add_fighter_rows(p.items, cheat_rows[pl]);
 		p.items.push_back({ tr::C_RANDOM_CPU, tr::C_RANDOM_CPU_HELP,
 			[&] { return on_off(cfg.random_cpu); },
 			[&](int) { cfg.random_cpu = !cfg.random_cpu; cfg_dirty = true; } });   // (applied as the game restarts)
@@ -4253,6 +4286,9 @@ int main(int argc, char **argv)
 		SDL_RenderGeometry(ren, nullptr, v.data(), int(v.size()), ix.data(), int(ix.size()));
 	};
 	auto practice_hide = [&] { for (int p = 0; p < 2; p++) menu.set_practice(p, "", ""); };
+	// (a restart into Practice: the game booted with Practice's own fighters, Your fighter and Dummy's fighter, in
+	// Cheats' place; any other restart, Cheats' again)
+	auto practice_reset = [&] { practice_boot = true; reset_game(); practice_boot = false; };
 	practice_restarted = [&] {
 		if (prac.phase == practice_state::OFF) return;
 		fprintf(stderr, "practice: off\n");
@@ -4272,6 +4308,25 @@ int main(int argc, char **argv)
 		reset_game();
 	};
 	std::function<menu_page()> practice_page;
+	// Your fighter and the dummy's: Normal, Random or a Seed, as Cheats' rows (add_fighter_rows), Practice's own
+	// (cfg.practice_random), given the game as Practice starts. The dummy's Normal: the fighter under it, picked for it
+	// at the select. Random's seed said under it while it plays, and kept (Seed offers it)
+	std::shared_ptr<fighter_rows> practice_rows[2];
+	for (int pl = 0; pl < 2; pl++) {
+		auto fr = practice_rows[pl] = std::make_shared<fighter_rows>();
+		fr->setting = &cfg.practice_random[pl]; fr->named = &cfg.practice_named[pl];
+		fr->label = pl ? tr::PR_FIGHTER : tr::F_YOUR_FIGHTER; fr->help = pl ? tr::PR_DUMMY_FIGHTER_HELP : tr::PR_YOUR_FIGHTER_HELP; fr->seed_help = tr::C_SEED_HELP;
+		fr->rebuild = [&](int sel) { menu.replace(practice_page(), sel); };
+		fr->changed = [&] { cfg_dirty = true; if (prac.phase != practice_state::OFF) prac.redo = true; };   // (in a fight: the select again once the menu's closed)
+		fr->in_use = [&, pl] { return prac.phase == practice_state::FIGHT && booted_random[pl] == "*" ? m.random_fighter_name(pl) : std::string(); };
+	}
+	practice_rows[1]->normal_rows = [&](std::vector<menu_item> &items) {
+		menu_item it{ tr::PR_CAST, tr::PR_FIGHTER_HELP,
+			[&] { return std::string(practice::FIGHTER_NAME[cfg.practice_fighter]); },
+			[&](int d) { cfg.practice_fighter = wrap(cfg.practice_fighter + d, practice::N_FIGHTERS); cfg_dirty = true; if (prac.phase != practice_state::OFF) prac.redo = true; } };
+		it.sub = true;
+		items.push_back(it);
+	};
 	practice_page = [&] {
 		menu_page p{ tr::PR_PAGE, "", {} };
 		static const tr::text DUMMY[] = { tr::PR_D_STAND, tr::PR_D_CROUCH, tr::PR_D_GUARD, tr::PR_D_GUARD_LOW, tr::PR_D_GUARD_ALL, tr::PR_D_CPU, tr::PR_D_COUNTER, tr::PR_D_PLAYBACK };
@@ -4279,11 +4334,11 @@ int main(int argc, char **argv)
 		if (prac.phase == practice_state::OFF)
 			p.items.push_back({ tr::PR_START, tr::PR_START_HELP, {}, {}, [&] {
 				if (online_busy()) { menu.toast(tr::PR_NOT_ONLINE); return; }
-				reset_game();   // (closes the menu)
+				practice_reset();   // (closes the menu)
 				prac = practice_state();
 				prac.phase = practice_state::STARTING;
 				prac.dummy.kind = cfg.practice_dummy;
-				fprintf(stderr, "practice: on (dummy %d, fighter %d)\n", cfg.practice_dummy, cfg.practice_fighter);
+				fprintf(stderr, "practice: on (dummy %d, fighter %d, yours %s, the dummy's %s)\n", cfg.practice_dummy, cfg.practice_fighter, booted_random[0].empty() ? "normal" : booted_random[0].c_str(), booted_random[1].empty() ? "normal" : booted_random[1].c_str());
 			} });
 		p.items.push_back({ tr::PR_DUMMY, tr::PR_DUMMY_HELP,
 			[&] { return std::string(DUMMY[cfg.practice_dummy]); },
@@ -4315,9 +4370,7 @@ int main(int argc, char **argv)
 		p.items.push_back({ tr::PR_HITBOXES, tr::PR_HITBOXES_HELP,
 			[&] { return on_off(cfg.practice_hitboxes); },
 			[&](int) { cfg.practice_hitboxes = !cfg.practice_hitboxes; cfg_dirty = true; } });
-		p.items.push_back({ tr::PR_FIGHTER, tr::PR_FIGHTER_HELP,
-			[&] { return std::string(practice::FIGHTER_NAME[cfg.practice_fighter]); },
-			[&](int d) { cfg.practice_fighter = wrap(cfg.practice_fighter + d, practice::N_FIGHTERS); cfg_dirty = true; if (prac.phase != practice_state::OFF) prac.redo = true; } });
+		for (int pl = 0; pl < 2; pl++) add_fighter_rows(p.items, practice_rows[pl]);
 		p.items.push_back({ tr::PR_STAGE, tr::PR_STAGE_HELP,
 			[&] { return cfg.practice_stage ? tr::fill(tr::PR_STAGE_OF, { { "fighter", practice::STAGE_FIGHTER[cfg.practice_stage - 1] } }) : std::string(tr::FIGHTER_RANDOM); },
 			[&](int d) { cfg.practice_stage = wrap(cfg.practice_stage + d, 12); cfg_dirty = true; if (prac.phase != practice_state::OFF) prac.redo = true; } });
@@ -4343,6 +4396,12 @@ int main(int argc, char **argv)
 		int d = 2, f = 0;
 		sscanf(tp, "%d,%d", &d, &f);
 		cfg.practice_dummy = std::clamp(d, 0, practice::N_DUMMY - 1); cfg.practice_fighter = std::clamp(f, 0, practice::N_FIGHTERS - 1);
+		if (const char *ts = getenv("VF2_TEST_PRACTICE_SEEDS")) {   // (tests: Practice's Your fighter and Dummy's fighter, "p1,p2": - Normal, * Random, a seed)
+			char a[16] = {}, b[16] = {};
+			sscanf(ts, "%15[^,],%15s", a, b);
+			cfg.practice_random[0] = strcmp(a, "-") ? a : ""; cfg.practice_random[1] = strcmp(b, "-") ? b : "";
+			practice_reset();
+		}
 		prac.phase = practice_state::STARTING; prac.dummy.kind = cfg.practice_dummy;
 	}
 	int online_at = 5;   // (the main page's Online row, as main_page last made it: where a match's end opens the Online page)
@@ -5372,7 +5431,7 @@ int main(int argc, char **argv)
 			else if (prac.redo || prac.redo_cpu) {
 				const auto rec = prac.dummy.rec;
 				if (prac.recording && !rec.empty()) cfg.practice_dummy = practice::PLAYBACK;   // (a recording cut off: played back, as one stopped)
-				reset_game();
+				practice_reset();
 				prac = practice_state();
 				prac.phase = practice_state::STARTING;
 				prac.dummy.kind = cfg.practice_dummy;
@@ -5680,7 +5739,7 @@ int main(int argc, char **argv)
 					{ ram[0x64] = u8(cfg.practice_stage == 11 ? 11 : cfg.practice_stage - 1); if (!cpu) ram[0x5b] = ram[0x64]; }   // (CPU: 0x5b is the 1P run's count, its next opponent's: left as it is)
 				// (CPU, or Dural (not on the select): the Dummy's fighter: its number in player 2's block (+1b0, +1b1 without the
 				// costume) at the VS screen, as the match loads it from there; the other costume if player 1 has it)
-				if ((cpu || practice::FIGHTER_ID[cfg.practice_fighter] == practice::DURAL) && (mode == 8 || (mode == 9 && ram[0x31] == 0 && prac.phase != practice_state::FIGHT))) {
+				if ((cpu || practice::FIGHTER_ID[cfg.practice_fighter] == practice::DURAL) && booted_random[1].empty() && (mode == 8 || (mode == 9 && ram[0x31] == 0 && prac.phase != practice_state::FIGHT))) {
 					u32 b1 = 0, b2 = 0; memcpy(&b1, &ram[0x804], 4); memcpy(&b2, &ram[0x808], 4);
 					if (b1 >= 0x500000 && b2 >= 0x500000 && b1 - 0x500000 + 0x200 < ram.size() && b2 - 0x500000 + 0x200 < ram.size()) {
 						const int id = practice::FIGHTER_ID[cfg.practice_fighter];
@@ -5697,7 +5756,7 @@ int main(int argc, char **argv)
 					int col = -1;
 					if (!m.select_cursor(1, col)) {
 						if (!prac.picked && since % 40 < 4) { if (!m.free_play() && since % 80 < 4) press(m.m_in0, 0x02); else press(m.m_in0, 0x20); }
-					} else {
+					} else if (booted_random[1].empty()) {   // (Dummy's fighter Random or a Seed: the random fighters' own pick, select_inputs)
 						int want = -1;
 						for (int k = 0; k < 10; k++) if (m.select_slot_fighter(k) == practice::FIGHTER_ID[cfg.practice_fighter]) { want = k; break; }
 						const int c = since % 12;
@@ -5790,6 +5849,15 @@ int main(int argc, char **argv)
 					}
 				}
 				m.set_practice_hud(prac.phase == practice_state::FIGHT);
+				if (prac.phase == practice_state::FIGHT && prac.frame - prac.phase_at == 60)
+					fprintf(stderr, "practice: the fighters' seeds: player 1 %s, the dummy %s\n", m.random_fighter_name(0).empty() ? "-" : m.random_fighter_name(0).c_str(), m.random_fighter_name(1).empty() ? "-" : m.random_fighter_name(1).c_str());
+				if (prac.phase == practice_state::FIGHT && mode == 9 && prac.frame % 30 == 0)   // (Random's fighter's seed kept as the last: Seed offers it)
+					for (int p = 0; p < 2; p++)
+						if (booted_random[p] == "*")
+							if (const std::string n = m.random_fighter_name(p); !n.empty() && n != cfg.practice_named[p]) {
+								cfg.practice_named[p] = n; cfg_dirty = true;
+								fprintf(stderr, "practice: %s's fighter, Random, is seed %s\n", p ? "the dummy" : "player 1", n.c_str());
+							}
 				if (cfg.practice_ring == 2 && prac.phase == practice_state::FIGHT && mode == 9) memset(&ram[0xa024], 0, 4);   // (Huge, the plain floor: Shun's raft (0xa024, the rocking's count, only moved on his stage) held level)
 				m.set_test_chamber(cfg.practice_ring == 2);   // (the stages as they are, the ring's edge seen; Huge, wider than the scenery: the sky over a plain floor)
 				// (the energy bars show the damage: a fighter's refilled once not hit for SHOW frames, or at once when low,

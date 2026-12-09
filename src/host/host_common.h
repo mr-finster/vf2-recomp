@@ -336,6 +336,8 @@ struct settings
 	bool practice_damage = true;    // Practice: each hit's damage shown
 	bool practice_counter_hit = false;   // Practice: every hit on the dummy a counter hit (a combo's first, the dummy free: the game's own, as in a standing K's startup: strikes x1.5 and a major counter's float, throws x1.25)
 	bool practice_hitboxes = false; // Practice: the fighters' collision spheres drawn over the fight (the attack's red while it can hit), by the host
+	std::string practice_random[2]; // Practice: your fighter and the dummy's as Cheats' (random_player's forms: "" Normal, "*" Random, a seed), applied as Practice starts
+	std::string practice_named[2];  // (Practice: each one's last seed, typed or seen: Left / Right come back to it)
 	int practice_stage = 0;         // Practice: the stage, 0 the game's pick, 1-10 stages 0-9, 11 Dural's (work RAM 0x64: 11; whose: practice::STAGE_FIGHTER)
 	bool debug_mode = false;        // Arcade settings: Debug mode, the arcade's own (model2a::set_debug_mode), offline only
 	int customize_stage = 0;        // Game > Customize: the stage behind the fighter (the game's count, 0-9, 10 Dural's)
@@ -538,6 +540,17 @@ struct settings
 		flag("practice_counter_hit", practice_counter_hit);
 		flag("practice_hitboxes", practice_hitboxes);
 		num("practice_stage", practice_stage, 0, 11);
+		for (int p = 0; p < 2; p++) {   // (a seed's letters only, 12 at most, as typed; anything else Normal. One no fighter has: Random at Practice's start)
+			auto seed_form = [&](std::string v, bool star) {
+				v = trimmed(v);
+				if (v == "normal" || v.empty() || v.size() > 12) return std::string();
+				if (v == "*") return star ? v : std::string();
+				for (char &ch : v) { if (!isalpha(uint8_t(ch))) return std::string(); ch = char(toupper(uint8_t(ch))); }
+				return v;
+			};
+			if (auto it = kv.find(p ? "practice_dummy_fighter" : "practice_your_fighter"); it != kv.end()) practice_random[p] = seed_form(it->second, true);
+			if (auto it = kv.find(p ? "practice_dummy_seed" : "practice_your_seed"); it != kv.end()) practice_named[p] = seed_form(it->second, false);
+		}
 		flag("debug_mode", debug_mode);
 		num("customize_stage", customize_stage, 0, vf2net::STAGES);
 		num("stage_select", stage, -1, vf2net::STAGES);
@@ -654,6 +667,10 @@ struct settings
 		if (jacky_bird) fprintf(f, "jacky_bird = %d\n", jacky_bird);
 		if (kage_mask) fprintf(f, "kage_mask = 1\n");
 		fprintf(f, "practice_dummy = %d\npractice_fighter = %d\npractice_inputs = %d\npractice_damage = %d\npractice_stage = %d\npractice_counter = %d\npractice_ring = %d\npractice_counter_hit = %d\npractice_hitboxes = %d\n", practice_dummy == 7 ? 2 : practice_dummy, practice_fighter, practice_inputs, int(practice_damage), practice_stage, practice_counter, practice_ring, int(practice_counter_hit), int(practice_hitboxes));
+		for (int p = 0; p < 2; p++) {
+			if (!practice_random[p].empty()) fprintf(f, "practice_%s_fighter = %s\n", p ? "dummy" : "your", practice_random[p].c_str());
+			if (!practice_named[p].empty()) fprintf(f, "practice_%s_seed = %s\n", p ? "dummy" : "your", practice_named[p].c_str());
+		}
 		if (debug_mode) fprintf(f, "debug_mode = 1\n");
 		if (customize_stage) fprintf(f, "customize_stage = %d\n", customize_stage);
 		if (stage >= 0) fprintf(f, "stage_select = %d\n", stage);
