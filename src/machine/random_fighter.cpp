@@ -324,6 +324,7 @@ public:
 	int mode[2] = { 0, 0 };         // (each player's: 0 the select as ever, 1 random, 2 a seed's)
 	u32 seed[2] = { 0, 0 };
 	bool cpu = false;
+	bool cpu_side[2] = { false, false };   // (set_random_cpu_side: that side's computer on its player's mode; not saved)
 	std::map<u32, u8> undo;         // (each byte changed, by its address as the i960 sees it: as it was)
 	std::map<std::string, u32> names;
 	std::string name_of[N_RECORDS];  // (each fighter number's random fighter, "" none)
@@ -474,6 +475,7 @@ public:
 	void base_layer();
 	void off();
 	void frame();
+	void computer_opponents();   // (frame's: Random opponents', Practice's CPU dummy's)
 	void code_changed();   // (the program's patched instructions: made again)
 	u32 colour_rng = 0;    // (the colours' draw: the clock's, new each game; not the seed's)
 	// Online (set_random_seed): Random's draws and the colours from the match's seed, never the clock; and each
@@ -567,6 +569,7 @@ void random_fighters::forget()
 	mode[0] = mode[1] = 0;
 	seed[0] = seed[1] = 0;
 	cpu = false;
+	cpu_side[0] = cpu_side[1] = false;
 	for (auto &pl : looks) for (auto &l : pl) l = fighter_look::Look{};
 	custom_on[0] = custom_on[1] = false;
 	names.clear();
@@ -1971,38 +1974,7 @@ void random_fighters::frame()
 	// at the VS screen (8) the select's just over, else the last fight's
 	if (game == 7) from_select = true;
 	if (game == 9) { from_select = false; for (int pl = 0; pl < 2; pl++) fighting[pl] = ram[0x4c] == 2 || ram[0x4c] == (pl ? 1 : 0); }
-	const bool match = game >= 7 && game <= 9;
-	for (int pl = 0; pl < 2; pl++) {
-		const bool human = match && (game == 8 && from_select ? at_select[pl] : game == 7 ? at_select[pl] : fighting[pl]);
-		const int bl = block(pl);
-		// Random opponents: the computer's fighter made random on its own number at the VS screen (8), or on a match's
-		// first frame (round state 31 0: the next opponent of a 1P run, its number just set), as its match is about to
-		// load it (the next frame), never once it has (half one and half the other); not one a player has, nor the
-		// number of a fighter a player is (a mirror match's other costume: the tables by fighter are both costumes')
-		if (!cpu || human || bl < 0) {
-			if (cpu_made[pl] >= 0 && (!match || human)) { own(cpu_made[pl]); cpu_made[pl] = -1; }
-			continue;
-		}
-		if (game != 8 && !(game == 9 && ram[0x31] == 0)) continue;
-		const int f = ram[bl + 0x1b0];
-		if (f >= N_RECORDS || f == cpu_made[pl]) continue;
-		if (cpu_made[pl] >= 0) { own(cpu_made[pl]); cpu_made[pl] = -1; }
-		const int other = bl >= 0 && block(pl ^ 1) >= 0 ? ram[block(pl ^ 1) + 0x1b1] : -1;
-		if (f % 13 >= 11 || f % 13 == other % 13) continue;
-		if (const char *t = getenv("VF2_CPU_ROWS")) {   // TESTONLY: the computer's fighter its own, its moves by rows (P,K,L,T,S,J,G,D: fighter numbers, -1 own)
-			fighter_look::Look l;
-			int x[fighter_look::ROWS];
-			if (sscanf(t, "%d,%d,%d,%d,%d,%d,%d,%d", &x[0], &x[1], &x[2], &x[3], &x[4], &x[5], &x[6], &x[7]) == fighter_look::ROWS) {
-				for (int i = 0; i < fighter_look::ROWS; i++) l.row[i] = int8_t(x[i]);
-				l.moves = fighter_look::MOVES_ROWS;
-				build(f, resolve(l, f % 13, f >= 13), pl);
-				cpu_made[pl] = f;
-				continue;
-			}
-		}
-		build(f, make_plan(random_named()), pl);
-		cpu_made[pl] = f;
-	}
+	computer_opponents();
 	// (a side's random fighter's parts' texture headers moved while it's the fighter on that side: off at a select's
 	// portrait, or another fighter's)
 	bool on_side[2] = { false, false };
@@ -2028,6 +2000,50 @@ void random_fighters::frame()
 	std::lock_guard<std::mutex> lk(m.m_hud_mx);
 	m.m_random_hud[0] = hud[0];
 	m.m_random_hud[1] = hud[1];
+}
+
+// Random opponents' (and Practice's CPU dummy on Random or a Seed): each computer opponent made random, frame's; also
+// model2a::make_random_cpu_now's, at once (the fighter number just put in its block, before the next frame loads it)
+void random_fighters::computer_opponents()
+{
+	auto &ram = m.m_workram;
+	auto rd_ram = [&](u32 o) { u32 v; memcpy(&v, &ram[o], 4); return v; };
+	auto block = [&](int pl) -> int { const u32 b = rd_ram(0x804 + 4 * u32(pl)); return b >= 0x500000 && b - 0x500000 + 0x800 < ram.size() ? int(b - 0x500000) : -1; };
+	const u8 game = ram[0x2b];
+	const bool match = game >= 7 && game <= 9;
+	for (int pl = 0; pl < 2; pl++) {
+		const bool human = match && (game == 8 && from_select ? at_select[pl] : game == 7 ? at_select[pl] : fighting[pl]);
+		const int bl = block(pl);
+		// Random opponents: the computer's fighter made random on its own number at the VS screen (8), or on a match's
+		// first frame (round state 31 0: the next opponent of a 1P run, its number just set), as its match is about to
+		// load it (the next frame), never once it has (half one and half the other); not one a player has, nor the
+		// number of a fighter a player is (a mirror match's other costume: the tables by fighter are both costumes')
+		// (and Practice's CPU dummy on Random or a Seed, set_random_cpu_side: its player's setting, not any of the book's)
+		const bool seeded_cpu = cpu_side[pl] && mode[pl];
+		if (!(cpu || seeded_cpu) || human || bl < 0) {
+			if (cpu_made[pl] >= 0 && (!match || human)) { own(cpu_made[pl]); cpu_made[pl] = -1; }
+			continue;
+		}
+		if (game != 8 && !(game == 9 && ram[0x31] == 0)) continue;
+		const int f = ram[bl + 0x1b0];
+		if (f >= N_RECORDS || f == cpu_made[pl]) continue;
+		if (cpu_made[pl] >= 0) { own(cpu_made[pl]); cpu_made[pl] = -1; }
+		const int other = bl >= 0 && block(pl ^ 1) >= 0 ? ram[block(pl ^ 1) + 0x1b1] : -1;
+		if (f % 13 >= 11 || f % 13 == other % 13) continue;
+		if (const char *t = getenv("VF2_CPU_ROWS")) {   // TESTONLY: the computer's fighter its own, its moves by rows (P,K,L,T,S,J,G,D: fighter numbers, -1 own)
+			fighter_look::Look l;
+			int x[fighter_look::ROWS];
+			if (sscanf(t, "%d,%d,%d,%d,%d,%d,%d,%d", &x[0], &x[1], &x[2], &x[3], &x[4], &x[5], &x[6], &x[7]) == fighter_look::ROWS) {
+				for (int i = 0; i < fighter_look::ROWS; i++) l.row[i] = int8_t(x[i]);
+				l.moves = fighter_look::MOVES_ROWS;
+				build(f, resolve(l, f % 13, f >= 13), pl);
+				cpu_made[pl] = f;
+				continue;
+			}
+		}
+		build(f, make_plan(seeded_cpu ? seed_for(pl) : random_named()), pl);
+		cpu_made[pl] = f;
+	}
 }
 
 // Game > Customize, after each frame for a player on Normal: as a select they were at ends, the look they wear for the
@@ -2393,6 +2409,17 @@ bool model2a::set_random_player(int pl, const std::string &setting)
 }
 
 void model2a::set_random_opponents(bool on) { randoms().cpu = on; }
+
+void model2a::set_random_cpu_side(int pl, bool on)
+{
+	if (pl < 0 || pl > 1 || (!on && (!m_random || !m_random->cpu_side[pl]))) return;   // (nothing made for it while it's off)
+	randoms().cpu_side[pl] = on;
+}
+
+void model2a::make_random_cpu_now()
+{
+	if (m_random && m_random->on) m_random->computer_opponents();
+}
 
 void model2a::set_custom_looks(int pl, const fighter_look::Look *by_number, int n)
 {

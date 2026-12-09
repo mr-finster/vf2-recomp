@@ -3523,7 +3523,7 @@ int main(int argc, char **argv)
 		}
 	};
 	auto open_customise = [&] {
-		start_preview();
+		if (!online_busy()) start_preview();   // (never while online: its board would be let go again at once)
 		cu.stage = cfg.customize_stage;
 		preview_said = -1;
 		menu.push(customise::page(cu));
@@ -5352,7 +5352,12 @@ int main(int argc, char **argv)
 			fprintf(stderr, "looks: %s without a restart, at the attract (game frame %llu)\n", m.random_fighters_on() ? "put on" : "taken off", (unsigned long long)game_frame);
 		}
 		if (preview && SDL_GetTicks() - preview_drawn > 500) preview->hold(true);   // (Customize's screen not shown: its board stops)
-		if (preview && (online.phase() != Online::Phase::off || g_match_board)) preview.reset();   // (online: its board let go)
+		if (preview && (online.phase() != Online::Phase::off || g_match_board)) {   // (online: its board let go, and its last picture)
+			preview.reset();
+			if (preview_tex) SDL_DestroyTexture(preview_tex);
+			preview_tex = nullptr;
+			preview_seq = 0;
+		}
 		// testing (Game > Customize's pictures): VF2_TEST_CUSTOMIZE="pass[:fighter:category:tab[:costume]]" opens the menu at
 		// Game > Customize at that pass (the fighter, the category and its tab shown: customise::test_show); VF2_TEST_KEYS=
 		// "key@pass,key@pass-pass2" presses a key there (held to pass2: J, L... the camera's), names as VF2_MENU_KEYS',
@@ -5720,6 +5725,7 @@ int main(int argc, char **argv)
 			m.set_side_watch(prac.phase == practice_state::FIGHT);   // (Practice: the fighters' sides on screen, the picture's)
 			m.set_hitbox_watch(prac.phase == practice_state::FIGHT && cfg.practice_hitboxes);   // (Practice's hitboxes: the picture's, never online)
 			bool counter_hit = false;   // (Practice's Counter hit set for this frame: else the program as it is)
+			if (prac.phase == practice_state::OFF) m.set_random_cpu_side(1, false);   // (Practice's CPU dummy's random fighter: off)
 			if (prac.phase != practice_state::OFF) {   // Practice: its way into the fight, the dummy, the damage read before the refill
 				prac.frame++;
 				const int mode = m.game_mode(), since = int(prac.frame - prac.phase_at);
@@ -5743,12 +5749,21 @@ int main(int argc, char **argv)
 					{ ram[0x64] = u8(cfg.practice_stage == 11 ? 11 : cfg.practice_stage - 1); if (!cpu) ram[0x5b] = ram[0x64]; }   // (CPU: 0x5b is the 1P run's count, its next opponent's: left as it is)
 				// (CPU, or Dural (not on the select): the Dummy's fighter: its number in player 2's block (+1b0, +1b1 without the
 				// costume) at the VS screen, as the match loads it from there; the other costume if player 1 has it)
-				if ((cpu || practice::FIGHTER_ID[cfg.practice_fighter] == practice::DURAL) && booted_random[1].empty() && (mode == 8 || (mode == 9 && ram[0x31] == 0 && prac.phase != practice_state::FIGHT))) {
+				// (the CPU on Random or a Seed: its random fighter made on that number (set_random_cpu_side, as Random opponents'),
+				// one that isn't player 1's fighter (both costumes share its tables) nor Dural; made at once (make_random_cpu_now),
+				// before the frame that loads it: the board's own look came on the VS screen's first frame, at the game's number)
+				const bool cpu_random = cpu && !booted_random[1].empty();
+				m.set_random_cpu_side(1, cpu_random);
+				if ((cpu || (practice::FIGHTER_ID[cfg.practice_fighter] == practice::DURAL && booted_random[1].empty())) && (mode == 8 || (mode == 9 && ram[0x31] == 0 && prac.phase != practice_state::FIGHT))) {
 					u32 b1 = 0, b2 = 0; memcpy(&b1, &ram[0x804], 4); memcpy(&b2, &ram[0x808], 4);
 					if (b1 >= 0x500000 && b2 >= 0x500000 && b1 - 0x500000 + 0x200 < ram.size() && b2 - 0x500000 + 0x200 < ram.size()) {
-						const int id = practice::FIGHTER_ID[cfg.practice_fighter];
+						int id = practice::FIGHTER_ID[cfg.practice_fighter];
+						const int theirs = ram[b1 - 0x500000 + 0x1b1] % 13;
+						if (cpu_random)
+							for (int k = 0; (id == practice::DURAL || id == theirs) && k < practice::N_FIGHTERS; k++) id = practice::FIGHTER_ID[k];
 						ram[b2 - 0x500000 + 0x1b1] = u8(id);
 						ram[b2 - 0x500000 + 0x1b0] = u8(ram[b1 - 0x500000 + 0x1b1] == id ? id + 13 : id);
+						if (cpu_random) m.make_random_cpu_now();
 					}
 				}
 				if (static const int tp1 = getenv("VF2_TEST_PRACTICE_P1") ? atoi(getenv("VF2_TEST_PRACTICE_P1")) : -1; tp1 >= 0 && prac.phase == practice_state::SELECT && mode == 7) {   // (tests: player 1 steered to that fighter (0-9, Practice's numbers))
@@ -5760,7 +5775,8 @@ int main(int argc, char **argv)
 					int col = -1;
 					if (!m.select_cursor(1, col)) {
 						if (!prac.picked && since % 40 < 4) { if (!m.free_play() && since % 80 < 4) press(m.m_in0, 0x02); else press(m.m_in0, 0x20); }
-					} else if (booted_random[1].empty()) {   // (Dummy's fighter Random or a Seed: the random fighters' own pick, select_inputs)
+					} else if (!booted_random[1].empty()) prac.picked = true;   // (Random or a Seed: in, the random fighters' own pick, select_inputs)
+					else {
 						int want = -1;
 						for (int k = 0; k < 10; k++) if (m.select_slot_fighter(k) == practice::FIGHTER_ID[cfg.practice_fighter]) { want = k; break; }
 						const int c = since % 12;

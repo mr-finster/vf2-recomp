@@ -453,6 +453,11 @@ public:
 	static constexpr uint32_t RANDOM_SEEDS = 32768;   // (the numeric seeds VF2's own names are made from)
 	bool set_random_player(int pl, const std::string &setting);
 	void set_random_opponents(bool on);
+	// Practice's CPU dummy on Random or a Seed: the computer on side pl takes that side's player's setting (Random: a new
+	// one each match; a Seed's), made on its own fighter number as Random opponents' are, the player not being in. Offline
+	// only: never in the save states, set each frame (false: as ever)
+	void set_random_cpu_side(int pl, bool on);
+	void make_random_cpu_now();   // (the computer's fighter number just put in its block: its random fighter made now, not a frame late)
 	// Game > Customize (fighter_look.h): a player's looks by fighter number (the cast's, fighter_look::VF2: by_number[0]
 	// Akira's ... [10] Lion's), each worn when they pick that fighter. One not as made is made on their carrier at the VS
 	// screen, as a random fighter (the same path, its bytes in the save states); as made, the fighter plays as ever. Any
