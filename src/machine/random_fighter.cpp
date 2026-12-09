@@ -1937,7 +1937,12 @@ void random_fighters::frame()
 			const u32 one = 1;
 			memcpy(&ram[0x50000], &one, 4);
 		}
-		if (game == 8 && from_select && at_select[pl]) { ram[bl + 0x1b0] = ram[bl + 0x1b1] = u8(carrier); texture_set_now(carrier, pl); }
+		// (offline, also on the select's last frame (its object's flags: bit 31 off, 3 still on), as a look's (custom_frame):
+		// on some stages (Kage's, Jacky's and Dural's count) the VS screen is run whole within a frame, 7 then 9, the fight's
+		// models loaded in it, and no frame's end sees 8: everyone at a select hidden (all of them random) fought as the
+		// fighter under their cursor. Online as the release (its states, across versions): the VS screen's alone)
+		if (!seeded && game == 7 && (flags & 8) && !(flags >> 31) && ram[bl + 0x1b0] != carrier) ram[bl + 0x1b0] = ram[bl + 0x1b1] = u8(carrier);
+		if ((game == 8 || (!seeded && game == 9 && ram[bl + 0x1b0] == carrier)) && from_select && at_select[pl]) { ram[bl + 0x1b0] = ram[bl + 0x1b1] = u8(carrier); texture_set_now(carrier, pl); }
 	}
 	if (game == 7) select_cover();
 	{   // (a random player's portrait hidden till it's the random fighter's own, in its textures and colours: while it
