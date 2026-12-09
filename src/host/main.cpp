@@ -3450,7 +3450,10 @@ int main(int argc, char **argv)
 			preview_shown = box.h / whole.h, preview_middle = (1 - ay) / 2;   // (Customize's views: the box's share of the picture, the fighter's middle in it)
 		}
 		int w = 0, h = 0;
-		if (preview->picture(preview_px, w, h, preview_seq)) {
+		bool fresh = preview->picture(preview_px, w, h, preview_seq);
+		if (!fresh && !preview_tex && preview_w > 0 && preview_px.size() == size_t(preview_w) * size_t(preview_h))
+			fresh = true, w = preview_w, h = preview_h;   // (its texture let go (a device reset, textures_lost): the last picture put in again)
+		if (fresh) {
 			if (!preview_tex || w != preview_w || h != preview_h) {
 				if (preview_tex) SDL_DestroyTexture(preview_tex);
 				preview_tex = SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
@@ -4993,6 +4996,7 @@ int main(int argc, char **argv)
 		if (device) {
 			crt_paint.lost();
 			for (auto &t : flag_tex) if (t) { SDL_DestroyTexture(t); t = nullptr; }   // (made again when next drawn)
+			if (preview_tex) { SDL_DestroyTexture(preview_tex); preview_tex = nullptr; }   // (Customize's preview: made again from its last picture when next drawn)
 		}
 		fprintf(stderr, "the renderer's %s reset: its textures made again\n", device ? "device" : "targets");
 		if (async_pending) {   // (its texture may be gone: nothing unlocked into it, the picture dropped)
@@ -5357,6 +5361,7 @@ int main(int argc, char **argv)
 			if (preview_tex) SDL_DestroyTexture(preview_tex);
 			preview_tex = nullptr;
 			preview_seq = 0;
+			preview_px.clear();   // (not put in again as textures_lost's would be: a new board's first picture its own)
 		}
 		// testing (Game > Customize's pictures): VF2_TEST_CUSTOMIZE="pass[:fighter:category:tab[:costume]]" opens the menu at
 		// Game > Customize at that pass (the fighter, the category and its tab shown: customise::test_show); VF2_TEST_KEYS=
