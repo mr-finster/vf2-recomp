@@ -5754,7 +5754,7 @@ int main(int argc, char **argv)
 				// before the frame that loads it: the board's own look came on the VS screen's first frame, at the game's number)
 				const bool cpu_random = cpu && !booted_random[1].empty();
 				m.set_random_cpu_side(1, cpu_random);
-				if ((cpu || (practice::FIGHTER_ID[cfg.practice_fighter] == practice::DURAL && booted_random[1].empty())) && (mode == 8 || (mode == 9 && ram[0x31] == 0 && prac.phase != practice_state::FIGHT))) {
+				if ((cpu || (practice::FIGHTER_ID[cfg.practice_fighter] == practice::DURAL && booted_random[1].empty())) && (mode == 8 || (mode == 7 && ram[0x2a] == 8) || (mode == 9 && ram[0x31] == 0 && prac.phase != practice_state::FIGHT))) {
 					u32 b1 = 0, b2 = 0; memcpy(&b1, &ram[0x804], 4); memcpy(&b2, &ram[0x808], 4);
 					if (b1 >= 0x500000 && b2 >= 0x500000 && b1 - 0x500000 + 0x200 < ram.size() && b2 - 0x500000 + 0x200 < ram.size()) {
 						int id = practice::FIGHTER_ID[cfg.practice_fighter];

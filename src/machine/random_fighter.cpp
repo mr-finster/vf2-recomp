@@ -475,7 +475,7 @@ public:
 	void base_layer();
 	void off();
 	void frame();
-	void computer_opponents();   // (frame's: Random opponents', Practice's CPU dummy's)
+	void computer_opponents(bool now = false);   // (frame's: Random opponents', Practice's CPU dummy's; now: make_random_cpu_now's)
 	void code_changed();   // (the program's patched instructions: made again)
 	u32 colour_rng = 0;    // (the colours' draw: the clock's, new each game; not the seed's)
 	// Online (set_random_seed): Random's draws and the colours from the match's seed, never the clock; and each
@@ -2004,7 +2004,7 @@ void random_fighters::frame()
 
 // Random opponents' (and Practice's CPU dummy on Random or a Seed): each computer opponent made random, frame's; also
 // model2a::make_random_cpu_now's, at once (the fighter number just put in its block, before the next frame loads it)
-void random_fighters::computer_opponents()
+void random_fighters::computer_opponents(bool now)
 {
 	auto &ram = m.m_workram;
 	auto rd_ram = [&](u32 o) { u32 v; memcpy(&v, &ram[o], 4); return v; };
@@ -2024,7 +2024,7 @@ void random_fighters::computer_opponents()
 			if (cpu_made[pl] >= 0 && (!match || human)) { own(cpu_made[pl]); cpu_made[pl] = -1; }
 			continue;
 		}
-		if (game != 8 && !(game == 9 && ram[0x31] == 0)) continue;
+		if (!now && game != 8 && !(game == 9 && ram[0x31] == 0)) continue;   // (now: wherever the host put the number, the select's end too)
 		const int f = ram[bl + 0x1b0];
 		if (f >= N_RECORDS || f == cpu_made[pl]) continue;
 		if (cpu_made[pl] >= 0) { own(cpu_made[pl]); cpu_made[pl] = -1; }
@@ -2418,7 +2418,7 @@ void model2a::set_random_cpu_side(int pl, bool on)
 
 void model2a::make_random_cpu_now()
 {
-	if (m_random && m_random->on) m_random->computer_opponents();
+	if (m_random && m_random->on) m_random->computer_opponents(true);
 }
 
 void model2a::set_custom_looks(int pl, const fighter_look::Look *by_number, int n)
