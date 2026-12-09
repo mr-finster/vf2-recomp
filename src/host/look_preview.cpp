@@ -257,6 +257,7 @@ look_preview::timing look_preview::show(int base, int costume, const fighter_loo
 	if (!m_board || m_before.empty() || base < 0 || base > 10) return t;
 	model2a &m = *m_board;
 	const auto t0 = clock_::now();
+	m_still = false;   // (the camera's place taken again from this look's READY)
 	if (!m_demo.empty()) { m.set_preview(1 - m_side, true); m_demo_saved = false; m_held[0] = m_held[1] = m_held[2] = 0; }   // (a demonstration on: again from this look's READY)
 	// (another fighter, costume or stance: from the select, worn as a match wears it; so too a look that wears the hidden
 	// opponent's parts: the drawing tells the sides apart by their fighters' models, and the opponent changed on READY's
@@ -299,6 +300,7 @@ void look_preview::demo(const std::string &script, bool opponent)
 		m_held[0] = m_held[1] = m_held[2] = 0;
 	}
 	m_demo.clear();
+	m_still = false;
 	m_demo_script = script;
 	m_demo_opponent = opponent;
 	m_demo_saved = false;
@@ -409,6 +411,7 @@ void look_preview::pilot()
 		const int me = m_side, him = 1 - m_side;
 		if (!st.side_ok[me]) return;
 		constexpr double LOOK_UP = 0.58, LOOK_AHEAD = 0.15, VF4_HALF = 0.41421356;   // (tan 22.5 degrees: VF4's half view)
+		constexpr double STILL_REACH = 0.3;   // (the fighter further than this from where the camera's kept: taken again)
 		auto dot = [](const double *a, const double *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
 		double f[3];
 		for (int r = 0; r < 3; r++) f[r] = st.side_ok[him] ? st.side[him][r] - st.side[me][r] : st.s0[r];
@@ -422,13 +425,30 @@ void look_preview::pilot()
 		// fighter, or at both when the other's drawn; pulled back to keep what they've reached so far, a throw's from the
 		// fighter's left and a little above)
 		const bool demo_on = !m_demo.empty() && m_demo_saved, both = demo_on && m_demo_opponent && st.side_ok[him];
+		// (the showroom: the fighter's place, their lowest model and the way they face as their stance first showed, kept:
+		// their models' middles sway with the stance's breathing, and the camera went with them, the stage behind moving
+		// to and fro (the owner); VF4's looks at the fighter's own place, which stands still. Taken again if they move off it)
+		if (!demo_on) {
+			double off[3];
+			for (int r = 0; r < 3; r++) off[r] = st.side[me][r] - m_still_at[r];
+			const double ou = dot(off, st.u);
+			for (int r = 0; r < 3; r++) off[r] -= ou * st.u[r];
+			if (!m_still || dot(off, off) > STILL_REACH * STILL_REACH) {
+				memcpy(m_still_at, st.side[me], sizeof m_still_at); memcpy(m_still_f, f, sizeof f); memcpy(m_still_left, left, sizeof left);
+				m_still_low = st.low[me];
+				m_still = true;
+			}
+			memcpy(f, m_still_f, sizeof f); memcpy(left, m_still_left, sizeof left);
+		}
+		const double *mine = demo_on ? st.side[me] : m_still_at;
+		const double low = demo_on ? st.low[me] : m_still_low;
 		if (demo_on) {
 			if (!m_demo_frozen) { memcpy(m_demo_f, f, sizeof f); memcpy(m_demo_left_dir, left, sizeof left); m_demo_frozen = true; }
 			memcpy(f, m_demo_f, sizeof f); memcpy(left, m_demo_left_dir, sizeof left);
 		}
 		const double half = st.focal[1] > 0 ? 192.0 / st.focal[1] : VF4_HALF;   // (the view's half height at a distance of 1)
 		double centre[3];
-		for (int r = 0; r < 3; r++) centre[r] = both ? (st.side[me][r] + st.side[him][r]) / 2 : st.side[me][r];
+		for (int r = 0; r < 3; r++) centre[r] = both ? (mine[r] + st.side[him][r]) / 2 : mine[r];
 		if (demo_on) {   // (how far from the middle they've been: a kick's foot, a dash's travel, both of a throw)
 			for (int pl : { me, him }) {
 				if (!st.side_ok[pl] || (pl == him && !both)) continue;
@@ -445,7 +465,7 @@ void look_preview::pilot()
 		double dir[3], at[3], look[3];
 		for (int r = 0; r < 3; r++) {
 			dir[r] = std::cos(a) * left[r] + std::sin(a) * f[r] + (both ? 0.21 * st.u[r] : 0);
-			at[r] = centre[r] + (st.low[me] + LOOK_UP + double(m_height) - base) * st.u[r] + (both ? 0 : LOOK_AHEAD) * f[r];
+			at[r] = centre[r] + (low + LOOK_UP + double(m_height) - base) * st.u[r] + (both ? 0 : LOOK_AHEAD) * f[r];
 		}
 		{ const double dn = std::sqrt(dot(dir, dir)); for (double &x : dir) x /= dn; }
 		for (int r = 0; r < 3; r++) look[r] = -dir[r];

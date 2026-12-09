@@ -104,6 +104,9 @@ private:
 	size_t m_demo_at = 0;
 	int m_demo_left = 0, m_demo_tail = 0;
 	double m_demo_f[3] = {}, m_demo_left_dir[3] = {}, m_demo_reach = 0;
+	// (the showroom's camera: the fighter's place, lowest model, forward and left as their stance first showed, kept)
+	bool m_still = false;
+	double m_still_at[3] = {}, m_still_low = 0, m_still_f[3] = {}, m_still_left[3] = {};
 	void demo_begin();                            // (the look worn at READY: saved, the round let go)
 	void demo_frame();                            // (a frame of it: the step's buttons held)
 	void frame();                                 // (a frame with the buttons held)
