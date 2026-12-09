@@ -89,7 +89,7 @@ std::string fighter_extra(const std::string &random_player_setting, model2a &boa
 bool fighter_setting(const std::string &extra, model2a &board, std::string &setting);
 void set_players(model2a &board, const std::string fighters[2]);
 // A fighter as a word under a player's name (the VS reveal): "" Normal, "RANDOM", a named fighter's name, a look's
-// "LOOK: AKIRA" (Customize's)
+// "LOOK AKIRA" (Customize's)
 std::string fighter_words(const std::string &extra, model2a &board);
 
 // Game > Customize's looks online (VF1 Recomp's way, docs/netplay.md): one look a side, in a form of the extra its own,

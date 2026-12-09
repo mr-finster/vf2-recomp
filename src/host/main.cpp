@@ -283,8 +283,8 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #include <tuple>
 #include <vector>
 #include "host_common.h"   // (what VF2's host and Virtua Fighter Kids' share: settings.ini, the saves, sticks SDL doesn't know)
-#if !defined(__ANDROID__)
 #include "practice.h"      // (Main menu > Practice: the dummy, hit damage, the inputs' display)
+#if !defined(__ANDROID__)
 #include "kids.h"          // (Game > Version's other game: Virtua Fighter Kids, on the ST-V board; not on a phone)
 #define VF2_KIDS 1
 #endif
@@ -3280,8 +3280,8 @@ int main(int argc, char **argv)
 	struct zip_pick { std::atomic<bool> done{ false }; bool failed = false; std::vector<std::string> files; };
 	std::unique_ptr<zip_pick> add_pick;
 	std::string add_error;
-	std::function<bool()> online_busy = [] { return g_match_board; };   // (anything online on: no switch. Set once online play is made, below)
 #endif
+	std::function<bool()> online_busy = [] { return g_match_board; };   // (anything online on: no switch, no Practice. Set once online play is made, below)
 	// ---- Game > Customize: its screen (customise.cpp), the fighter drawn live by a hidden board of its own
 	// (customise_preview.h), the looks in looks.ini ----
 	customise::Host cu{ menu, look_book };
@@ -3496,6 +3496,7 @@ int main(int argc, char **argv)
 	};
 	auto game_page = [&] {
 		menu_page p{ tr::P_GAME, "", {} };
+		if (!online_busy()) start_preview();   // (Customize's fighter booted unseen, nearly ready when it's chosen)
 		p.items.push_back({ tr::G_LANGUAGE, tr::G_LANGUAGE_HELP,
 			[&] {
 				const tr::choice c = language_choice();
@@ -3940,9 +3941,7 @@ int main(int argc, char **argv)
 	online.set_room2_file(data + "/room2.txt");   // (a Rooms 2 room's membership: taken back after a crash, within 30 s)
 	if (const char *r = getenv("VF2_ROOM2_READY")) online.room2_test_ready = r;
 	if (const char *r = getenv("VF2_ROOM2_REGATHER_S")) online.room2_regather_ms = std::max(5.0, atof(r)) * 1000;
-#ifdef VF2_KIDS
 	online_busy = [&] { return online.phase() != Online::Phase::off || g_match_board; };
-#endif
 	std::vector<uint8_t> own_backup;
 	uint16_t own_eeprom[64] = {};
 	bool match_on = false, resimmed = false;
@@ -4346,9 +4345,7 @@ int main(int argc, char **argv)
 		p.items.push_back({ tr::P_DISPLAY, tr::M_DISPLAY_HELP, {}, {}, [&] { menu.push(display_page()); } });
 		p.items.push_back({ tr::P_SOUND, tr::M_SOUND_HELP, {}, {}, [&] { menu.push(sound_page()); } });
 		p.items.push_back({ tr::P_GAME, tr::M_GAME_HELP, {}, {}, [&] { menu.push(game_page()); } });
-		// (Customize a row of its own after Game, VF4 Recomp's; its fighter booted unseen while the menu's open, offline,
-		// so it's ready, or nearly, when it's chosen)
-		if (online.phase() == Online::Phase::off && !g_match_board) start_preview();
+		// (Customize a row of its own after Game, VF4 Recomp's; its fighter booted when it or the Game page opens, offline)
 		p.items.push_back({ tr::G_CUSTOMISE, tr::G_CUSTOMISE_HELP, {}, {}, [&] { open_customise(); } });
 		p.items.push_back({ tr::M_ARCADE, tr::M_ARCADE_HELP, {}, {}, [&] { menu.push(arcade_page()); } });   // (next to Game and Customize, as VF1's and VF3's)
 		p.items.push_back({ tr::P_PRACTICE, tr::M_PRACTICE_HELP, {}, {}, [&] { menu.push(practice_page()); } });
@@ -4571,10 +4568,11 @@ int main(int argc, char **argv)
 				// (with each one's fighter under the name: Random, a seed's, Cheats' random fighters)
 				// (RANDOM and a seed's number in the language on; a seed's own name as it is)
 				auto fighter_said = [&](int pl) -> std::string {
-					const std::string x0 = online.player_extra(pl);   // (Customize's: a look's "LOOK: AKIRA", or what it says after C=)
+					const std::string x0 = online.player_extra(pl);   // (Customize's: a look's "LOOK AKIRA", or what it says after C=)
 					const std::string x = x0.size() > 2 && x0[0] == 'C' && x0[1] == '=' ? x0.substr(2) : x0, w = vf2net::fighter_words(x, m);
 					if (x == "R") return tr::VS_FIGHTER_RANDOM;
 					if (w.rfind("SEED ", 0) == 0) return tr::fill(tr::VS_FIGHTER_SEED, { { "n", w.substr(5) } });
+					if (w.rfind("LOOK ", 0) == 0) return tr::fill(tr::VS_FIGHTER_LOOK, { { "fighter", w.substr(5) } });
 					return w;
 				};
 				const std::string ft[2] = { fighter_said(0), fighter_said(1) };
@@ -5270,6 +5268,7 @@ int main(int argc, char **argv)
 			fprintf(stderr, "looks: %s without a restart, at the attract (game frame %llu)\n", m.random_fighters_on() ? "put on" : "taken off", (unsigned long long)game_frame);
 		}
 		if (preview && SDL_GetTicks() - preview_drawn > 500) preview->hold(true);   // (Customize's screen not shown: its board stops)
+		if (preview && (online.phase() != Online::Phase::off || g_match_board)) preview.reset();   // (online: its board let go)
 		// testing (Game > Customize's pictures): VF2_TEST_CUSTOMIZE="pass[:fighter:category:tab[:costume]]" opens the menu at
 		// Game > Customize at that pass (the fighter, the category and its tab shown: customise::test_show); VF2_TEST_KEYS=
 		// "key@pass,key@pass-pass2" presses a key there (held to pass2: J, L... the camera's), names as VF2_MENU_KEYS',

@@ -225,7 +225,7 @@ std::string fighter_words(const std::string &x, model2a &b)
 		if (!looks::read_online_extra(x, f, l) || f < 0) return "";
 		std::string n = looks::GAME.cast[f].name;
 		for (char &c : n) c = char(toupper(uint8_t(c)));
-		return "LOOK: " + n;
+		return "LOOK " + n;
 	}
 	if (x == "R") return "RANDOM";
 	if (x.size() > 1 && x[0] == 'S') {
