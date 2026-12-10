@@ -864,7 +864,9 @@ void Online::feed_begin()
 	// both, as the host does; vf2net::watch_blob)
 	s.blob = adapter.looks_match ? vf2net::watch_blob_looks(session->blob(), adapter.extras[0], adapter.extras[1])
 	                             : vf2net::watch_blob(session->blob(), vf2net::release_form(session->opponent_extra()));   // (no look worn: a release's blob, its watchers' too)
-	s.meta.snap = adapter.snap_format() != 0;   // (a watcher come late asks for its snapshot)
+	// (a watcher come late asks for its snapshot; but not of a match with random fighters: a watcher can't load that
+	// one's (Adapter::load_snap) and catches up from the match's start)
+	s.meta.snap = adapter.snap_format() != 0 && !adapter.board_random();
 	adapter.sound_log = true;   // (the sound bytes of the frames before a snapshot go with it)
 	snapper.stop();
 	snap_logged = 0;
@@ -1357,7 +1359,7 @@ void Online::watch_poll()
 	}
 	switch (spec->state()) {
 	case Spectator::State::out_of_step:   // (once: from the match's start again, quietly; a second time, said)
-		if (spec->snapped_at()) snap_off = true;   // (from a snapshot: again from the match's start, without one)
+		snap_off = true;   // (again from the match's start, without a snapshot: one taken, or one it couldn't load)
 		if (watch_restarts++ == 0) { log_line("watching: " + spec->why + " From the start again"); stream_stop(); spec.reset(); watch_match = 0; return; }
 		watch_failed(tr::WATCH_OUT_OF_STEP); return;
 	case Spectator::State::failed: watch_failed(spec->why); return;

@@ -297,6 +297,7 @@ public:
 	// run had them, the last SOUND_TAIL), and where its bytes' messages stood, so a watcher loading it runs them through
 	// its sound board unheard as one catching up from the start would (the stage's song from its cue, UnheardQueue)
 	uint32_t snap_format() const override;
+	bool board_random() const { return board.random_fighters_on(); }   // (no snapshot loads then: load_snap)
 	void snap_extra(uint32_t frame, std::vector<uint8_t> &out) override;
 	// (a snapshot's state, any host's: refused unless the board would make it (model2a::state_sane, the reader's checks)
 	// and its frame is the snapshot's; refused, the board and this as they were)
