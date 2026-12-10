@@ -3368,6 +3368,9 @@ int main(int argc, char **argv)
 		{
 			for (auto it = going.begin(); it != going.end();)
 				if (it->done->load()) { it->t.join(); it = going.erase(it); } else ++it;
+			// (no more than two still going: a menu opened and closed again and again, each a board of its own, at most
+			// two at once, the oldest waited for)
+			if (going.size() >= 2) { going.front().t.join(); going.erase(going.begin()); }
 			auto done = std::make_shared<std::atomic<bool>>(false);
 			going.push_back({ std::thread([q = std::move(p), done]() mutable { q.reset(); done->store(true); }), done });
 		}
