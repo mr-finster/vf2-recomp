@@ -1153,6 +1153,9 @@ int main(int argc, char **argv)
 			for (looks::Slot &sl : pr.slots[size_t(fi)]) {
 				bool parts = false;
 				for (int8_t v : sl.look.part) parts |= v != fighter_look::OWN;
+				// (Lion, fighter 10: Customize shows player 1's profile his other record, costume 1, and lets its parts be
+				// chosen there; a look that fits either record kept, as the screen allows it, not stripped at each start)
+				if (parts && fi == 10 && !m.check_look(looks::normalise(sl.look), fi, 1).refused()) continue;
 				if (parts) looks_left_out += customise::drop_refused(sl.look, fi, 0, [&m](const looks::Look &l, int f, int c) { return m.check_look(l, f, c); });
 			}
 	if (looks_left_out && !look_book.save(looks_path)) fprintf(stderr, "Customize: couldn't save the looks to %s\n", looks_path.c_str());
