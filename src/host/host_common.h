@@ -978,7 +978,9 @@ static bool copy_whole(const std::filesystem::path &from, const std::filesystem:
 	{   // (nor the link the game was started with, here too: " "vfNrecomp:...", always the last, as Windows was told)
 		std::wstring scheme;
 		for (const char *c = links::SCHEME; *c; c++) scheme += wchar_t(*c);
-		size_t at = cmd.find(scheme + L":");
+		std::wstring low = cmd;   // (any case, as is_link takes it)
+		for (wchar_t &c : low) if (c >= L'A' && c <= L'Z') c = wchar_t(c - L'A' + L'a');
+		size_t at = low.find(scheme + L":");
 		if (at != std::wstring::npos) {
 			if (at > 0 && cmd[at - 1] == L'"') at--;
 			while (at > 0 && cmd[at - 1] == L' ') at--;
