@@ -5363,7 +5363,9 @@ int main(int argc, char **argv)
 			fprintf(stderr, "looks: %s without a restart, at the attract (game frame %llu)\n", m.random_fighters_on() ? "put on" : "taken off", (unsigned long long)game_frame);
 		}
 		if (preview && SDL_GetTicks() - preview_drawn > 500) preview->hold(true);   // (Customize's screen not shown: its board stops)
-		if (preview && (online.phase() != Online::Phase::off || g_match_board)) {   // (online: its board let go, and its last picture)
+		// (online: its board let go, and its last picture; and with the menu closed, play on: its memory back, the next
+		// menu booting it again, unseen)
+		if (preview && (online.phase() != Online::Phase::off || g_match_board || !menu.is_open())) {
 			preview.reset();
 			if (preview_tex) SDL_DestroyTexture(preview_tex);
 			preview_tex = nullptr;
