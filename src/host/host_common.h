@@ -11,6 +11,7 @@
 #include "crt_colours.h"
 #include "update_check.h"
 #include "menu.h"
+#include "links.h"         // (relaunch: a link not followed twice)
 #include "safe_file.h"
 #include "../machine/parallel.h"   // (parallel_rows: the screen filter's glass)
 #include <SDL3/SDL.h>
@@ -956,6 +957,7 @@ static bool copy_whole(const std::filesystem::path &from, const std::filesystem:
 	for (int i = 0; i < argc; i++) {
 		if (i > 0 && !strcmp(argv[i], "--game")) { i++; continue; }
 		if (i > 0 && !strncmp(argv[i], "--game=", 7)) continue;
+		if (i > 0 && links::is_link(argv[i])) break;   // (nor a link: followed already, and nothing after one read; VF4's)
 		kept.push_back(argv[i]);
 	}
 	argc = int(kept.size());
@@ -973,6 +975,16 @@ static bool copy_whole(const std::filesystem::path &from, const std::filesystem:
 	for (const wchar_t *g : { L" --game=vf2", L" --game=kids", L" --game vf2", L" --game kids" })
 		for (size_t at; (at = cmd.find(g)) != std::wstring::npos && (at + wcslen(g) == cmd.size() || cmd[at + wcslen(g)] == L' ');)
 			cmd.erase(at, wcslen(g));
+	{   // (nor the link the game was started with, here too: " "vfNrecomp:...", always the last, as Windows was told)
+		std::wstring scheme;
+		for (const char *c = links::SCHEME; *c; c++) scheme += wchar_t(*c);
+		size_t at = cmd.find(scheme + L":");
+		if (at != std::wstring::npos) {
+			if (at > 0 && cmd[at - 1] == L'"') at--;
+			while (at > 0 && cmd[at - 1] == L' ') at--;
+			cmd.erase(at);
+		}
+	}
 	// (the new one may take the foreground: Windows else leaves its window behind, unfocused, and SDL gives pads' input
 	// only to the focused window (vf2-recomp#47); it raises its window at its first picture)
 	AllowSetForegroundWindow(ASFW_ANY);
