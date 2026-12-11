@@ -219,6 +219,8 @@
 //                        (Kids' own test variables: src/host/kids.cpp)
 //   VF2_TEST_PREVIEW=1   with VF2_TEST_CUSTOMIZE: the preview's first picture (or "no preview") said, then the game
 //                        quits (tools/launchtest.sh: the preview starts however the player gave the ROM)
+//   VF2_TEST_PREVIEW_MS=n  Customize's preview: each picture's time taken as n ms, whatever it took (a fast or a slow
+//                        machine's: the scale its pictures are drawn at, preview_shape; said with VF2_TEST_LOG)
 #include "version.h"      // VF2_VERSION, VF2_DATE (made by the Makefile from git)
 #include "update_check.h"
 #include "../machine/model2a.h"
@@ -3384,17 +3386,75 @@ int main(int argc, char **argv)
 	float preview_shown = 1, preview_middle = 0.5f;   // (Customize's: the part of the picture the box shows, the fighter's middle in it)
 	// (the preview's picture drawn with the match's own render settings, as in use now: the render scale, antialiasing
 	// (drawn larger and averaged down), Low's edges, the background filter; VF2_PREVIEW_SCALE a scale of its own (tests))
+	// Its 3D is drawn on the CPU on its own thread, whatever the match's is on: at most about 8 million pixels (VF3
+	// Recomp's cap), the antialiasing lowered first, then the scale. Uncapped, a GPU player's 6x or 4x with 2x
+	// antialiasing had every core drawing 9-16 million pixels a frame for a picture a few times a second.
+	// And as many as the machine draws in a frame's time or so (VF3 Recomp's, 4eae9d6): the match's settings to begin
+	// with; a picture taking over 40 ms, a step down (the antialiasing first, then the scale, to 1x at the least; as far
+	// at once as its time says); under 22 ms, a step up again. Over or under for 0.7 s on end, and a step at most each
+	// 0.7 s; one that proved too slow isn't tried again for 30 s, then 60, to 10 minutes. It drew the match's settings
+	// whatever they took: 4x in a 2560 x 1600 window 120 to 170 ms a picture on two cores here (6 to 8 a second), now
+	// 1x in 18
+	struct {
+		int sc_m = 0, avg_m = 0, sc_top = 0, wide = 0;   // (the steps as made: the match's settings capped, the window's scale, the picture's width)
+		int level = 0;
+		double px = 0;                                   // (the pixels drawn at the step chosen by a picture's time: kept as near as may be when the steps change)
+		uint64_t at = 0, barred[16] = {}, bar_ms[16] = {};
+		uint64_t slow_from = 0, fast_from = 0;           // (since when its pictures have taken over 40 ms, under 22: 0 not so)
+	} pv_fit;
 	auto preview_shape = [&](float aspect) {
 		const int fixed = getenv("VF2_PREVIEW_SCALE") ? std::clamp(atoi(getenv("VF2_PREVIEW_SCALE")), 1, 6) : 0;
 		int avg = fixed ? 1 : aa_now(), sc = fixed ? fixed : std::max(1, m.render_scale() / avg);
-		// (the preview's 3D is drawn on the CPU on its own thread, whatever the match's is on: at most about 8 million pixels
-		// (VF3 Recomp's cap), the antialiasing lowered first, then the scale. Uncapped, a GPU player's 6x or 4x with 2x
-		// antialiasing had every core drawing 9-16 million pixels a frame for a picture a few times a second)
 		const double wide = std::max(double(model2a::WIDTH), double(aspect) * model2a::WIDTH * 0.75);   // (the board's width in arcade pixels: set_aspect's)
-		auto drawn = [&] { const double s = double(sc) * double(avg); return wide * s * model2a::HEIGHT * s; };
-		while (!fixed && avg > 1 && drawn() > 8e6) avg--;
-		while (!fixed && sc > 1 && drawn() > 8e6) sc--;
-		preview->shape(aspect, sc, avg, !fixed && m.edge_aa(), m.backdrop_filter());
+		auto drawn = [&](int sc, int avg) { const double s = double(sc) * double(avg); return wide * s * model2a::HEIGHT * s; };
+		while (!fixed && avg > 1 && drawn(sc, avg) > 8e6) avg--;
+		while (!fixed && sc > 1 && drawn(sc, avg) > 8e6) sc--;
+		if (fixed) { preview->shape(aspect, sc, avg, false, m.backdrop_filter()); return; }
+		int top = sc;
+		// (the steps, from 1x up: the scale to the match's, then its antialiasing)
+		const int n = std::min(16, sc + (avg - 1) + (top - sc));
+		auto step = [&](int i, int &s, int &a) {
+			if (i < sc) s = i + 1, a = 1;
+			else if (i < sc + avg - 1) s = sc, a = i - sc + 2;
+			else s = sc + (i - (sc + avg - 2)), a = avg;
+		};
+		auto px_at = [&](int i) { int s, a; step(i, s, a); return drawn(s, a); };
+		auto &f = pv_fit;
+		const uint64_t now = SDL_GetTicksNS();
+		if (f.sc_m != sc || f.avg_m != avg || f.sc_top != top || f.wide != int(wide)) {   // (other steps: the match's, or as many pixels as a picture's time chose)
+			f.sc_m = sc, f.avg_m = avg, f.sc_top = top, f.wide = int(wide);
+			f.level = sc + avg - 2;
+			if (f.px > 0) { f.level = 0; while (f.level + 1 < n && px_at(f.level + 1) <= f.px * 1.05) f.level++; }
+			std::fill(std::begin(f.barred), std::end(f.barred), 0);
+			std::fill(std::begin(f.bar_ms), std::end(f.bar_ms), 0);
+			f.at = now, f.slow_from = f.fast_from = 0;
+		}
+		f.level = std::clamp(f.level, 0, n - 1);
+		static const double test_ms = getenv("VF2_TEST_PREVIEW_MS") ? atof(getenv("VF2_TEST_PREVIEW_MS")) : 0;   // (tests: a picture's time taken as this)
+		const bool recording = rec.on || getenv("VF2_RECORD");   // (a recording's pictures wait for the preview's: the match's settings, whatever they take)
+		if (recording) f.level = std::max(f.level, sc + avg - 2);
+		else if (const double ms = preview->step_ms() > 0 && test_ms > 0 ? test_ms : preview->step_ms(); ms > 0 && now - f.at > 700000000ull) {
+			const int was = f.level;
+			// (so for 0.7 s on end: one slow picture, another program's moment, isn't the machine's speed)
+			if (ms > 40) { if (!f.slow_from) f.slow_from = now; } else f.slow_from = 0;
+			if (ms < 22) { if (!f.fast_from) f.fast_from = now; } else f.fast_from = 0;
+			const bool slow = f.slow_from && now - f.slow_from > 700000000ull, fast = f.fast_from && now - f.fast_from > 700000000ull;
+			if (slow && f.level > 0) {
+				f.bar_ms[was] = f.bar_ms[was] ? std::min<uint64_t>(f.bar_ms[was] * 2, 600000) : 30000;
+				f.barred[was] = now + f.bar_ms[was] * 1000000ull;
+				const double p = px_at(was);
+				do f.level--; while (f.level > 0 && ms * px_at(f.level) / p > 30);
+			} else if (fast && f.level + 1 < n && now >= f.barred[f.level + 1]) f.level++;
+			if (f.level != was) {
+				f.at = now, f.px = px_at(f.level), f.slow_from = f.fast_from = 0;
+				if (static const bool tl = getenv("VF2_TEST_LOG") != nullptr; tl) {
+					int s, a; step(f.level, s, a);
+					fprintf(stderr, "(test) preview: a picture took %.1f ms: step %d to %d of %d, %dx antialiasing %d\n", ms, was, f.level, n - 1, s, a);
+				}
+			}
+		}
+		step(f.level, sc, avg);
+		preview->shape(aspect, sc, avg, m.edge_aa(), m.backdrop_filter());
 	};
 	auto start_preview = [&] {
 		if (preview || getenv("VF2_TEST_NO_PREVIEW")) return;   // (tests: the screen without its picture)
@@ -3474,6 +3534,12 @@ int main(int argc, char **argv)
 		bool fresh = preview->picture(preview_px, w, h, preview_seq);
 		if (!fresh && !preview_tex && preview_w > 0 && preview_px.size() == size_t(preview_w) * size_t(preview_h))
 			fresh = true, w = preview_w, h = preview_h;   // (its texture let go (a device reset, textures_lost): the last picture put in again)
+		if (static const bool tl = getenv("VF2_TEST_LOG") != nullptr; tl && fresh) {   // (tests: its pictures a second)
+			static uint64_t t0 = SDL_GetTicksNS();
+			static int n = 0;
+			n++;
+			if (const uint64_t now = SDL_GetTicksNS(); now - t0 >= 2000000000ull) { fprintf(stderr, "(test) preview: %.1f pictures a second (%dx%d), %.1f ms each\n", n * 1e9 / double(now - t0), w, h, preview->step_ms()); t0 = now, n = 0; }
+		}
 		if (fresh) {
 			if (!preview_tex || w != preview_w || h != preview_h) {
 				if (preview_tex) SDL_DestroyTexture(preview_tex);

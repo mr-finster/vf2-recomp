@@ -40,6 +40,10 @@ public:
 	// scale in use, its antialiasing drawn `average` times larger each way and averaged down, Low's edges, the
 	// background filter), so the preview's picture is as sharp as a fight's on the same screen
 	void shape(float aspect, int scale, int average = 1, bool edge_aa = false, bool backdrop_filter = false);
+	// What a picture takes on its thread at the shape set, of late (ms: its board's frame and its drawing), 0 until
+	// several have been made at it: the host draws it smaller when that's well over a frame's time (main.cpp's
+	// preview_shape), larger again when it's under
+	double step_ms() const;
 	// The picture enlarged z times about a point of it (x, y: 0 its left / top, 1 its right / bottom), drawn so by the
 	// board at the render scale (model2a::set_view_zoom: sharp, not a picture enlarged); 1 none
 	void zoom(float z, float x, float y);

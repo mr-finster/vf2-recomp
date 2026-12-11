@@ -39,6 +39,8 @@ struct Preview::Impl
 	double change_ms = 0;
 	int change_frames = 0;
 	bool replayed = false;
+	double step_ms = 0;   // (a showroom picture's time at this shape, of late; step_n: how many it's from, the first left out)
+	int step_n = 0;
 };
 
 Preview::Preview() : d(std::make_unique<Impl>()) {}
@@ -98,6 +100,7 @@ void Preview::shape(float aspect, int scale, int average, bool edge_aa, bool bac
 	scale = std::clamp(scale, 1, 8), average = std::clamp(average, 1, 8 / scale);
 	if (aspect == d->aspect && scale == d->scale && average == d->average && edge_aa == d->edge_aa && backdrop_filter == d->backdrop_filter) return;
 	d->aspect = aspect, d->scale = scale, d->average = average, d->edge_aa = edge_aa, d->backdrop_filter = backdrop_filter, d->shape_new = true;
+	d->step_ms = 0, d->step_n = 0;
 }
 
 void Preview::zoom(float z, float x, float y)
@@ -140,6 +143,7 @@ void Preview::hold(bool on)
 	d->cv.notify_all();
 }
 
+double Preview::step_ms() const { std::lock_guard<std::mutex> lk(d->mx); return d->step_n > 8 ? d->step_ms : 0; }
 double Preview::last_change_ms() const { std::lock_guard<std::mutex> lk(d->mx); return d->change_ms; }
 int Preview::last_change_frames() const { std::lock_guard<std::mutex> lk(d->mx); return d->change_frames; }
 bool Preview::last_change_replayed() const { std::lock_guard<std::mutex> lk(d->mx); return d->replayed; }
@@ -204,6 +208,7 @@ void Preview::run()
 			zoom = d->zoom, zx = d->zx, zy = d->zy;
 			reshape = d->shape_new;
 			d->shape_new = false;
+			if (reshape) d->step_ms = 0, d->step_n = 0;   // (a picture's time: this shape's from here)
 			demo = d->demo, demo_opponent = d->demo_opponent;
 		}
 		if (reshape) {   // (the window's shape: the board's widescreen; the match's render settings)
@@ -261,12 +266,18 @@ void Preview::run()
 			if (next > now) std::this_thread::sleep_until(next);
 			else if (now - next > std::chrono::milliseconds(100)) next = now;
 		}
+		const auto ts = clock_::now();
 		if (average == 1) {   // (drawn straight into the picture handed over: no copy of it here)
 			const int w = pv->board().width() * pv->board().render_scale(), h = model2a::HEIGHT * pv->board().render_scale();
 			made.resize(size_t(w) * size_t(h));
 			pv->step(made.data(), size_t(w));
 			hand_over(w, h);
 		} else publish(pv->step());
+		{   // (what it took: the first at a shape left out, its pictures made anew)
+			const double took = std::chrono::duration<double, std::milli>(clock_::now() - ts).count();
+			std::lock_guard<std::mutex> lk(d->mx);
+			if (d->step_n++ > 0) d->step_ms = d->step_n == 2 ? took : d->step_ms * 0.8 + took * 0.2;
+		}
 	}
 }
 
