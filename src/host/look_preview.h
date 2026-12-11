@@ -110,6 +110,7 @@ private:
 	// (the showroom's camera: the fighter's place, lowest model, forward and left as their stance first showed, kept)
 	bool m_still = false;
 	double m_still_at[3] = {}, m_still_low = 0, m_still_f[3] = {}, m_still_left[3] = {};
+	double m_still_cam[3] = {}, m_still_sway[3] = {};   // (the game's camera's place the picture before, and how far it went then: pilot)
 	void demo_begin();                            // (the look worn at READY: saved, the round let go)
 	void demo_frame();                            // (a frame of it: the step's buttons held)
 	void frame();                                 // (a frame with the buttons held)

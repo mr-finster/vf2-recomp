@@ -441,6 +441,19 @@ void look_preview::pilot()
 		// their models' middles sway with the stance's breathing, and the camera went with them, the stage behind moving
 		// to and fro (the owner); VF4's looks at the fighter's own place, which stands still. Taken again if they move off it)
 		if (!demo_on) {
+			// (the raft, stage 2: the world the free camera stays put in is the stage's pieces that sat still, and there the
+			// raft's and the river's take turns at being the most, the river's a frame in four: on those the raft, the
+			// fighter and the game's camera all go 0.037 down the river in it, and the place kept was left behind: the
+			// raft and the fighter crossed the picture in steps, then back at once when taken again 0.3 away, every 40
+			// frames. A frame the game's camera goes so far in (never at READY but so: it holds still on the floor), the
+			// place goes with it, less the camera's own drift over the raft, a frame's as in the last frame it wasn't so)
+			constexpr double CARRIED = 0.01;
+			double went[3];
+			for (int r = 0; r < 3; r++) went[r] = st.gp[r] - m_still_cam[r];
+			if (!m_still) m_still_sway[0] = m_still_sway[1] = m_still_sway[2] = 0;
+			else if (dot(went, went) > CARRIED * CARRIED) for (int r = 0; r < 3; r++) m_still_at[r] += went[r] - m_still_sway[r];
+			else memcpy(m_still_sway, went, sizeof went);
+			memcpy(m_still_cam, st.gp, sizeof m_still_cam);
 			double off[3];
 			for (int r = 0; r < 3; r++) off[r] = st.side[me][r] - m_still_at[r];
 			const double ou = dot(off, st.u);
