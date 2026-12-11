@@ -168,11 +168,33 @@ static uint32_t spin_cost(const decoded &d)
 	}
 }
 
+// The game's wait for timer 2 (three copies, word for word the same: 4c9f4, 4cb7c, 4cd30):
+//   ldob 0x500000,r14 ; cmpobne 0,r14,out ; ldl 0xf00008,r14 ; lda 0xfffff,r14 ; and r15,r14,r15 ;
+//   cmpobe r15,r14,out ; cmpobg r15,r13,head
+// until the timer's count is down to r13 (set before: N x 25 ticks on from 0xfffff) or the frame's flag is set. On
+// stages 6 and 8 most of a frame's idle time is spent in it (about 19,000 timer reads a frame, against 2,000-8,000
+// on the others): never a plain spin (a device read, and lda, and), so it ran round by round. Its cycles a round
+// (execute_op's): 4 + 4 + 5 + 1 + 1 + 4 + 4
+static bool timer_spin(const program &p, uint32_t head, uint32_t br, uint32_t &cost)
+{
+	struct w { uint32_t at, op, disp; };
+	static const w code[] = { { 0x00, 0x80703000, 0x00500000 }, { 0x08, 0x3503a020, 0 }, { 0x0c, 0x98703000, 0x00f00008 },
+	                          { 0x14, 0x8c703000, 0x000fffff }, { 0x1c, 0x587b808f, 0 }, { 0x20, 0x327b8008, 0 }, { 0x24, 0x317b5fdc, 0 } };
+	if (br != head + 0x24) return false;
+	for (const w &x : code) {
+		auto it = p.insns.find(head + x.at);
+		if (it == p.insns.end() || it->second.op != x.op || (x.disp && it->second.disp != x.disp) || p.owner_of(head + x.at) != p.owner_of(br)) return false;
+	}
+	cost = 4 + 4 + 5 + 1 + 1 + 4 + 4;
+	return true;
+}
+
 static void find_spins(program &p)
 {
 	for (auto &[a, d] : p.insns) {
 		if (d.k != kind::branch || !d.has_target || d.target >= a || a - d.target > 64) continue;
 		if (!spin_cost(d)) continue;
+		if (uint32_t tc = 0; timer_spin(p, d.target, a, tc)) { p.spins[a] = { d.target, tc, { 0x500000 }, true }; continue; }
 		uint32_t cost = 0;
 		std::vector<uint32_t> loads;
 		bool ok = true;

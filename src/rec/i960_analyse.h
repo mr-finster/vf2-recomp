@@ -54,7 +54,10 @@ struct program
 	// start (the idle loop waiting for the frame's interrupt). Once round, the loop does the same
 	// thing every time while the memory it reads holds still, which it does for the whole of a
 	// slice when it's plain memory (nothing else runs then). branch -> (head, cycles a time round)
-	struct spin { uint32_t head, cost; std::vector<uint32_t> loads; };
+	// (timer: the game's wait for timer 2 to count down to r13 or the frame's flag (0x500000), its exact code, three
+	// copies: its rounds aren't the same, the timer's read moves on, so it's skipped as far as the timer allows:
+	// i960_native's h_spin_timer)
+	struct spin { uint32_t head, cost; std::vector<uint32_t> loads; bool timer = false; };
 	std::map<uint32_t, spin> spins;
 	int owner_of(uint32_t a) const { auto it = owner.find(a); return it == owner.end() ? -1 : it->second; }
 };

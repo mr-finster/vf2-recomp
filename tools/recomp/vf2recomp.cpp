@@ -128,7 +128,7 @@ static int emit_cpp(const program &p, const char *out)
 				on();
 				break;
 			case kind::branch:
-				if (auto sp = p.spins.find(a); sp != p.spins.end() && p.owner_of(d.target) == int(k)) {
+				if (auto sp = p.spins.find(a); sp != p.spins.end() && !sp->second.timer && p.owner_of(d.target) == int(k)) {   // (the timer's wait: round by round here)
 					// a spin loop: round again while the cycles last, all but the last time skipped
 					std::string plain = string_format(" && spun_%x", d.target);
 					for (uint32_t x : sp->second.loads) plain += string_format(" && SPIN_PLAIN(0x%x)", x);

@@ -82,6 +82,36 @@ void SLJIT_FUNC h_spin(C *c, sljit_u32 cost, sljit_uw loads)
 	ic -= (ic - 1) / int(cost) * int(cost);
 }
 
+// The timer's wait's skip (program::spin's timer: i960_analyse's timer_spin), at its branch back to the head (a round
+// all run since the code was entered): whole rounds skipped while the next ones would all go round again, worked out
+// by reading the timer as the round would (its read 13 cycles into it: ldob 4, cmpobne 4, ldl 5), the same reads the
+// round makes (ldl's two: on when the read says burst), then the last of them run. A round goes round again while the
+// frame's flag (0x500000, plain memory: still through the slice) is 0 and the count, and 0xfffff, is neither 0xfffff
+// (stopped) nor down to r13; the count only goes down, so the last round skipped is the one to check. The reads made
+// to check change only the timers' kept values, which the next round's read sets again (it reads before anything else
+// reads them, the flag 0 in it too)
+void SLJIT_FUNC h_spin_timer(C *c, sljit_u32 cost)
+{
+	int &ic = R::icount(*c);
+	if (ic <= int(cost)) return;
+	if (!R::rp(*c, 0x500000) || R::rd8(*c, 0x500000) != 0) return;
+	const int most = (ic - 1) / int(cost);   // (as h_spin's: at least a cycle left for the last)
+	const int at = ic;
+	const uint32_t r13 = R::regs(*c)[13];
+	auto goes_round = [&](int j) {   // (round j's from now, 0 the next)
+		ic = at - j * int(cost) - 13;
+		auto first = R::rd32f(*c, 0x00f00008);
+		const uint32_t v = (first.second & i960_cpu_device::BURST ? R::rd32f(*c, 0x00f0000c).first : R::rd32f(*c, 0x00f00008).first) & 0xfffff;
+		return v != 0xfffff && v > r13;
+	};
+	int lo = 0, hi = most;   // (the most rounds that all go round: rounds 0 .. k-1)
+	while (lo < hi) {
+		const int mid = (lo + hi + 1) / 2;
+		if (goes_round(mid - 1)) lo = mid; else hi = mid - 1;
+	}
+	ic = at - lo * int(cost);
+}
+
 struct gen
 {
 	sljit_compiler *C_ = nullptr;
@@ -442,8 +472,11 @@ struct gen
 				sljit_jump *fresh = sljit_emit_cmp(C_, SLJIT_EQUAL, SLJIT_MEM1(SLJIT_SP), spun.at(d.target), SLJIT_IMM, 0);
 				sljit_emit_op1(C_, SLJIT_MOV, SLJIT_R0, 0, SLJIT_S0, 0);
 				sljit_emit_op1(C_, SLJIT_MOV32, SLJIT_R1, 0, SLJIT_IMM, sp->second.cost);
-				sljit_emit_op1(C_, SLJIT_MOV, SLJIT_R2, 0, SLJIT_IMM, sljit_sw(&sp->second.loads));
-				sljit_emit_icall(C_, SLJIT_CALL, SLJIT_ARGS3V(P, 32, W), SLJIT_IMM, SLJIT_FUNC_ADDR(h_spin));
+				if (sp->second.timer) sljit_emit_icall(C_, SLJIT_CALL, SLJIT_ARGS2V(P, 32), SLJIT_IMM, SLJIT_FUNC_ADDR(h_spin_timer));
+				else {
+					sljit_emit_op1(C_, SLJIT_MOV, SLJIT_R2, 0, SLJIT_IMM, sljit_sw(&sp->second.loads));
+					sljit_emit_icall(C_, SLJIT_CALL, SLJIT_ARGS3V(P, 32, W), SLJIT_IMM, SLJIT_FUNC_ADDR(h_spin));
+				}
 				sljit_set_label(fresh, sljit_emit_label(C_));
 				go(d.target);
 				sljit_set_label(no, sljit_emit_label(C_));
