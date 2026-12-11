@@ -724,6 +724,12 @@ menu_page page(Host &h)
 	};
 	auto step_fighter = [&h, show](int d) {
 		at = wrap(at + d, FIGHTERS);
+		// (a slot's picker open: the new fighter's list, their own moves first, from its top; none for it: the slots)
+		if (picking >= 0) {
+			const auto pl = pick_list(picking, fighter(), playable());
+			pk_line = pk_top = 0;
+			if (pl.empty()) picking = -1; else pk_who = pl[0]->fighter;
+		}
 		show();
 		h.menu.refresh();
 	};
@@ -906,8 +912,9 @@ menu_page page(Host &h)
 		}
 		else if (act.rfind("slot:", 0) == 0 && picking >= 0) {   // (another slot's picker, as Esc then Enter on it)
 			const int s = std::clamp(atoi(act.c_str() + 5), 0, slot_count() - 1);
+			const auto list = pick_list(s, fighter(), playable());
+			if (list.empty()) return;   // (a slot no one has a move for: no picker, as Enter on it)
 			picking = sl_line = s;
-			const auto list = pick_list(picking, fighter(), playable());
 			const int at = std::max(0, pick_first(list, slot_owner(fighter(), s)));
 			pk_line = at;
 			if (!list.empty()) pk_who = list[size_t(at)]->fighter;
