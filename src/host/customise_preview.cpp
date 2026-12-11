@@ -208,6 +208,10 @@ void Preview::run()
 		}
 		if (reshape) {   // (the window's shape: the board's widescreen; the match's render settings)
 			pv->board().set_aspect(aspect);
+			// (the stage whole from every side: the game draws a stage's scenery by its own camera's heading, and the
+			// preview's looks from anywhere round the fighter. set_aspect leaves that on for a 4:3 picture: in a 4:3 window
+			// the default view had the floor and the far trees only, the towers behind the fighter gone)
+			pv->board().set_scenery_culling(2);
 			pv->board().set_render_scale(scale * avg);
 			pv->board().set_edge_aa(edge_aa);
 			pv->board().set_backdrop_filter(bd_filter);
