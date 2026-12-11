@@ -1116,7 +1116,7 @@ T(CU_SL_CANT, "no cabe en {slot}: VF2 deja cada técnica en su propia entrada ({
 T(CU_SL_NO_INPUT, "sin entrada: no cabe en ningún hueco")
 T(CU_SL_OFFLINE, "Las técnicas elegidas son solo sin conexión, por ahora")
 T(CU_HELP_SLOTS, "Tus técnicas, un hueco por entrada (todas las del elenco). A: elige su técnica de la lista de cualquier luchador.")
-T(CU_HELP_PICK, "Todas las técnicas de un luchador; resaltadas, las que caben en este hueco. Detente en una: la imagen la muestra. Izquierda y derecha: otro luchador.")
+T(CU_HELP_PICK, "Todas las técnicas que caben en este hueco, las de cada luchador bajo su nombre. Detente en una: la imagen la muestra. Izquierda y derecha: otro luchador.")
 T(CU_HELP_FILL, "Izquierda y derecha: cada hueco con las técnicas de un luchador. Tu aspecto no cambia.")
 T(CU_HINT_RANDOM_MOVES, "técnicas al azar")
 T(CU_HINT_OWN, "propias")

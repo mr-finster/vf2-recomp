@@ -1116,7 +1116,7 @@ T(CU_SL_CANT, "nie pasuje do {slot}: VF2 zostawia ruch na jego własnym wejściu
 T(CU_SL_NO_INPUT, "nie znaleziono wejścia: nie pasuje do żadnego miejsca")
 T(CU_SL_OFFLINE, "Wybrane ruchy na razie działają tylko offline")
 T(CU_HELP_SLOTS, "Twoje ruchy, jedno miejsce na wejście (wszystkie z obsady). A: wybierz ruch z listy dowolnego wojownika.")
-T(CU_HELP_PICK, "Wszystkie ruchy wojownika, pasujące do tego miejsca podświetlone. Zatrzymaj się na jednym: obraz go pokaże. W lewo i w prawo: inny wojownik.")
+T(CU_HELP_PICK, "Wszystkie ruchy pasujące do tego miejsca, każdego wojownika pod jego imieniem. Zatrzymaj się na jednym: obraz go pokaże. W lewo i w prawo: inny wojownik.")
 T(CU_HELP_FILL, "W lewo i w prawo: każde miejsce z ruchów jednego wojownika. Twój wygląd się nie zmienia.")
 T(CU_HINT_RANDOM_MOVES, "losowe ruchy")
 T(CU_HINT_OWN, "własne")

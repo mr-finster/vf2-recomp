@@ -1126,7 +1126,7 @@ T(CU_SL_CANT, "can't go in {slot}: VF2 keeps a move on its own input ({own})")
 T(CU_SL_NO_INPUT, "no input found: it can't go in a slot")
 T(CU_SL_OFFLINE, "Chosen moves are offline for now")   // online, a look plays without its chosen moves (said in the info bar)
 T(CU_HELP_SLOTS, "Your moveset, an input a slot (every one the cast has). A: choose its move from any fighter's list.")
-T(CU_HELP_PICK, "A fighter's every move, the ones that go in this slot lit. Rest on one: the picture shows it. Left and Right: another fighter.")
+T(CU_HELP_PICK, "Every move that goes in this slot, each fighter's under their name. Rest on one: the picture shows it. Left and Right: another fighter.")
 T(CU_HELP_FILL, "Left and Right: every slot from one fighter's moves. Your look stays as it is.")
 T(CU_HINT_RANDOM_MOVES, "random moves")   // key hints
 T(CU_HINT_OWN, "own")

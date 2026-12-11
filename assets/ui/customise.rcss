@@ -278,3 +278,8 @@
 .cu-mlwho .bigtri.click:hover { image-color: #ffffff; }
 .cu-mlchip.click:hover { border-color: #9aa4cf; }
 .cu-sline.click:hover { background-color: #ffffff14; }
+/* a slot's picker: every move that goes in it, a fighter's together, their name on their first line (theirs yellow
+   when not the look's own fighter) */
+.cu-pline .cu-mlkeys.cu-pwho { font-family: "Barlow Condensed"; font-size: 14dp; font-weight: 700; color: #b8c0e6; }
+.cu-pline .cu-mlkeys.cu-pwho.set { color: #f2d14b; }
+.cu-pline.first { margin-top: 6dp; }

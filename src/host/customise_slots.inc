@@ -58,14 +58,25 @@ int slot_owner(int f, int s)
 	const Look &l = cur_look();
 	return l.slot[s] != OWN ? l.slot[s] : mv_value(l, f, MV_MOVE + SLOT_DEFS[s].group);
 }
-// the slots' screen: the slot selected and the first shown; the picker (a slot open: its fighter's whole list beside it)
+// the slots' screen: the slot selected and the first shown; the picker (a slot open: one list beside the slots of every
+// move that goes in it, fighter by fighter, the look's own fighter first: a move stays on its own input, so only those.
+// A fighter's whole list, the rest dimmed and the fighters turned through to find one with a move for it, was fiddly).
+// pk_who: the fighter of the line at the cursor
 int sl_line = 0, sl_top = 0, picking = -1, pk_who = 0, pk_line = 0, pk_top = 0;
 constexpr int SLOT_LINES = 11, PICK_LINES = 9;
-std::vector<const row_move *> pick_list(int who)
+std::vector<const row_move *> pick_list(int s, int f, const std::vector<int> &cast)
 {
 	std::vector<const row_move *> v;
-	for (const row_move &m : ROW_MOVES) if (m.fighter == who) v.push_back(&m);
+	if (s < 0) return v;
+	for (const row_move *m : unit_of(f, s)) v.push_back(m);
+	for (int who : cast) if (who != f) for (const row_move *m : unit_of(who, s)) v.push_back(m);
 	return v;
+}
+// (a fighter's first line in it, -1 none)
+int pick_first(const std::vector<const row_move *> &l, int who)
+{
+	for (size_t i = 0; i < l.size(); i++) if (l[i]->fighter == who) return int(i);
+	return -1;
 }
 // "Fill from": a fighter's whole moveset (every row theirs: their slots and the moves no slot lists, strings' later hits,
 // motions), no slot of anyone else's; the look never touched. The base's own: all as made

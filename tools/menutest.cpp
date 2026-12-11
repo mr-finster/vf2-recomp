@@ -2202,8 +2202,11 @@ int main(int argc, char **argv)
 			gm.toast("");
 			key(SDL_SCANCODE_RETURN);
 			check(customise::test_picking() == fk, "A on ->K: its picker open");
-			for (int i = 0; i < 6; i++) key(SDL_SCANCODE_RIGHT);   // (Pai's list)
-			check(gm.boxes("cu-pline").size() >= 3 && gm.boxes("cu-mlchip").size() == 1 && gm.boxes("cu-sline").size() >= 8, "the picker: Pai's moves beside the slots, her chip");
+			// (the picker: only the moves that go in the slot, every fighter's, a fighter's under their name; Right to Pai's)
+			auto to_pai = [&] { for (int i = 0; i < 12 && customise::test_pick_who() != 6; i++) key(SDL_SCANCODE_RIGHT); };
+			to_pai();
+			check(customise::test_pick_who() == 6 && gm.boxes("cu-pline").size() >= 3 && gm.boxes("nofit").empty() && gm.boxes("cu-mlchip").empty() && gm.boxes("cu-sline").size() >= 8,
+			      "the picker: the moves that go in the slot beside the slots, none dimmed, Right to Pai's");
 			told.clear();
 			for (int k = 0; k < 20 && told.empty(); k++) { shot("", w, h); SDL_Delay(50); }
 			check(told.find("fK") != std::string::npos, ("resting on Pai's ->K: the picture told it (" + told + ")").c_str());
@@ -2213,15 +2216,12 @@ int main(int argc, char **argv)
 			for (const std::string &x : gm.clashes())
 				if (x.rfind("#.cu-swatch over", 0)) { check(false, ("customize_slots_picker.png: " + x).c_str()); n++; }
 			if (!n) printf("ok   customize_slots_picker.png: no words over others\n");
-			key(SDL_SCANCODE_DOWN);    // (Pai's ↓K: another input, dimmed: A puts nothing in)
-			key(SDL_SCANCODE_RETURN);
-			check(customise::test_picking() == fk && ak.slot[fk] == fighter_look::OWN, "A on a move of another input: nothing put in, the picker open");
-			key(SDL_SCANCODE_UP);
 			key(SDL_SCANCODE_RETURN);
 			check(customise::test_picking() == -1 && ak.slot[fk] == 6, "A on Pai's ->K: in the slot, the slots again");
 			for (int i = fk; i < rev; i++) key(SDL_SCANCODE_DOWN);
 			key(SDL_SCANCODE_RETURN);
-			check(customise::test_picking() == rev, "A on <-P vs a high punch (empty): its picker, Pai's");
+			to_pai();
+			check(customise::test_picking() == rev && customise::test_pick_who() == 6, "A on <-P vs a high punch (empty): its picker, Right to Pai's");
 			told.clear();
 			for (int k = 0; k < 20 && told.empty(); k++) { shot("", w, h); SDL_Delay(50); }
 			check(told.find("o:P:3") != std::string::npos && told_opp, ("resting on Pai's reversal: the opponent's jab set up (" + told + ")").c_str());
@@ -2310,20 +2310,10 @@ int main(int argc, char **argv)
 				check(s2 == before + 2, ("the pointer on the slot two under the one selected: the slot the panel follows (" + std::to_string(s2) + ", was " + std::to_string(before) + ")").c_str());
 				click(x, y);
 				check(customise::test_picking() == s2, "a click on that slot: its picker");
-				const int who = customise::test_pick_who();
-				auto tri = gm.boxes("bigtri");
-				if (tri.size() == 2) { auto [tx, ty] = mid(tri[1]); click(tx, ty); }
-				check(customise::test_pick_who() != who, "a click on the picker's right arrow: another fighter's moves");
+				// (the picker: only moves that go in the slot; the last, another fighter's where one has it, clicked)
 				auto fits = gm.boxes("fits");
-				// (the slot two under depends on how many pills fit the language's words: its fighter turned on till one of
-				// the moves shown fits it)
-				for (int k = 0; k < 10 && fits.empty(); k++) {
-					tri = gm.boxes("bigtri");
-					if (tri.size() != 2) break;
-					auto [tx, ty] = mid(tri[1]);
-					click(tx, ty);
-					fits = gm.boxes("fits");
-				}
+				check(!fits.empty() && gm.boxes("nofit").empty(), "the picker: the moves that go in the slot and no others");
+				if (!fits.empty()) { auto [hx, hy] = mid(fits.back()); mouse(hx, hy); fits = { fits.back() }; }
 				const int whom = customise::test_pick_who();
 				if (!fits.empty()) { auto [fx, fy] = mid(fits[0]); click(fx, fy); }
 				check(!fits.empty() && customise::test_picking() == -1 && (ak.slot[s2] == whom || (whom == 0 && ak.slot[s2] == fighter_look::OWN)), "a click on a move that fits: in the slot, the slots again");

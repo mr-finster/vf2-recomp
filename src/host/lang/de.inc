@@ -1116,7 +1116,7 @@ T(CU_SL_CANT, "passt nicht auf {slot}: VF2 lässt eine Technik auf ihrer eigenen
 T(CU_SL_NO_INPUT, "keine Eingabe gefunden: passt auf keinen Platz")
 T(CU_SL_OFFLINE, "Gewählte Techniken gelten vorerst nur offline")
 T(CU_HELP_SLOTS, "Deine Techniken, ein Platz je Eingabe (jede, die es im Spiel gibt). A: die Technik dafür aus der Liste eines Kämpfers wählen.")
-T(CU_HELP_PICK, "Alle Techniken eines Kämpfers, die für diesen Platz hervorgehoben. Darauf verweilen: das Bild zeigt sie. Links und rechts: ein anderer Kämpfer.")
+T(CU_HELP_PICK, "Alle Techniken, die auf diesen Platz passen, nach Kämpfer geordnet. Darauf verweilen: das Bild zeigt sie. Links und rechts: ein anderer Kämpfer.")
 T(CU_HELP_FILL, "Links und rechts: jeden Platz mit den Techniken eines Kämpfers füllen. Dein Look bleibt, wie er ist.")
 T(CU_HINT_RANDOM_MOVES, "Zufallstechniken")
 T(CU_HINT_OWN, "eigene")

@@ -1117,7 +1117,7 @@ T(CU_SL_CANT, "{slot} yuvasına girmez: VF2 hareketi kendi girişinde tutar ({ow
 T(CU_SL_NO_INPUT, "giriş bulunamadı: hiçbir yuvaya girmez")
 T(CU_SL_OFFLINE, "Seçilen hareketler şimdilik yalnızca çevrimdışı")
 T(CU_HELP_SLOTS, "Hareketlerin, her giriş için bir yuva (kadrodaki hepsi). A: herhangi bir dövüşçünün listesinden hareketini seç.")
-T(CU_HELP_PICK, "Bir dövüşçünün tüm hareketleri, bu yuvaya uyanlar vurgulu. Birinin üzerinde dur: resim gösterir. Sol ve sağ: başka bir dövüşçü.")
+T(CU_HELP_PICK, "Bu yuvaya uyan tüm hareketler, her dövüşçününkiler kendi adının altında. Birinin üzerinde dur: resim gösterir. Sol ve sağ: başka bir dövüşçü.")
 T(CU_HELP_FILL, "Sol ve sağ: her yuvayı bir dövüşçünün hareketleriyle doldur. Görünümün aynı kalır.")
 T(CU_HINT_RANDOM_MOVES, "rastgele hareket")
 T(CU_HINT_OWN, "kendi")

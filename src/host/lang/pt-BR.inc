@@ -1116,7 +1116,7 @@ T(CU_SL_CANT, "não cabe em {slot}: o VF2 mantém o golpe no próprio comando ({
 T(CU_SL_NO_INPUT, "nenhum comando encontrado: não cabe em nenhum espaço")
 T(CU_SL_OFFLINE, "Golpes escolhidos são só offline por enquanto")
 T(CU_HELP_SLOTS, "Seus golpes, um espaço por comando (todos do elenco). A: escolha o golpe na lista de qualquer lutador.")
-T(CU_HELP_PICK, "Todos os golpes de um lutador, os que cabem neste espaço em destaque. Pare em um: a imagem mostra. Esquerda e direita: outro lutador.")
+T(CU_HELP_PICK, "Todos os golpes que cabem neste espaço, os de cada lutador sob o nome dele. Pare em um: a imagem mostra. Esquerda e direita: outro lutador.")
 T(CU_HELP_FILL, "Esquerda e direita: cada espaço com os golpes de um lutador. Seu visual não muda.")
 T(CU_HINT_RANDOM_MOVES, "golpes aleatórios")
 T(CU_HINT_OWN, "próprios")

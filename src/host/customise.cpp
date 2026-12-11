@@ -883,7 +883,7 @@ menu_page page(Host &h)
 		// keys' Up and Down make it)
 		if (cat == C_MOVES && i > TILE && i < TILE + TILES) {
 			if (picking < 0 && i - TILE - 1 < slot_count()) sl_line = i - TILE - 1;
-			else if (picking >= 0 && i - TILE - 1 < int(pick_list(pk_who).size())) pk_line = i - TILE - 1;
+			else if (picking >= 0) { const auto pl = pick_list(picking, fighter(), playable()); if (i - TILE - 1 < int(pl.size())) pk_line = i - TILE - 1, pk_who = pl[size_t(pk_line)]->fighter; }
 		}
 		h.menu.refresh();
 	};
@@ -903,28 +903,14 @@ menu_page page(Host &h)
 						return;
 					}
 			}
-			else {
-				const auto list = pick_list(pk_who);
-				for (int i = 0; i < int(list.size()); i++)
-					if (list[size_t(i)]->row == g) {
-						pk_top = std::min(i, std::max(0, int(list.size()) - PICK_LINES));
-						pk_line = i;
-						h.menu.refresh();
-						h.menu.select_row(TILE + 1 + i);
-						return;
-					}
-			}
 		}
 		else if (act.rfind("slot:", 0) == 0 && picking >= 0) {   // (another slot's picker, as Esc then Enter on it)
 			const int s = std::clamp(atoi(act.c_str() + 5), 0, slot_count() - 1);
 			picking = sl_line = s;
-			pk_who = slot_owner(fighter(), s);
-			if (unit_of(pk_who, s).empty())
-				for (int w : playable()) if (!unit_of(w, s).empty()) { pk_who = w; break; }
-			const auto list = pick_list(pk_who);
-			int at = 0;
-			for (size_t i = 0; i < list.size(); i++) if (slot_of(*list[i]) == s) { at = int(i); break; }
+			const auto list = pick_list(picking, fighter(), playable());
+			const int at = std::max(0, pick_first(list, slot_owner(fighter(), s)));
 			pk_line = at;
+			if (!list.empty()) pk_who = list[size_t(at)]->fighter;
 			pk_top = std::clamp(at - PICK_LINES / 2, 0, std::max(0, int(list.size()) - PICK_LINES));
 			h.menu.refresh();
 			h.menu.select_row(TILE + 1 + at);
@@ -989,17 +975,14 @@ menu_page page(Host &h)
 					h.menu.select_row(TILE + 1 + sl_line);
 				};
 				auto go_pick = [&h](int i) {
-					const int m = int(pick_list(pk_who).size());
+					const auto pl = pick_list(picking, fighter(), playable());
+					const int m = int(pl.size());
 					pk_line = std::clamp(i, 0, std::max(m - 1, 0));
+					if (m) pk_who = pl[size_t(pk_line)]->fighter;
 					if (pk_line < pk_top) pk_top = pk_line;
 					if (pk_line >= pk_top + PICK_LINES) pk_top = pk_line - PICK_LINES + 1;
 					h.menu.refresh();
 					h.menu.select_row(TILE + 1 + pk_line);
-				};
-				auto first_fit = [](int who) {
-					const auto l = pick_list(who);
-					for (size_t i = 0; i < l.size(); i++) if (slot_of(*l[i]) == picking) return int(i);
-					return 0;
 				};
 				if (on_cat) {
 					if (across > 0) { picking = -1; go_slot(sl_line); return true; }
@@ -1040,40 +1023,33 @@ menu_page page(Host &h)
 					if (across < 0 || back) { h.menu.select_row(CAT + cat); return true; }
 					if (across > 0) return true;
 					if (enter) {
+						// (its picker: every move that goes in it, at the one in it now)
+						const auto pl = pick_list(sl_line, f, playable());
+						if (pl.empty()) return true;
 						picking = sl_line;
-						pk_who = slot_owner(f, picking);
-						if (unit_of(pk_who, picking).empty())
-							for (int w : playable()) if (!unit_of(w, picking).empty()) { pk_who = w; break; }
 						pk_top = 0;
-						go_pick(first_fit(pk_who));
+						go_pick(std::max(0, pick_first(pl, slot_owner(f, picking))));
 						return true;
 					}
 					if (del) { look_now().slot[sl_line] = OWN; slots_changed(); h.menu.refresh(); return true; }
 					if (rnd) { slots_random(); h.menu.refresh(); return true; }
 				}
 				else {
-					const auto list = pick_list(pk_who);
+					const auto list = pick_list(picking, fighter(), playable());
 					if (along) { go_pick(pk_line + along); return true; }
-					if (across) {
-						const std::vector<int> &pl = playable();
-						const int i = int(std::find(pl.begin(), pl.end(), pk_who) - pl.begin());
-						pk_who = pl[size_t(wrap(i + across, int(pl.size())))];
-						pk_top = 0;
-						go_pick(first_fit(pk_who));
-						return true;
-					}
-					if (group && !list.empty()) {
+					if (across && !list.empty()) {   // (Left / Right: the fighter before or after's first move for it, round)
+						const int m = int(list.size()), cur = list[size_t(std::min(pk_line, m - 1))]->fighter;
 						int i = pk_line;
-						const int g = list[size_t(i)]->row;
-						if (group > 0) { while (i < int(list.size()) - 1 && list[size_t(i)]->row == g) i++; }
+						if (across > 0) { while (i < m && list[size_t(i)]->fighter == cur) i++; if (i >= m) i = 0; }
 						else {
-							while (i > 0 && list[size_t(i - 1)]->row == g) i--;
-							if (i > 0) { i--; const int g2 = list[size_t(i)]->row; while (i > 0 && list[size_t(i - 1)]->row == g2) i--; }
+							i = pick_first(list, cur) - 1;
+							if (i < 0) i = m - 1;
+							i = pick_first(list, list[size_t(i)]->fighter);
 						}
-						pk_top = i;
 						go_pick(i);
 						return true;
 					}
+					if (group) return true;
 					if (back) { const int s = picking; picking = -1; go_slot(s); return true; }
 					if (enter && pk_line < int(list.size())) {
 						const row_move &m = *list[size_t(pk_line)];
@@ -1280,7 +1256,7 @@ menu_page page(Host &h)
 			Look l = look();
 			const row_move *m = nullptr;
 			if (picking >= 0) {
-				const auto list = pick_list(pk_who);
+				const auto list = pick_list(picking, fighter(), playable());
 				if (pk_line < int(list.size())) m = list[size_t(pk_line)];
 				if (m && slot_of(*m) >= 0) { l.slot[slot_of(*m)] = int8_t(m->fighter); l = looks::normalise(l); }
 			}
@@ -1471,27 +1447,21 @@ menu_page page(Host &h)
 				}
 				r += "</div>";
 				const SlotDef &d = defs[size_t(picking)];
-				const auto list = pick_list(pk_who);
-				int fits = 0;
-				for (const row_move *m : list) fits += slot_of(*m) == picking;
+				const auto list = pick_list(picking, fighter(), playable());
+				const int fits = int(list.size());
 				r += "<div class=\"cu-panel pick\"><div class=\"cu-head\"><div class=\"cu-headname\">" + E(tr::CU_SL_FOR) + "<span class=\"cu-forkeys\">" + E(d.keys) + "</span>" +
-				     (d.sit ? "<span class=\"cu-forsit\">" + E(sit_words(d.sit)) + "</span>" : std::string()) + "</div></div>";
-				std::vector<int> pgroups;
-				for (const row_move *m : list) if (std::find(pgroups.begin(), pgroups.end(), int(m->row)) == pgroups.end()) pgroups.push_back(m->row);
-				r += pills(list.empty() ? 0 : int(list[size_t(std::min(pk_line, int(list.size()) - 1))]->row), pgroups, 215);   // (the picker's: 84dp narrower; its C key was cut in Spanish and Japanese at 270)
-				r += "<div class=\"cu-mlwho\"><span class=\"cu-mllab\">" + E(tr::CU_SL_MOVES_OF) + "</span><span class=\"bigtri back click\" data-key=\"Left\"></span><span class=\"cu-mlchip click" +
-				     std::string(pk_who != f ? " set" : "") + "\" data-key=\"Right\">" + E(SHORT[pk_who]) + "<span class=\"drop\"></span></span><span class=\"bigtri click\" data-key=\"Right\"></span>" +
-				     "<span class=\"cu-fits" + std::string(fits ? "" : " none") + "\">" + E(fits > 1 ? tr::fill(tr::CU_SL_FITS_N, { { "n", std::to_string(fits) } }) : std::string(fits ? tr::CU_SL_FITS_ONE : tr::CU_SL_NONE_FIT)) + "</span></div>";
+				     (d.sit ? "<span class=\"cu-forsit\">" + E(sit_words(d.sit)) + "</span>" : std::string()) +
+				     "<span class=\"cu-fits\">" + E(fits > 1 ? tr::fill(tr::CU_SL_FITS_N, { { "n", std::to_string(fits) } }) : std::string(tr::CU_SL_FITS_ONE)) + "</span></div></div>";
 				const row_move *cur = pk_line < int(list.size()) ? list[size_t(pk_line)] : nullptr;
 				for (int i = pk_top; i < int(list.size()) && i < pk_top + PICK_LINES; i++) {
 					const row_move &m = *list[size_t(i)];
-					const bool fit = slot_of(m) == picking;
-					const bool in = fit && slot_owner(f, picking) == m.fighter;
-					const bool comes = cur && i != pk_line && cur->fighter == m.fighter && slot_of(*cur) >= 0 && slot_of(*cur) == slot_of(m);
-					r += "<div " + menu_row(TILE + 1 + i, sel, "cu-mrow cu-mline cu-pline" + std::string(fit ? " fits" : " nofit") + (comes ? " comes" : "") + (m.demo_ok ? "" : " nodemo")) +
-					     "><div class=\"cu-mlkeys\">" + (*m.keys ? E(m.keys) : std::string("–")) + "</div><div class=\"cu-mlname\">" + E(label(m)) + "</div>";
+					// (a fighter's together, their name on their first line; the cursor's fighter's others come with it)
+					const bool head = i == pk_top || list[size_t(i - 1)]->fighter != m.fighter;
+					const bool in = slot_owner(f, picking) == m.fighter;
+					const bool comes = cur && i != pk_line && cur->fighter == m.fighter;
+					r += "<div " + menu_row(TILE + 1 + i, sel, "cu-mrow cu-mline cu-pline fits" + std::string(comes ? " comes" : "") + (m.demo_ok ? "" : " nodemo") + (head && i > pk_top ? " first" : "")) +
+					     "><div class=\"cu-mlkeys cu-pwho" + std::string(m.fighter != f ? " set" : "") + "\">" + (head ? E(SHORT[m.fighter]) : std::string()) + "</div><div class=\"cu-mlname\">" + E(label(m)) + "</div>";
 					if (in) r += "<div class=\"cu-ptag on\">" + E(tr::CU_ON) + "</div>";
-					else if (fit) r += "<div class=\"cu-ptag\">" + E(tr::CU_SL_TAG_FITS) + "</div>";
 					else if (comes) r += "<div class=\"cu-ptag comes\">" + E(tr::CU_SL_COMES_TAG) + "</div>";
 					r += "</div>";
 				}
@@ -1653,7 +1623,7 @@ menu_page page(Host &h)
 				where = std::to_string(sl_line + 1) + " / " + std::to_string(slot_count());
 			}
 			else {
-				const auto list = pick_list(pk_who);
+				const auto list = pick_list(picking, fighter(), playable());
 				if (pk_line < int(list.size())) {
 					const row_move &m = *list[size_t(pk_line)];
 					const SlotDef &d = defs[size_t(picking)];
@@ -1806,8 +1776,8 @@ menu_page page(Host &h)
 		                      : sel == TILE ? tr::CU_HELP_MV_PRESET : sel > TILE && sel <= TILE + int(MV_ROWS) ? tr::CU_HELP_MV_ROW : tr::CU_HELP_MOVES;
 		r += "<div class=\"cu-foot\"><div class=\"cu-help\">" + E(cat == C_MOVES && sel >= TILE && sel < TILE + TILES ? std::string(picking >= 0 ? tr::CU_HELP_PICK : sel == TILE ? tr::CU_HELP_FILL : tr::CU_HELP_SLOTS) : std::string(help)) + "</div><div class=\"cu-hints\">";
 		if (cat == C_MOVES && sel >= TILE && sel < TILE + TILES) {   // (the slots, the Fill chip, a slot's picker)
-			if (picking >= 0) r += pad ? hint("LT/RT", tr::CU_HINT_GROUP) + hint("Left/Right", tr::CU_HINT_FIGHTER) + hint("B", tr::HINT_BACK) + hint("A", tr::CU_HINT_PUT_IN)
-			                           : hint("Z/C", tr::CU_HINT_GROUP) + hint("Left/Right", tr::CU_HINT_FIGHTER) + hint("Esc", tr::HINT_BACK) + hint("Enter", tr::CU_HINT_PUT_IN);
+			if (picking >= 0) r += pad ? hint("Left/Right", tr::CU_HINT_FIGHTER) + hint("B", tr::HINT_BACK) + hint("A", tr::CU_HINT_PUT_IN)
+			                           : hint("Left/Right", tr::CU_HINT_FIGHTER) + hint("Esc", tr::HINT_BACK) + hint("Enter", tr::CU_HINT_PUT_IN);
 			else r += pad ? hint("LT/RT", tr::CU_HINT_GROUP) + hint("Y", tr::CU_HINT_RANDOM_MOVES) + hint("X", tr::CU_HINT_OWN) + hint("B", tr::HINT_BACK) + (sel == TILE ? std::string() : hint("A", tr::CU_HINT_CHOOSE))
 			              : hint("Z/C", tr::CU_HINT_GROUP) + hint("R", tr::CU_HINT_RANDOM_MOVES) + hint("Del", tr::CU_HINT_OWN) + hint("Esc", tr::HINT_BACK) + (sel == TILE ? std::string() : hint("Enter", tr::CU_HINT_CHOOSE));
 			r += "</div></div></div>";

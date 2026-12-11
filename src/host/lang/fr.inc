@@ -1116,7 +1116,7 @@ T(CU_SL_CANT, "ne va pas dans {slot}\xC2\xA0: VF2 garde un coup sur sa propre co
 T(CU_SL_NO_INPUT, "aucune commande trouvée\xC2\xA0: il ne va dans aucune case")
 T(CU_SL_OFFLINE, "Les coups choisis sont hors ligne pour l'instant")
 T(CU_HELP_SLOTS, "Vos coups, une case par commande (toutes celles du casting). A\xC2\xA0: choisissez son coup dans la liste de n'importe quel combattant.")
-T(CU_HELP_PICK, "Tous les coups d'un combattant, ceux qui vont dans cette case en surbrillance. Restez sur un coup\xC2\xA0: l'image le montre. Gauche et droite\xC2\xA0: un autre combattant.")
+T(CU_HELP_PICK, "Tous les coups qui vont dans cette case, ceux de chaque combattant sous son nom. Restez sur un coup\xC2\xA0: l'image le montre. Gauche et droite\xC2\xA0: un autre combattant.")
 T(CU_HELP_FILL, "Gauche et droite\xC2\xA0: chaque case avec les coups d'un combattant. Votre look ne change pas.")
 T(CU_HINT_RANDOM_MOVES, "coups au hasard")
 T(CU_HINT_OWN, "les siens")
