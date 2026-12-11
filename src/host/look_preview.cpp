@@ -20,6 +20,10 @@ look_preview::look_preview(romset::result roms)
 	if (!roms.ok) return;
 	m_board = std::make_unique<model2a>(std::move(roms));
 	m_board->set_sound(false);
+	// (each frame's 3D set up, drawn only when its picture is: the host's own way with its board (main.cpp's defer_3d).
+	// Without it every picture's 3D was drawn twice, at the frame's end and again for the picture through the camera,
+	// and the boot's and a replay's unseen frames each drew theirs. The same pixels)
+	m_board->defer_3d(true);
 }
 
 void look_preview::frame()
@@ -287,6 +291,14 @@ const bitmap_rgb32 &look_preview::step()
 	else frame();
 	m_last = &m_board->render_smooth(1.0f);
 	return *m_last;
+}
+
+void look_preview::step(uint32_t *out, size_t stride)
+{
+	if (!m_demo.empty()) demo_frame();
+	else frame();
+	m_last = nullptr;   // (not in the board's own picture: picture() draws it there if asked)
+	m_board->render_smooth(1.0f, out, stride, false);
 }
 
 // The demonstration (demo): a script's steps parsed; started from READY with the look as it's worn now

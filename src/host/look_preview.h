@@ -42,6 +42,9 @@ public:
 	// One more frame of the showroom (the fighter in their stance, READY held), its picture drawn; and the last picture
 	// drawn (none yet: drawn now)
 	const bitmap_rgb32 &step();
+	// The same, its picture drawn straight into `out` (rows `stride` pixels apart; board().width() * board().render_scale()
+	// by model2a::HEIGHT * board().render_scale() pixels): the screen's, handed over without a copy
+	void step(uint32_t *out, size_t stride);
 	const bitmap_rgb32 &picture();
 	// The camera, VF4's meaning: yaw in degrees round the fighter from their own facing (forward is toward player 2: 0
 	// from their left side, 90 from in front, 135 the face and chest three-quarter from the front), distance as VF4's

@@ -1,6 +1,7 @@
 // Game > Customize's preview for the screen (customise_preview.h)
 #include "customise_preview.h"
 #include "look_preview.h"
+#include "../machine/parallel.h"
 
 #include <algorithm>
 #include <chrono>
@@ -109,8 +110,7 @@ bool Preview::picture(std::vector<uint32_t> &px, int &w, int &h, uint64_t &seq)
 {
 	std::lock_guard<std::mutex> lk(d->mx);
 	if (d->seq == seq || d->px.empty()) return false;
-	px.swap(d->px);   // (handed over, not copied: the next picture is made anew)
-	d->px.clear();
+	px.swap(d->px);   // (handed over, not copied; the caller's last one taken back for a later picture: nothing allocated or cleared a picture)
 	w = d->w, h = d->h, seq = d->seq;
 	return true;
 }
@@ -155,26 +155,31 @@ void Preview::run()
 	pv->stop_if([this] { std::lock_guard<std::mutex> lk(d->mx); return d->quit; });   // (its boot and replays end at once when asked to quit)
 	int average = 1;   // (antialiasing 2x, 3x: the picture drawn that much larger, averaged down here as the match's is)
 	std::vector<uint32_t> made;
-	auto publish = [&](const bitmap_rgb32 &b) {
-		const int a = average, w = b.width() / a, h = b.height() / a;
-		made.resize(size_t(w) * size_t(h));
-		if (a == 1)
-			for (size_t i = 0; i < made.size(); i++) made[i] = b.data()[i] & 0x00ffffff;
-		else
-			for (int y = 0; y < h; y++)
-				for (int x = 0; x < w; x++) {
-					uint32_t r = 0, g = 0, bl = 0;
-					for (int j = 0; j < a; j++) {
-						const uint32_t *s = &b.pix(y * a + j, x * a);
-						for (int i = 0; i < a; i++) r += s[i] >> 16 & 255, g += s[i] >> 8 & 255, bl += s[i] & 255;
-					}
-					const uint32_t n = uint32_t(a * a);
-					made[size_t(y) * size_t(w) + size_t(x)] = (r + n / 2) / n << 16 | (g + n / 2) / n << 8 | (bl + n / 2) / n;
-				}
+	auto hand_over = [&](int w, int h) {
 		std::lock_guard<std::mutex> lk(d->mx);
 		d->w = w, d->h = h;
 		d->px.swap(made);
 		d->seq++;
+	};
+	auto publish = [&](const bitmap_rgb32 &b) {
+		const int a = average, w = b.width() / a, h = b.height() / a;
+		made.resize(size_t(w) * size_t(h));
+		if (a == 1)
+			std::memcpy(made.data(), b.data(), made.size() * sizeof(uint32_t));
+		else   // (averaged down on every core, as the picture's drawn: one core's took as long as a small picture's drawing)
+			parallel_rows(h, [&](int y0, int y1) {
+				for (int y = y0; y < y1; y++)
+					for (int x = 0; x < w; x++) {
+						uint32_t r = 0, g = 0, bl = 0;
+						for (int j = 0; j < a; j++) {
+							const uint32_t *s = &b.pix(y * a + j, x * a);
+							for (int i = 0; i < a; i++) r += s[i] >> 16 & 255, g += s[i] >> 8 & 255, bl += s[i] & 255;
+						}
+						const uint32_t n = uint32_t(a * a);
+						made[size_t(y) * size_t(w) + size_t(x)] = (r + n / 2) / n << 16 | (g + n / 2) / n << 8 | (bl + n / 2) / n;
+					}
+			});
+		hand_over(w, h);
 	};
 	bool started = false;
 	auto next = clock_::now();
@@ -252,7 +257,12 @@ void Preview::run()
 			if (next > now) std::this_thread::sleep_until(next);
 			else if (now - next > std::chrono::milliseconds(100)) next = now;
 		}
-		publish(pv->step());
+		if (average == 1) {   // (drawn straight into the picture handed over: no copy of it here)
+			const int w = pv->board().width() * pv->board().render_scale(), h = model2a::HEIGHT * pv->board().render_scale();
+			made.resize(size_t(w) * size_t(h));
+			pv->step(made.data(), size_t(w));
+			hand_over(w, h);
+		} else publish(pv->step());
 	}
 }
 

@@ -43,8 +43,9 @@ public:
 	// The picture enlarged z times about a point of it (x, y: 0 its left / top, 1 its right / bottom), drawn so by the
 	// board at the render scale (model2a::set_view_zoom: sharp, not a picture enlarged); 1 none
 	void zoom(float z, float x, float y);
-	// The newest picture, if newer than seq (which it updates): 0x00RRGGBB, w x h pixels, drawn to fill a window of the
-	// shape given (its pixels a little wide: the arcade's)
+	// The newest picture, if newer than seq (which it updates): 0x??RRGGBB (the top byte whatever the board left there:
+	// a texture without alpha's), w x h pixels, drawn to fill a window of the shape given (its pixels a little wide: the
+	// arcade's)
 	bool picture(std::vector<uint32_t> &px, int &w, int &h, uint64_t &seq);
 	// A moves row demonstrated (look_preview::demo's script; "" the showroom again)
 	void demo(const std::string &script, bool opponent);
