@@ -97,11 +97,12 @@ void SLJIT_FUNC h_spin_timer(C *c, sljit_u32 cost)
 	if (!R::rp(*c, 0x500000) || R::rd8(*c, 0x500000) != 0) return;
 	const int most = (ic - 1) / int(cost);   // (as h_spin's: at least a cycle left for the last)
 	const int at = ic;
-	const uint32_t r13 = R::regs(*c)[13];
+	const uint32_t r13 = R::regs(*c)[13], was = R::regs(*c)[15];
+	uint32_t v = 0;
 	auto goes_round = [&](int j) {   // (round j's from now, 0 the next)
 		ic = at - j * int(cost) - 13;
 		auto first = R::rd32f(*c, 0x00f00008);
-		const uint32_t v = (first.second & i960_cpu_device::BURST ? R::rd32f(*c, 0x00f0000c).first : R::rd32f(*c, 0x00f00008).first) & 0xfffff;
+		v = (first.second & i960_cpu_device::BURST ? R::rd32f(*c, 0x00f0000c).first : R::rd32f(*c, 0x00f00008).first) & 0xfffff;
 		return v != 0xfffff && v > r13;
 	};
 	int lo = 0, hi = most;   // (the most rounds that all go round: rounds 0 .. k-1)
@@ -109,6 +110,15 @@ void SLJIT_FUNC h_spin_timer(C *c, sljit_u32 cost)
 		const int mid = (lo + hi + 1) / 2;
 		if (goes_round(mid - 1)) lo = mid; else hi = mid - 1;
 	}
+	// The last round skipped read once more, last of all: r15 is its count (each round leaves its own there, and the
+	// slice can end in the next round before its read: r15 is in the state, a match's hash and a save state's, and
+	// stood rounds behind the rounds run one by one) and the timers' kept values that read's. A count gone up since
+	// the round before the skip (a timer reloaded past 0xfffff, wrapped in the slice: none seen): nothing skipped,
+	// the search's "only goes down" not so
+	// (and with none skipped the round just run's read again, round -1: the timer's kept value, in the state too, is a
+	// read's count at its own moment, and the search's reads left a later round's there)
+	if (!goes_round(lo - 1) || v > was) lo = 0, goes_round(-1);
+	else if (lo > 0) R::regs(*c)[15] = v;
 	ic = at - lo * int(cost);
 }
 
