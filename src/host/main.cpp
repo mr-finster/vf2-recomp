@@ -3385,14 +3385,17 @@ int main(int argc, char **argv)
 	float preview_zoom = 1, preview_mid = 0.5f;
 	float preview_shown = 1, preview_middle = 0.5f;   // (Customize's: the part of the picture the box shows, the fighter's middle in it)
 	// (the preview's picture drawn with the match's own render settings, as in use now: the render scale, antialiasing
-	// (drawn larger and averaged down), Low's edges, the background filter; VF2_PREVIEW_SCALE a scale of its own (tests))
+	// (drawn larger and averaged down), Low's edges, the background filter; VF2_PREVIEW_SCALE a scale of its own (tests).
+	// `lines`: the window's height in its own pixels)
 	// Its 3D is drawn on the CPU on its own thread, whatever the match's is on: at most about 8 million pixels (VF3
 	// Recomp's cap), the antialiasing lowered first, then the scale. Uncapped, a GPU player's 6x or 4x with 2x
 	// antialiasing had every core drawing 9-16 million pixels a frame for a picture a few times a second.
 	// And as many as the machine draws in a frame's time or so (VF3 Recomp's, 4eae9d6): the match's settings to begin
 	// with; a picture taking over 40 ms, a step down (the antialiasing first, then the scale, to 1x at the least; as far
 	// at once as its time says); under 22 ms, a step up again. Over or under for 0.7 s on end, and a step at most each
-	// 0.7 s; one that proved too slow isn't tried again for 30 s, then 60, to 10 minutes. It drew the match's settings
+	// 0.7 s; one that proved too slow isn't tried again for 30 s, then 60, to 10 minutes. And up past the match's scale
+	// to as many lines as the window has pixels, within the 8 million (VF1's 1651a6c): a retina window's 1,900 lines
+	// want 5x, where the match's 4x (the most the scale fits a window to by itself) was shown enlarged 1.24x. It drew the match's settings
 	// whatever they took: 4x in a 2560 x 1600 window 120 to 170 ms a picture on two cores here (6 to 8 a second), now
 	// 1x in 18
 	struct {
@@ -3402,7 +3405,7 @@ int main(int argc, char **argv)
 		uint64_t at = 0, barred[16] = {}, bar_ms[16] = {};
 		uint64_t slow_from = 0, fast_from = 0;           // (since when its pictures have taken over 40 ms, under 22: 0 not so)
 	} pv_fit;
-	auto preview_shape = [&](float aspect) {
+	auto preview_shape = [&](float aspect, int lines) {
 		const int fixed = getenv("VF2_PREVIEW_SCALE") ? std::clamp(atoi(getenv("VF2_PREVIEW_SCALE")), 1, 6) : 0;
 		int avg = fixed ? 1 : aa_now(), sc = fixed ? fixed : std::max(1, m.render_scale() / avg);
 		const double wide = std::max(double(model2a::WIDTH), double(aspect) * model2a::WIDTH * 0.75);   // (the board's width in arcade pixels: set_aspect's)
@@ -3411,7 +3414,8 @@ int main(int argc, char **argv)
 		while (!fixed && sc > 1 && drawn(sc, avg) > 8e6) sc--;
 		if (fixed) { preview->shape(aspect, sc, avg, false, m.backdrop_filter()); return; }
 		int top = sc;
-		// (the steps, from 1x up: the scale to the match's, then its antialiasing)
+		while (model2a::HEIGHT * top < lines && (top + 1) * avg <= 8 && drawn(top + 1, avg) <= 8e6) top++;
+		// (the steps, from 1x up: the scale to the match's, its antialiasing, the scale on to the window's)
 		const int n = std::min(16, sc + (avg - 1) + (top - sc));
 		auto step = [&](int i, int &s, int &a) {
 			if (i < sc) s = i + 1, a = 1;
@@ -3461,7 +3465,7 @@ int main(int argc, char **argv)
 		preview = std::make_unique<customise_preview::Preview>();
 		int ww = 0, wh = 0;
 		SDL_GetWindowSizeInPixels(win, &ww, &wh);
-		preview_shape(ww > 0 && wh > 0 ? std::clamp(float(ww) / float(wh), 4.0f / 3, 21.0f / 9) : 16.0f / 9);
+		preview_shape(ww > 0 && wh > 0 ? std::clamp(float(ww) / float(wh), 4.0f / 3, 21.0f / 9) : 16.0f / 9, wh);
 		preview->stage(cfg.customize_stage);
 		preview->open(sound_roms);   // (the game's own set, however the player gave it: never a zip path, the player's own game has none)
 		preview->hold(true);
@@ -3525,7 +3529,7 @@ int main(int argc, char **argv)
 		const SDL_FRect whole{ 0, 0, float(ow), float(oh) };
 		const float fx = box.x + box.w / 2, fy = box.y + box.h / 2;   // (where the fighter's shown)
 		if (ow > 0 && oh > 0) {
-			preview_shape(std::clamp(float(ow) / float(oh), 4.0f / 3, 21.0f / 9));
+			preview_shape(std::clamp(float(ow) / float(oh), 4.0f / 3, 21.0f / 9), oh);
 			const float ay = std::clamp((whole.h / 2 - fy) / (whole.h / 2), -0.9f, 0.9f);
 			preview->across(std::clamp((fx - whole.w / 2) / (whole.w / 2), -0.9f, 0.9f), ay);
 			preview_shown = box.h / whole.h, preview_middle = (1 - ay) / 2;   // (Customize's views: the box's share of the picture, the fighter's middle in it)
