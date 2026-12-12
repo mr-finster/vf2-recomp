@@ -1644,8 +1644,13 @@ int main(int argc, char **argv)
 	// prints as "a picture N ms on the GPU"). 2 or 3 let the drawing get ahead of the GPU: the same
 	// pictures, more of them a second, one or two frames more delay. Whatever's asked for here, the
 	// log's render state line and the 10 s pace lines are where it's seen.
+	// (an online match, played or watched (VF4's, 10 Dec): the presents never wait for the screen, V-Sync off for the
+	// renderer till it ends. The match's steps run on this thread between presents, so with V-Sync a step a little late
+	// cost a whole refresh (testers' 30-40 a second on a slower PC). Online each frame's picture comes as it's run: the
+	// game's own clock paces them, at most its pictures a second)
+	bool net_pace = false;
 	auto apply_display_settings = [&] {
-		const int want_vsync = getenv("VF2_NO_VSYNC") ? 0 : cfg.vsync;   // (VF2_NO_VSYNC=1: tests, as a driver forcing it off)
+		const int want_vsync = getenv("VF2_NO_VSYNC") || net_pace ? 0 : cfg.vsync;   // (VF2_NO_VSYNC=1: tests, as a driver forcing it off)
 		if (!SDL_SetRenderVSync(ren, want_vsync)) fprintf(stderr, "vsync %d: %s\n", want_vsync, SDL_GetError());
 		const char *rname = SDL_GetRendererName(ren);
 		SDL_GPUDevice *gd = rname && !strcmp(rname, "gpu") ? SDL_GetGPURendererDevice(ren) : nullptr;
@@ -6133,6 +6138,14 @@ int main(int argc, char **argv)
 		// short, and that refresh's picture was lost); the governor's 60 for now. Only the pictures: the frames go by
 		// the clock (and online, the session's) whatever it is. Under the game's own 57.5 (30), a frame's picture
 		// waits for the budget too (the frame run, its 3D drawn with the next shown, as when the machine's behind)
+		if (const bool net = online.playing(); net != net_pace) {   // (an online match: the presents never wait for the screen)
+			net_pace = net;
+			apply_display_settings();
+			int v = 0;
+			vsync_now = present_rate.faked() || (SDL_GetRenderVSync(ren, &v) && v != 0) ? 1 : 0;
+			if (net) fprintf(stderr, "an online match: presented without waiting for the screen, a picture each frame\n");
+			else fprintf(stderr, "the online match over: V-Sync %s again\n", cfg.vsync ? "on" : "off");
+		}
 		const double screen_rate = screen_hz_now > 0 ? double(screen_hz_now) : 60.0;
 		double picture_cap = cfg.frame_limit == 0 ? 1e6 : cfg.frame_limit < 0 ? screen_rate : double(cfg.frame_limit);
 		if (vsync_now != 0 && picture_cap >= screen_rate * 0.95) picture_cap = std::max(picture_cap, screen_rate + 1.0);
