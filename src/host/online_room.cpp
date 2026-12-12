@@ -399,6 +399,8 @@ void Online::room2_state(const Value &st)
 		m.seat.relay = seat["peer"]["relay"].str();
 		m.seat.n = num(seat["n"], 0, 1 << 30);
 	}
+	if (m.pos > 0) m.from_line = true;   // (waited in the line)
+	else if (m.pos == 0 && !m.seated) m.from_line = false;   // (alone at the table, waiting for a challenger: the room's creator)
 	if (m.in_seat && m.seated && m.seat.token == m.played_token) m.played_n = m.n;   // (6g: the session's own match, a play-on's too)
 	if (m.settling && (!m.seated || m.seat.token != m.failed_token)) m.settling = false;   // (the failed seat over: back in the line, or another)
 	const bool was_on = m.ready_on && m.ready_you;
@@ -1083,7 +1085,10 @@ void Online::room2_seat()
 	// itself for the one staying on, pressed itself in and kept a fighter: the seat says which side this one has)
 	const std::string other = m.seat.side == "a" ? "b" : m.seat.side == "b" ? "a" : "";
 	if (challenger && !m.seat.side.empty()) m.stayer = m.seat.side;   // (at the table already, a new challenger: this side stays)
-	else if (!stayed && !m.stayer.empty() && !other.empty()) m.stayer = other;   // (come from the line: the other side stays)
+	// (turned over only for one come from the line, VF4 10 Dec: the room's creator, alone at the table before its first
+	// challenger, is the holder without having been seated before; turned over, both sides took the other for the one who
+	// stays and the first match waited for player 1 to be pressed in. A holder whose game restarted keeps it too)
+	else if (!stayed && m.from_line && !m.stayer.empty() && !other.empty()) m.stayer = other;   // (come from the line: the other side stays)
 	peer_looks = vf2net::looks_version(m.seat.them) ? 1 : 0;   // (Customize's looks: the other's version, the lobby's word)
 	adapter.peer_stage = is_host && vf2net::stage_version(m.seat.them);   // (the random stage's fix: the other's version, the lobby's word)
 	if (!use_terms(m.seat.as)) {   // (can't play this one: the lobby moves on when neither says started)
