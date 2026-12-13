@@ -309,7 +309,7 @@ static uint32_t pack_volumes(int volume, int music, int effects) { return uint32
 namespace {
 
 constexpr double FRAME_HZ = 16000000.0 / (656.0 * 424.0);   // 57.52 Hz, MAME's Model 2 screen
-constexpr float LEVEL = 2.8f;   // --volume 100: +9 dB over the board's output
+constexpr float LEVEL = 5.6f;   // --volume 100: +15 dB over the board's output (2.8, +9 dB, measured 6-7 dB under VF1 and VF3: a tester found VF2 quiet), limited
 #if defined(__ANDROID__)
 // Android ships the menu, its font and the painted sides inside the APK, where only SDL's own
 // reading reaches them (the game's, and RmlUi's, is plain fopen). Copy the tree once into the data
