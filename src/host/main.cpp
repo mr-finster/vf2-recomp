@@ -4443,6 +4443,7 @@ int main(int argc, char **argv)
 				practice_reset();   // (closes the menu)
 				prac = practice_state();
 				prac.phase = practice_state::STARTING;
+				if (cfg.practice_dummy == practice::PLAYBACK) cfg.practice_dummy = practice::GUARD;   // (Playback left from a Practice ended: nothing recorded now)
 				prac.dummy.kind = cfg.practice_dummy;
 				fprintf(stderr, "practice: on (dummy %d, fighter %d, yours %s, the dummy's %s)\n", cfg.practice_dummy, cfg.practice_fighter, booted_random[0].empty() ? "normal" : booted_random[0].c_str(), booted_random[1].empty() ? "normal" : booted_random[1].c_str());
 			} });
@@ -5849,6 +5850,9 @@ int main(int argc, char **argv)
 			// Cheats > Fight switches, into the game's RAM for the next frame: offline only (this loop isn't a match's,
 			// and never on a match's board, as Debug mode)
 			if (prac.phase != practice_state::OFF && (g_match_board || online.playing())) practice_restarted();
+			// (the arcade's test menu asked for in Practice (F2, the menu's Service menu): Practice ends first, a restart, then the
+			// test button once past the boot, as the menu's row: the fight isn't the game's own)
+			if (prac.phase != practice_state::OFF && ((live[0] & IN0_TEST) || g_test_pending)) { practice_stop(); g_test_pending = true; fprintf(stderr, "practice: off (the test menu)\n"); }
 			m.set_side_watch(prac.phase == practice_state::FIGHT);   // (Practice: the fighters' sides on screen, the picture's)
 			m.set_hitbox_watch(prac.phase == practice_state::FIGHT && cfg.practice_hitboxes);   // (Practice's hitboxes: the picture's, never online)
 			bool counter_hit = false;   // (Practice's Counter hit set for this frame: else the program as it is)
