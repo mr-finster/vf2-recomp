@@ -413,6 +413,8 @@ T(ROOM2_NEEDS_UPDATE, "Ten pokój wymaga najnowszej wersji: pobierz ją ponownie
 T(ROOM2_IDLE_HINT, "Esc: strona pokoju")
 T(ROOM2_RULE_RANDOM, "Losowi i własni wojownicy")
 T(ROOM2_RULE_RANDOM_HELP, "Wł.: losowa postać gracza (Online > Ustawienia > Twoja postać) lub jego wygląd z Wyglądu gra w pokoju. Wył.: wszyscy grają wojownikami gry, wybranymi przy wyborze, bez zmian.")
+T(ROOM2_RULE_RANDOM_PLAIN, "Losowi wojownicy")
+T(ROOM2_RULE_RANDOM_HELP_PLAIN, "Wł.: losowa postać gracza (Online > Ustawienia > Twoja postać) gra w pokoju. Wył.: wszyscy grają wojownikami gry, wybranymi przy wyborze.")
 T(ROOM2_RULE_MAX, "Graczy w pokoju")
 T(ROOM2_RULE_MAX_HELP, "Najwięcej osób, które mogą być w pokoju naraz.")
 T(ROOM2_NO_LIMIT, "Bez limitu")

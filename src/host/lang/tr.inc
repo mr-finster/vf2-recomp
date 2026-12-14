@@ -414,6 +414,8 @@ T(ROOM2_NEEDS_UPDATE, "Bu oda en son sürümü gerektiriyor: lütfen yeniden ind
 T(ROOM2_IDLE_HINT, "Esc: odanın sayfası")
 T(ROOM2_RULE_RANDOM, "Rastgele ve özel dövüşçüler")
 T(ROOM2_RULE_RANDOM_HELP, "Açık: bir oyuncunun rastgele dövüşçüsü (Çevrimiçi > Ayarlar > Dövüşçün) ya da Özelleştir'deki görünümü odada oynar. Kapalı: herkes oyunun dövüşçüleriyle, seçimde seçildiği gibi, değiştirilmeden oynar.")
+T(ROOM2_RULE_RANDOM_PLAIN, "Rastgele dövüşçüler")
+T(ROOM2_RULE_RANDOM_HELP_PLAIN, "Açık: bir oyuncunun rastgele dövüşçüsü (Çevrimiçi > Ayarlar > Dövüşçün) odada oynar. Kapalı: herkes oyunun dövüşçüleriyle, seçimde seçildiği gibi oynar.")
 T(ROOM2_RULE_MAX, "Odadaki oyuncu")
 T(ROOM2_RULE_MAX_HELP, "Odada aynı anda en fazla kaç kişi olabileceği.")
 T(ROOM2_NO_LIMIT, "Sınırsız")

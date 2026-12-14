@@ -413,6 +413,8 @@ T(ROOM2_NEEDS_UPDATE, "Cette salle demande la dernière version\xC2\xA0: retél�
 T(ROOM2_IDLE_HINT, "Échap\xC2\xA0: la page de la salle")
 T(ROOM2_RULE_RANDOM, "Combattants aléatoires et personnalisés")
 T(ROOM2_RULE_RANDOM_HELP, "Activé\xC2\xA0: le combattant aléatoire d'un joueur (En ligne > Réglages > Ton combattant) ou son look de Personnaliser joue dans le salon. Désactivé\xC2\xA0: chacun joue les combattants du jeu, tels que choisis, d'origine.")
+T(ROOM2_RULE_RANDOM_PLAIN, "Combattants aléatoires")
+T(ROOM2_RULE_RANDOM_HELP_PLAIN, "Activé\xC2\xA0: le combattant aléatoire d'un joueur (En ligne > Réglages > Ton combattant) joue dans le salon. Désactivé\xC2\xA0: chacun joue les combattants du jeu, tels que choisis.")
 T(ROOM2_RULE_MAX, "Joueurs dans le salon")
 T(ROOM2_RULE_MAX_HELP, "Le nombre maximum de joueurs dans le salon en même temps.")
 T(ROOM2_NO_LIMIT, "Sans limite")

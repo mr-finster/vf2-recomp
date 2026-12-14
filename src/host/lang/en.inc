@@ -421,6 +421,8 @@ T(ROOM2_NEEDS_UPDATE, "This room needs the latest version: please re-download it
 T(ROOM2_IDLE_HINT, "Esc: the room's page")
 T(ROOM2_RULE_RANDOM, "Random and custom fighters")
 T(ROOM2_RULE_RANDOM_HELP, "On: a player's random fighter (Online > Settings > Your fighter) or their look from Customize plays in the room. Off: everyone plays the game's own fighters, as picked at the select, as made.")
+T(ROOM2_RULE_RANDOM_PLAIN, "Random fighters")
+T(ROOM2_RULE_RANDOM_HELP_PLAIN, "On: a player's random fighter (Online > Settings > Your fighter) plays in the room. Off: everyone plays the game's own fighters, as picked at the select.")
 T(ROOM2_RULE_MAX, "Players in the room")
 T(ROOM2_RULE_MAX_HELP, "The most who may be in the room at once.")
 T(ROOM2_NO_LIMIT, "No limit")

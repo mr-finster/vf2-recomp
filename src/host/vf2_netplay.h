@@ -105,6 +105,13 @@ std::string fighter_words(const std::string &extra, model2a &board);
 // share codes' version 2 the form it sends (the moves by rows); "looks1" from Customize's first release on (the
 // unreleased builds' looks1 and looks2 never went out); a flag of its own each time that form changes, so two builds
 // that can't read each other's looks play as made, never refused)
+// CUSTOMIZE_ON: the one switch for Customize, off in this update (not ready: it comes back by setting this true). Off,
+// nothing of it is shown, booted, read or sent: no Customize row on the menu's main page nor the looks' rows on Game,
+// no preview fighter booted under the menu, looks.ini neither read nor written (a test build's looks stay in it as they
+// are, worn by no one), and online the game is a release's without it: its lobby version and the flags it accepts carry
+// no LOOKS_FLAG, its extra is never a look's form, a match is never a looks match (an extra in that form from the other
+// side plays as made, as a release reads it), and a watched match whose terms end in LOOKS_TAG is another version's
+inline constexpr bool CUSTOMIZE_ON = false;
 inline constexpr const char *LOOKS_FLAG = "looks1";
 inline const std::string LOOKS_TAG = std::string("+") + LOOKS_FLAG;
 inline bool look_form(const std::string &extra) { return !extra.empty() && extra[0] == 'C'; }

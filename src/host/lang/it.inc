@@ -413,6 +413,8 @@ T(ROOM2_NEEDS_UPDATE, "Questa stanza richiede l'ultima versione: scaricala di nu
 T(ROOM2_IDLE_HINT, "Esc: la pagina della stanza")
 T(ROOM2_RULE_RANDOM, "Lottatori casuali e personalizzati")
 T(ROOM2_RULE_RANDOM_HELP, "Sì: il lottatore casuale di un giocatore (Online > Impostazioni > Il tuo lottatore) o il suo aspetto da Personalizza gioca nella stanza. No: tutti giocano i lottatori del gioco, come scelti alla selezione, originali.")
+T(ROOM2_RULE_RANDOM_PLAIN, "Lottatori casuali")
+T(ROOM2_RULE_RANDOM_HELP_PLAIN, "Sì: il lottatore casuale di un giocatore (Online > Impostazioni > Il tuo lottatore) gioca nella stanza. No: tutti giocano i lottatori del gioco, come scelti alla selezione.")
 T(ROOM2_RULE_MAX, "Giocatori nella stanza")
 T(ROOM2_RULE_MAX_HELP, "Il massimo di giocatori nella stanza insieme.")
 T(ROOM2_NO_LIMIT, "Nessun limite")

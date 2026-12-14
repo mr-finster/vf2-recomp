@@ -413,6 +413,8 @@ T(ROOM2_NEEDS_UPDATE, "이 방은 최신 버전이 필요해요. 다시 다운�
 T(ROOM2_IDLE_HINT, "Esc: 방 페이지")
 T(ROOM2_RULE_RANDOM, "랜덤·커스터마이즈 캐릭터")
 T(ROOM2_RULE_RANDOM_HELP, "켜기: 플레이어의 랜덤 캐릭터(온라인 > 설정 > 내 캐릭터)나 커스터마이즈의 룩으로 방에서 대전해요. 끄기: 모두 게임의 캐릭터로 대전해요.")
+T(ROOM2_RULE_RANDOM_PLAIN, "랜덤 캐릭터")
+T(ROOM2_RULE_RANDOM_HELP_PLAIN, "켜기: 플레이어의 랜덤 캐릭터(온라인 > 설정 > 내 캐릭터)로 방에서 대전해요. 끄기: 모두 게임의 캐릭터로 대전해요.")
 T(ROOM2_RULE_MAX, "방 인원")
 T(ROOM2_RULE_MAX_HELP, "방에 한 번에 들어올 수 있는 인원이에요.")
 T(ROOM2_NO_LIMIT, "제한 없음")

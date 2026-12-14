@@ -1146,7 +1146,7 @@ int main(int argc, char **argv)
 	// they pick it (model2a::set_custom_looks, at the boot below). Read once here; the Customize screen writes it
 	const std::string looks_path = data + "/looks.ini";
 	looks::Book look_book;
-	look_book.load(looks_path);
+	if (vf2net::CUSTOMIZE_ON) look_book.load(looks_path);   // (off: the file left as it is, never read nor written; the book empty, so no look is worn, sent or saved)
 	// (a look's parts the game would refuse on its fighter, a looks.ini written by hand or another build's, taken off,
 	// the file saved again and the player told once the menu's up: looks_left_out)
 	int looks_left_out = 0;
@@ -3465,7 +3465,7 @@ int main(int argc, char **argv)
 		preview->shape(aspect, sc, avg, m.edge_aa(), m.backdrop_filter());
 	};
 	auto start_preview = [&] {
-		if (preview || getenv("VF2_TEST_NO_PREVIEW")) return;   // (tests: the screen without its picture)
+		if (!vf2net::CUSTOMIZE_ON || preview || getenv("VF2_TEST_NO_PREVIEW")) return;   // (tests: the screen without its picture)
 		preview = std::make_unique<customise_preview::Preview>();
 		int ww = 0, wh = 0;
 		SDL_GetWindowSizeInPixels(win, &ww, &wh);
@@ -3621,6 +3621,7 @@ int main(int argc, char **argv)
 		}
 	};
 	auto open_customise = [&] {
+		if (!vf2net::CUSTOMIZE_ON) return;
 		if (!online_busy()) start_preview();   // (never while online: its board would be let go again at once)
 		cu.stage = cfg.customize_stage;
 		preview_said = -1;
@@ -3642,7 +3643,7 @@ int main(int argc, char **argv)
 				apply_play_style();
 				reset_game();   // (boot gives the coin setting to the style now in use)
 			} });
-		for (int pl = 0; pl < 2; pl++)   // (whose saved looks each player wears)
+		for (int pl = 0; vf2net::CUSTOMIZE_ON && pl < 2; pl++)   // (whose saved looks each player wears)
 			p.items.push_back({ pl ? tr::G_LOOKS_P2 : tr::G_LOOKS_P1, tr::G_LOOKS_HELP,
 				[&, pl] { return look_book.profiles[size_t(look_book.player[size_t(pl)])].name; },
 				[&, pl](int d) {
@@ -4548,7 +4549,7 @@ int main(int argc, char **argv)
 		p.items.push_back({ tr::P_SOUND, tr::M_SOUND_HELP, {}, {}, [&] { menu.push(sound_page()); } });
 		p.items.push_back({ tr::P_GAME, tr::M_GAME_HELP, {}, {}, [&] { menu.push(game_page()); } });
 		// (Customize a row of its own after Game, VF4 Recomp's; its fighter booted when it or the Game page opens, offline)
-		p.items.push_back({ tr::G_CUSTOMISE, tr::G_CUSTOMISE_HELP, {}, {}, [&] { open_customise(); } });
+		if (vf2net::CUSTOMIZE_ON) p.items.push_back({ tr::G_CUSTOMISE, tr::G_CUSTOMISE_HELP, {}, {}, [&] { open_customise(); } });
 		p.items.push_back({ tr::M_ARCADE, tr::M_ARCADE_HELP, {}, {}, [&] { menu.push(arcade_page()); } });   // (next to Game and Customize, as VF1's and VF3's)
 		p.items.push_back({ tr::P_PRACTICE, tr::M_PRACTICE_HELP, {}, {}, [&] { menu.push(practice_page()); } });
 		online_at = int(p.items.size());
@@ -5488,7 +5489,7 @@ int main(int argc, char **argv)
 		// Game > Customize at that pass (the fighter, the category and its tab shown: customise::test_show); VF2_TEST_KEYS=
 		// "key@pass,key@pass-pass2" presses a key there (held to pass2: J, L... the camera's), names as VF2_MENU_KEYS',
 		// "ctrl+c" with Ctrl, "text:1A2B3C" typed. The window then: VF2_SHOT_AT
-		if (static const char *tc = getenv("VF2_TEST_CUSTOMIZE"); tc && pass == atoll(tc)) {
+		if (static const char *tc = getenv("VF2_TEST_CUSTOMIZE"); vf2net::CUSTOMIZE_ON && tc && pass == atoll(tc)) {
 			int f = 0, c = 0, t = 0, k = 0;
 			if (const char *q = strchr(tc, ':')) sscanf(q + 1, "%d:%d:%d:%d", &f, &c, &t, &k);
 			customise::test_show(f, c, t, k);

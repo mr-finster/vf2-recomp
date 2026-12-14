@@ -413,6 +413,8 @@ T(ROOM2_NEEDS_UPDATE, "Dieser Raum braucht die neueste Version: bitte lade sie n
 T(ROOM2_IDLE_HINT, "Esc: die Seite des Raums")
 T(ROOM2_RULE_RANDOM, "Zufällige und angepasste Kämpfer")
 T(ROOM2_RULE_RANDOM_HELP, "An: der zufällige Kämpfer eines Spielers (Online > Einstellungen > Dein Kämpfer) oder sein Look aus Anpassen spielt im Raum. Aus: alle spielen die Kämpfer des Spiels, wie bei der Auswahl gewählt, unverändert.")
+T(ROOM2_RULE_RANDOM_PLAIN, "Zufällige Kämpfer")
+T(ROOM2_RULE_RANDOM_HELP_PLAIN, "An: der zufällige Kämpfer eines Spielers (Online > Einstellungen > Dein Kämpfer) spielt im Raum. Aus: alle spielen die Kämpfer des Spiels, wie bei der Auswahl gewählt.")
 T(ROOM2_RULE_MAX, "Spieler im Raum")
 T(ROOM2_RULE_MAX_HELP, "Höchstens so viele dürfen gleichzeitig im Raum sein.")
 T(ROOM2_NO_LIMIT, "Keine Grenze")

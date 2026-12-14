@@ -413,6 +413,8 @@ T(ROOM2_NEEDS_UPDATE, "Esta sala necesita la última versión: vuelve a descarga
 T(ROOM2_IDLE_HINT, "Esc: la página de la sala")
 T(ROOM2_RULE_RANDOM, "Luchadores aleatorios y personalizados")
 T(ROOM2_RULE_RANDOM_HELP, "Sí: el luchador aleatorio de un jugador (Online > Ajustes > Tu luchador) o su aspecto de Personalizar juega en la sala. No: todos juegan con los luchadores del juego, tal como se eligen, sin cambios.")
+T(ROOM2_RULE_RANDOM_PLAIN, "Luchadores aleatorios")
+T(ROOM2_RULE_RANDOM_HELP_PLAIN, "Sí: el luchador aleatorio de un jugador (Online > Ajustes > Tu luchador) juega en la sala. No: todos juegan con los luchadores del juego, tal como se eligen.")
 T(ROOM2_RULE_MAX, "Jugadores en la sala")
 T(ROOM2_RULE_MAX_HELP, "Los que pueden estar en la sala a la vez, como máximo.")
 T(ROOM2_NO_LIMIT, "Sin límite")
