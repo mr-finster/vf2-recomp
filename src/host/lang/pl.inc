@@ -930,7 +930,13 @@ T(PR_HITBOXES_HELP, "Sfery kolizji postaci nad walką: gracz 1 na zielono, gracz
 T(PR_RECORD, "Nagraj manekina")
 T(PR_RECORD_STOP, "Zatrzymaj nagrywanie")
 T(PR_RECORD_HELP, "Twoje sterowanie porusza manekinem do 10 sekund, a twoja postać stoi (otwórz menu, by zatrzymać). Potem manekin odtwarza to w pętli.")
-T(PR_RECORDING, "Nagrywanie: sterujesz manekinem")
+T(PR_RECORDING, "Nagrywanie {n}: sterujesz manekinem")
+T(PR_SLOT, "Nagranie")
+T(PR_SLOT_HELP, "Które z 3 nagrań tworzy Nagraj manekina i odtwarza Odtwarzanie. Losowa odtwarza jedno z nagranych, wybierane za każdym razem; Nagraj manekina wypełnia wtedy puste, a jak go nie ma, najstarsze.")
+T(PR_SLOT_LEN, "{n} ({s} s)")
+T(PR_SLOT_EMPTY, "{n} (puste)")
+T(PR_RESET, "Resetuj pozycję")
+T(PR_RESET_HELP, "Obaj zawodnicy wracają tam, gdzie zaczęła się walka, na środek. W walce Moneta robi to samo.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Wygląd")

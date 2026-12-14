@@ -931,7 +931,13 @@ T(PR_HITBOXES_HELP, "Dövüşçülerin çarpışma küreleri dövüşün üstün
 T(PR_RECORD, "Mankeni kaydet")
 T(PR_RECORD_STOP, "Kaydı durdur")
 T(PR_RECORD_HELP, "Kontrollerin 10 saniyeye kadar mankeni hareket ettirir, dövüşçün durur (durdurmak için menüyü aç). Sonra manken bunu döngüde oynatır.")
-T(PR_RECORDING, "Kayıt: mankeni sen kontrol ediyorsun")
+T(PR_RECORDING, "Kayıt {n}: mankeni sen kontrol ediyorsun")
+T(PR_SLOT, "Kayıt")
+T(PR_SLOT_HELP, "Mankeni kaydet'in yaptığı ve Oynatma'nın çaldığı, 3 kayıttan hangisi. Rastgele yapılanlardan birini her turda yeniden seçip çalar; Mankeni kaydet o zaman boş birini, yoksa en eskisini doldurur.")
+T(PR_SLOT_LEN, "{n} ({s} sn)")
+T(PR_SLOT_EMPTY, "{n} (boş)")
+T(PR_RESET, "Konumu sıfırla")
+T(PR_RESET_HELP, "İki dövüşçü de dövüşün başladığı yere, ortaya döner. Dövüşte Jeton da aynısını yapar.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Özelleştir")

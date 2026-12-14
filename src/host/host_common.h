@@ -332,6 +332,7 @@ struct settings
 	int practice_dummy = 2;         // Practice: the dummy (practice::Dummy: 0 stand, 1 crouch, 2 guard, 3 guard crouching, 4 guard at random, 5 the CPU, 6 guard then counter)
 	int practice_ring = 0;          // Practice: the ring (0 the game's, 1 tiny, 2 huge), as Cheats' Ring
 	int practice_counter = 18;      // Practice: Guard, then counter's move (practice::COUNTERS: 18 d+P)
+	int practice_slot = 0;          // Practice: Recording, the one Record dummy makes and Playback plays (0-2), or 3 Random
 	int practice_fighter = 0;       // Practice: the dummy's fighter, practice::FIGHTER_ID's 0-10 (10 Dural)
 	int practice_inputs = 2;        // Practice: the input display: 0 off, 1 player 1, 2 both
 	bool practice_damage = true;    // Practice: each hit's damage shown
@@ -534,6 +535,7 @@ struct settings
 		num("practice_dummy", practice_dummy, 0, 6);   // (not Playback: a recording isn't kept)
 		if (practice_dummy == 5) practice_dummy = 2;   // (CPU, no longer offered: Guard)
 		num("practice_counter", practice_counter, 0, 53);
+		num("practice_slot", practice_slot, 0, 3);
 		num("practice_ring", practice_ring, 0, 2);
 		num("practice_fighter", practice_fighter, 0, 10);
 		num("practice_inputs", practice_inputs, 0, 2);
@@ -668,6 +670,7 @@ struct settings
 		if (jacky_bird) fprintf(f, "jacky_bird = %d\n", jacky_bird);
 		if (kage_mask) fprintf(f, "kage_mask = 1\n");
 		fprintf(f, "practice_dummy = %d\npractice_fighter = %d\npractice_inputs = %d\npractice_damage = %d\npractice_stage = %d\npractice_counter = %d\npractice_ring = %d\npractice_counter_hit = %d\npractice_hitboxes = %d\n", practice_dummy == 7 ? 2 : practice_dummy, practice_fighter, practice_inputs, int(practice_damage), practice_stage, practice_counter, practice_ring, int(practice_counter_hit), int(practice_hitboxes));
+		if (practice_slot) fprintf(f, "practice_slot = %d\n", practice_slot);
 		for (int p = 0; p < 2; p++) {
 			if (!practice_random[p].empty()) fprintf(f, "practice_%s_fighter = %s\n", p ? "dummy" : "your", practice_random[p].c_str());
 			if (!practice_named[p].empty()) fprintf(f, "practice_%s_seed = %s\n", p ? "dummy" : "your", practice_named[p].c_str());

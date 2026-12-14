@@ -930,7 +930,13 @@ T(PR_HITBOXES_HELP, "Les sphères de collision des combattants sur le combat : j
 T(PR_RECORD, "Enregistrer le mannequin")
 T(PR_RECORD_STOP, "Arrêter l'enregistrement")
 T(PR_RECORD_HELP, "Vos commandes déplacent le mannequin jusqu'à 10 secondes, votre combattant reste immobile (ouvrez le menu pour arrêter). Puis le mannequin le rejoue en boucle.")
-T(PR_RECORDING, "Enregistrement : vous contrôlez le mannequin")
+T(PR_RECORDING, "Enregistrement {n} : vous contrôlez le mannequin")
+T(PR_SLOT, "Enregistrement")
+T(PR_SLOT_HELP, "Lequel des 3 enregistrements Enregistrer le mannequin crée et Lecture rejoue. Aléatoire rejoue l'un de ceux faits, tiré à chaque tour ; Enregistrer le mannequin remplit alors un vide, sinon le plus ancien.")
+T(PR_SLOT_LEN, "{n} ({s} s)")
+T(PR_SLOT_EMPTY, "{n} (vide)")
+T(PR_RESET, "Replacer les combattants")
+T(PR_RESET_HELP, "Les deux combattants reviennent au début du combat, au centre. En combat, Pièce fait de même.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Personnaliser")

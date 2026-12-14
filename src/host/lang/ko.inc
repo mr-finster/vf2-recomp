@@ -930,7 +930,13 @@ T(PR_HITBOXES_HELP, "캐릭터의 충돌 구를 표시: 1P 초록, 2P 파랑, �
 T(PR_RECORD, "더미 녹화")
 T(PR_RECORD_STOP, "녹화 중지")
 T(PR_RECORD_HELP, "최대 10초 동안 내 조작으로 더미를 움직임(내 캐릭터는 정지, 메뉴로 중지). 그 후 더미가 반복 재생.")
-T(PR_RECORDING, "녹화 중: 더미를 조작 중")
+T(PR_RECORDING, "녹화 중 {n}: 더미를 조작 중")
+T(PR_SLOT, "녹화")
+T(PR_SLOT_HELP, "3개의 녹화 중 더미 녹화가 만들고 재생이 재생하는 것. 랜덤: 만든 녹화 중 하나를 매번 새로 골라 재생. 그때 더미 녹화는 빈 칸, 없으면 가장 오래된 것에 녹화.")
+T(PR_SLOT_LEN, "{n} ({s}초)")
+T(PR_SLOT_EMPTY, "{n} (비어 있음)")
+T(PR_RESET, "위치 초기화")
+T(PR_RESET_HELP, "두 캐릭터를 대전 시작 위치, 가운데로 되돌림. 대전 중에는 코인도 같음.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "커스터마이즈")

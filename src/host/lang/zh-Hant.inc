@@ -930,7 +930,13 @@ T(PR_HITBOXES_HELP, "在對戰畫面上顯示角色的碰撞球：1P綠色，2P�
 T(PR_RECORD, "錄製木樁")
 T(PR_RECORD_STOP, "停止錄製")
 T(PR_RECORD_HELP, "最多10秒內由你操作木樁，你的角色保持不動（打開選單停止）。之後木樁循環回放。")
-T(PR_RECORDING, "錄製中：你在操作木樁")
+T(PR_RECORDING, "錄製中 {n}：你在操作木樁")
+T(PR_SLOT, "錄像")
+T(PR_SLOT_HELP, "3段錄像中，錄製木樁錄哪一段、回放放哪一段。隨機：每輪從已錄的錄像中隨機選一段回放；此時錄製木樁錄到空的一段，沒有空的則錄到最舊的。")
+T(PR_SLOT_LEN, "{n}（{s} 秒）")
+T(PR_SLOT_EMPTY, "{n}（空）")
+T(PR_RESET, "重置位置")
+T(PR_RESET_HELP, "雙方回到對戰開始時的位置，場地中央。對戰中投幣也一樣。")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "自訂")

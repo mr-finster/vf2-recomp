@@ -930,7 +930,13 @@ T(PR_HITBOXES_HELP, "Las esferas de colisión de los luchadores sobre el combate
 T(PR_RECORD, "Grabar muñeco")
 T(PR_RECORD_STOP, "Parar grabación")
 T(PR_RECORD_HELP, "Tus controles mueven al muñeco hasta 10 segundos mientras tu luchador se queda quieto (abre el menú para parar). Luego el muñeco lo repite en bucle.")
-T(PR_RECORDING, "Grabando: controlas al muñeco")
+T(PR_RECORDING, "Grabando {n}: controlas al muñeco")
+T(PR_SLOT, "Grabación")
+T(PR_SLOT_HELP, "Cuál de las 3 grabaciones hace Grabar muñeco y cuál reproduce Reproducir. Aleatorio reproduce una de las hechas, elegida de nuevo cada vuelta; Grabar muñeco llena entonces una vacía, o la más antigua.")
+T(PR_SLOT_LEN, "{n} ({s} s)")
+T(PR_SLOT_EMPTY, "{n} (vacía)")
+T(PR_RESET, "Reiniciar posición")
+T(PR_RESET_HELP, "Ambos luchadores vuelven al inicio del combate, en el centro. En el combate, Moneda hace lo mismo.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Personalizar")

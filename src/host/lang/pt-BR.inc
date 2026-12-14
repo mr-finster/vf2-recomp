@@ -930,7 +930,13 @@ T(PR_HITBOXES_HELP, "As esferas de colisão dos lutadores sobre a luta: jogador 
 T(PR_RECORD, "Gravar boneco")
 T(PR_RECORD_STOP, "Parar gravação")
 T(PR_RECORD_HELP, "Seus comandos movem o boneco por até 10 segundos enquanto seu lutador fica parado (abra o menu para parar). Depois o boneco repete em loop.")
-T(PR_RECORDING, "Gravando: você controla o boneco")
+T(PR_RECORDING, "Gravando {n}: você controla o boneco")
+T(PR_SLOT, "Gravação")
+T(PR_SLOT_HELP, "Qual das 3 gravações Gravar boneco faz e Reprodução toca. Aleatório toca uma das feitas, sorteada a cada volta; Gravar boneco preenche então uma vazia, ou a mais antiga.")
+T(PR_SLOT_LEN, "{n} ({s} s)")
+T(PR_SLOT_EMPTY, "{n} (vazia)")
+T(PR_RESET, "Reiniciar posição")
+T(PR_RESET_HELP, "Os dois lutadores voltam ao início da luta, no centro. Na luta, Ficha faz o mesmo.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Personalizar")

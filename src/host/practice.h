@@ -43,12 +43,17 @@ constexpr CounterMove COUNTERS[] = {   // (every direction with every button; 18
 };
 constexpr int N_COUNTERS = int(sizeof COUNTERS / sizeof COUNTERS[0]);
 constexpr size_t RECORD_MAX = 600;   // (a recording's frames: 10 s)
+constexpr int N_SLOTS = 3, SLOT_RANDOM = N_SLOTS;   // (recordings kept; Practice > Recording's choices: one of them, or Random)
 
 struct DummyInput {
 	int kind = GUARD;
 	uint32_t rng = 0x9e3779b9u;
 	bool low = false;           // (GUARD_RANDOM: crouching now)
-	std::vector<uint8_t> rec;   // (PLAYBACK: the inputs recorded, a frame each; none: it stands)
+	std::vector<uint8_t> recs[N_SLOTS];   // (PLAYBACK: the inputs recorded, a frame each; none: it stands)
+	uint64_t made[N_SLOTS] = {};   // (each recording's order made, 0 none: Random records over the oldest once all are made)
+	uint64_t n_made = 0;
+	int slot = 0;               // (PLAYBACK: the recording played, or SLOT_RANDOM: a recorded one picked at random each time round)
+	int playing = -1;           // (the recording playing now, -1 none yet)
 	size_t at = 0;
 	int hold = 0;               // (GUARD_RANDOM: frames left before it may switch)
 	int counter = 3;            // (COUNTER: its move, COUNTERS')
@@ -92,14 +97,42 @@ struct DummyInput {
 			}
 			return uint8_t(G | (low ? DOWN : 0));
 		case PLAYBACK: {   // (kept as if facing left: turned round when it faces right, so forward stays forward after a switch of sides)
-			if (rec.empty()) return 0;
-			if (at >= rec.size()) at = 0;
-			const uint8_t v = rec[at++];
+			if (playing < 0 || at >= recs[playing].size()) { playing = pick(); at = 0; }   // (each time round: Random's pick again)
+			if (playing < 0) return 0;
+			const uint8_t v = recs[playing][at++];
 			return facing_right ? mirror(v) : v;
 		}
 		default: return 0;
 		}
 	}
+	void restart() { at = 0; playing = -1; }   // (Playback from a recording's top, Random's pick made again)
+	// The recording Playback plays next: the one chosen, or Random's pick of those made (-1 none)
+	int pick()
+	{
+		if (slot < N_SLOTS) return recs[slot].empty() ? -1 : slot;
+		int have[N_SLOTS], n = 0;
+		for (int i = 0; i < N_SLOTS; i++) if (!recs[i].empty()) have[n++] = i;
+		if (n == 0) return -1;
+		rng = rng * 1664525u + 1013904223u;
+		return have[(rng >> 16) % unsigned(n)];
+	}
+	// The recording Record dummy makes: the one chosen; on Random the first not made yet, or else the oldest
+	int record_slot() const
+	{
+		if (slot < N_SLOTS) return slot;
+		int old = 0;
+		for (int i = 0; i < N_SLOTS; i++) {
+			if (recs[i].empty()) return i;
+			if (made[i] < made[old]) old = i;
+		}
+		return old;
+	}
+	void keep_recordings(DummyInput &from)   // (the recordings carried over to a new practice_state)
+	{
+		for (int i = 0; i < N_SLOTS; i++) { recs[i] = std::move(from.recs[i]); made[i] = from.made[i]; }
+		n_made = from.n_made;
+	}
+	bool any() const { for (const auto &r : recs) if (!r.empty()) return true; return false; }
 };
 
 // Each hit's damage and a combo's total, read off a fighter's energy each frame before it's refilled. A hit carries

@@ -939,7 +939,13 @@ T(PR_HITBOXES_HELP, "The fighters' collision spheres over the fight: player 1 gr
 T(PR_RECORD, "Record dummy")
 T(PR_RECORD_STOP, "Stop recording")
 T(PR_RECORD_HELP, "Your controls move the dummy for up to 10 seconds while your fighter stands still (open the menu to stop). Then the dummy plays it back on a loop.")
-T(PR_RECORDING, "Recording: you control the dummy")
+T(PR_RECORDING, "Recording {n}: you control the dummy")
+T(PR_SLOT, "Recording")
+T(PR_SLOT_HELP, "Which of 3 recordings Record dummy makes and Playback plays. Random plays one of those made, a new pick each time round; Record dummy then fills an empty one, or the oldest.")
+T(PR_SLOT_LEN, "{n} ({s} s)")
+T(PR_SLOT_EMPTY, "{n} (empty)")
+T(PR_RESET, "Reset position")
+T(PR_RESET_HELP, "Both fighters back where the fight began, in the middle. In the fight, Coin does the same.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Customize")   // Game > Customize: its row, and the screen's title (big, bold italic)

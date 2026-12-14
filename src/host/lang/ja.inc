@@ -930,7 +930,13 @@ T(PR_HITBOXES_HELP, "キャラクターの当たり判定の球を表示：1Pは
 T(PR_RECORD, "ダミーを記録")
 T(PR_RECORD_STOP, "記録を停止")
 T(PR_RECORD_HELP, "最大10秒、自分の操作でダミーを動かす（自分のキャラは静止。メニューで停止）。その後ダミーが繰り返し再生する。")
-T(PR_RECORDING, "記録中：ダミーを操作中")
+T(PR_RECORDING, "記録中 {n}：ダミーを操作中")
+T(PR_SLOT, "記録")
+T(PR_SLOT_HELP, "3つの記録のうち、ダミーを記録で作り、再生で流すもの。ランダム：作った記録から毎回1つを選んで再生。そのときダミーを記録は空きに、なければ最も古いものに記録。")
+T(PR_SLOT_LEN, "{n}（{s}秒）")
+T(PR_SLOT_EMPTY, "{n}（空）")
+T(PR_RESET, "位置リセット")
+T(PR_RESET_HELP, "両者を対戦開始時の中央の位置に戻す。対戦中はコインでも同じ。")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "カスタマイズ")

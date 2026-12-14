@@ -4305,7 +4305,10 @@ int main(int argc, char **argv)
 		uint64_t out_at = 0;          // (the frame the round ended, a ring out; 0 none)
 		bool was_recording = false;
 		bool dummy_left = false;   // (the dummy on the left of the screen, facing right: the sides switched)
-		bool recording = false;       // (Record dummy: player 1's controls on the dummy, into dummy.rec)
+		bool recording = false;       // (Record dummy: player 1's controls on the dummy, into dummy.recs[rec_into])
+		int rec_into = 0;
+		bool coin_was = false;        // (Coin in the fight: Reset position)
+		bool reset = false;           // (Reset position asked: done with a ring out's way back, at once)
 		bool redo_cpu = false;        // (the dummy to or from the CPU in a fight: the select again too)
 		bool redo = false;            // (the dummy's fighter or the stage changed in a fight: the select again once the menu's closed)
 	} prac;
@@ -4453,19 +4456,36 @@ int main(int argc, char **argv)
 				// past CPU, the one landed on takes over)
 				if (prac.phase == practice_state::OFF) return;
 				prac.redo_cpu = (cfg.practice_dummy == practice::CPU) != (prac.dummy.kind == practice::CPU);
-				if (!prac.redo_cpu) { prac.dummy.kind = cfg.practice_dummy; prac.dummy.at = 0; }
+				if (!prac.redo_cpu) { prac.dummy.kind = cfg.practice_dummy; prac.dummy.restart(); }
 			} });
 		if (cfg.practice_dummy == practice::COUNTER)
 			p.items.push_back({ tr::PR_COUNTER, tr::PR_COUNTER_HELP,
 				[&] { return std::string(practice::COUNTERS[cfg.practice_counter].name); },
 				[&](int d) { cfg.practice_counter = wrap(cfg.practice_counter + d, practice::N_COUNTERS); cfg_dirty = true; } });
-		if (prac.phase == practice_state::FIGHT && prac.dummy.kind != practice::CPU)
+		if (prac.phase == practice_state::FIGHT && prac.dummy.kind != practice::CPU) {
+			// (Recording: which one Record dummy makes and Playback plays, each with its length; Random, one of those
+			// made each time round)
+			p.items.push_back({ tr::PR_SLOT, tr::PR_SLOT_HELP,
+				[&] {
+					if (cfg.practice_slot >= practice::N_SLOTS) return std::string(tr::FIGHTER_RANDOM);
+					const size_t n = prac.dummy.recs[cfg.practice_slot].size();
+					char len[16];
+					snprintf(len, sizeof len, "%.1f", double(n) / 60.0);
+					return n ? tr::fill(tr::PR_SLOT_LEN, { { "n", std::to_string(cfg.practice_slot + 1) }, { "s", len } })
+					         : tr::fill(tr::PR_SLOT_EMPTY, { { "n", std::to_string(cfg.practice_slot + 1) } });
+				},
+				[&](int d) { cfg.practice_slot = wrap(cfg.practice_slot + d, practice::N_SLOTS + 1); cfg_dirty = true; prac.dummy.slot = cfg.practice_slot; prac.dummy.restart(); } });
 			p.items.push_back({ prac.recording ? tr::PR_RECORD_STOP : tr::PR_RECORD, tr::PR_RECORD_HELP, {}, {}, [&] {
 				if (prac.recording) { prac.recording = false; menu.close(); return; }   // (stopped: the frame loop puts it on Playback)
-				prac.dummy.rec.clear(); prac.recording = true;
+				prac.dummy.slot = cfg.practice_slot;
+				prac.rec_into = prac.dummy.record_slot();
+				prac.dummy.recs[prac.rec_into].clear(); prac.dummy.made[prac.rec_into] = 0; prac.recording = true;
 				menu.close();
-				menu.toast(tr::PR_RECORDING, 3);
+				menu.toast(tr::fill(tr::PR_RECORDING, { { "n", std::to_string(prac.rec_into + 1) } }), 3);
 			} });
+		}
+		if (prac.phase == practice_state::FIGHT)
+			p.items.push_back({ tr::PR_RESET, tr::PR_RESET_HELP, {}, {}, [&] { prac.reset = true; menu.close(); } });
 		p.items.push_back({ tr::PR_COUNTER_HIT, tr::PR_COUNTER_HIT_HELP,
 			[&] { return on_off(cfg.practice_counter_hit); },
 			[&](int) { cfg.practice_counter_hit = !cfg.practice_counter_hit; cfg_dirty = true; } });
@@ -5544,13 +5564,13 @@ int main(int argc, char **argv)
 		if (prac.phase != practice_state::OFF) {   // (Practice: its overlay hidden while paused; the dummy's fighter or the stage changed: the select again once the menu's closed, the recording kept)
 			if (menu.is_open()) practice_hide();
 			else if (prac.redo || prac.redo_cpu) {
-				const auto rec = prac.dummy.rec;
-				if (prac.recording && !rec.empty()) cfg.practice_dummy = practice::PLAYBACK;   // (a recording cut off: played back, as one stopped)
+				practice::DummyInput kept = prac.dummy;
+				if (prac.recording && !kept.recs[prac.rec_into].empty()) { cfg.practice_dummy = practice::PLAYBACK; kept.made[prac.rec_into] = ++kept.n_made; }   // (a recording cut off: played back, as one stopped)
 				practice_reset();
 				prac = practice_state();
 				prac.phase = practice_state::STARTING;
 				prac.dummy.kind = cfg.practice_dummy;
-				prac.dummy.rec = rec;
+				prac.dummy.keep_recordings(kept);
 				fprintf(stderr, "practice: again (dummy %d, fighter %d, stage %d)\n", cfg.practice_dummy, cfg.practice_fighter, cfg.practice_stage);
 			}
 		}
@@ -5891,12 +5911,22 @@ int main(int argc, char **argv)
 					}
 				}
 				if (prac.was_recording && !prac.recording) {   // (a recording over, stopped or 10 s: played back)
-					prac.dummy.kind = cfg.practice_dummy = practice::PLAYBACK; prac.dummy.at = 0;
-					fprintf(stderr, "practice: recorded %zu frames, played back\n", prac.dummy.rec.size());
+					prac.dummy.kind = cfg.practice_dummy = practice::PLAYBACK; prac.dummy.restart();
+					if (!prac.dummy.recs[prac.rec_into].empty()) prac.dummy.made[prac.rec_into] = ++prac.dummy.n_made;
+					fprintf(stderr, "practice: recorded %zu frames into recording %d, played back\n", prac.dummy.recs[prac.rec_into].size(), prac.rec_into + 1);
 				}
 				prac.was_recording = prac.recording;
-				static const long test_record = getenv("VF2_TEST_RECORD") ? atol(getenv("VF2_TEST_RECORD")) : -1;   // (tests: Record dummy that many frames into the fight)
-				if (prac.phase == practice_state::FIGHT && test_record >= 0 && prac.frame - prac.phase_at == uint64_t(test_record)) { prac.dummy.rec.clear(); prac.recording = true; fprintf(stderr, "practice: recording\n"); }
+				prac.dummy.slot = cfg.practice_slot;
+				static const std::vector<long> test_record = [] {   // (tests: Record dummy that many frames into the fight; "f,f,...": again at each, each 3 s)
+					std::vector<long> v;
+					if (const char *e = getenv("VF2_TEST_RECORD")) for (const char *q = e; *q; ) { v.push_back(atol(q)); while (*q && *q != ',') q++; if (*q) q++; }
+					return v;
+				}();
+				if (prac.phase == practice_state::FIGHT && std::find(test_record.begin(), test_record.end(), long(prac.frame - prac.phase_at)) != test_record.end()) {
+					prac.rec_into = prac.dummy.record_slot(); prac.dummy.recs[prac.rec_into].clear(); prac.recording = true;
+					fprintf(stderr, "practice: recording into %d\n", prac.rec_into + 1);
+				}
+				if (test_record.size() > 1 && prac.recording && prac.dummy.recs[prac.rec_into].size() >= 180) prac.recording = false;
 				if (prac.phase == practice_state::FIGHT && mode == 9) {
 					// (which side of the screen the dummy is on: the two fighters' places in the game's camera, as the picture
 					// was last set up (the board's fighters_in_view), the dummy's x against player 1's, each over its depth;
@@ -5917,11 +5947,12 @@ int main(int argc, char **argv)
 					const bool right = prac.dummy_left;
 					if (prac.recording) {   // (Record dummy: player 1's controls the dummy's, player 1 held still; 10 s at most)
 						const uint8_t mine = uint8_t(live[1] | uint8_t(~ports[input_script::IN1]));   // (the pad's or a script's)
-						prac.dummy.rec.push_back(right ? practice::mirror(mine) : mine);   // (kept as if facing left: played back the way it then faces)
+						auto &rec = prac.dummy.recs[prac.rec_into];
+						rec.push_back(right ? practice::mirror(mine) : mine);   // (kept as if facing left: played back the way it then faces)
 						live[2] = mine; live[1] = 0;
 						m.m_in1 = 0xff;   // (player 1 still: nothing pressed, a script's or the pad's)
 						m.m_in2 = ports[input_script::IN2] & ~live[2];
-						if (prac.dummy.rec.size() >= practice::RECORD_MAX) prac.recording = false;
+						if (rec.size() >= practice::RECORD_MAX) prac.recording = false;
 					} else if (!cpu) {   // (player 2's own pad left out: the dummy's)
 						int stun = 0, e, full;
 						bool hurt = false;
@@ -5931,6 +5962,8 @@ int main(int argc, char **argv)
 						if (m.fighter_energy(1, e, full)) hurt = prac.dmg[1].last >= 0 && e < prac.dmg[1].last;
 						prac.dummy.counter = cfg.practice_counter;
 						live[2] = prac.dummy.next(stun, hurt, right);
+						if (static const bool pl = getenv("VF2_TEST_PRACTICE_LOG") != nullptr; pl && prac.dummy.kind == practice::PLAYBACK && prac.dummy.playing >= 0 && prac.dummy.at == 1)
+							fprintf(stderr, "practice: frame %llu playing recording %d (%zu frames)\n", (unsigned long long)prac.frame, prac.dummy.playing + 1, prac.dummy.recs[prac.dummy.playing].size());
 						if (prac.dummy.kind == practice::COUNTER && prac.dummy.fire == 3) fprintf(stderr, "practice: the dummy guarded, counters with %s\n", practice::COUNTERS[prac.dummy.counter].name);
 						m.m_in2 = ports[input_script::IN2] & ~live[2];
 					}
@@ -5965,13 +5998,23 @@ int main(int argc, char **argv)
 				if (prac.phase == practice_state::FIGHT && mode == 9) {
 					if (ram[0x35] == 2 && prac.start_state.empty()) { m.save_state(prac.start_state); prac.music = m.last_music(); }
 					if (!prac.start_state.empty() && (ram[0x35] & 0xfc) && !prac.out_at) prac.out_at = prac.frame;
-					if (prac.out_at && prac.frame - prac.out_at >= 60 ) {
+					// Reset position (its row, or Coin in the fight, either player's: no coin goes in) the same, at once
+					const bool coin = (~m.m_in0 & (IN0_COIN1 | IN0_COIN2)) != 0;
+					m.m_in0 |= IN0_COIN1 | IN0_COIN2;
+					if (coin && !prac.coin_was) prac.reset = true;
+					prac.coin_was = coin;
+					if (prac.reset && prac.start_state.empty()) prac.reset = false;   // (not yet: the fight's start not kept)
+					if ((prac.out_at && prac.frame - prac.out_at >= 60) || prac.reset) {
 						const bool ok = m.load_state_keep_clock(prac.start_state.data(), prac.start_state.size());   // (the clock kept: the sound carries on)
 						m.play_music(prac.music);   // (the stage's music again: the ring out's tune ended on a note held)
 						prac.out_at = 0;
 						for (auto &d : prac.dmg) d.reset();
 						prac.dummy.stunned = prac.dummy.guarded = prac.dummy.hit = false; prac.dummy.fire = prac.dummy.rest = 0;
-						fprintf(stderr, "practice: the round over (a ring out): back to the start%s\n", ok ? "" : " (failed)");
+						prac.dummy.restart();   // (Playback from a recording's top again)
+						prac.recording = false;   // (a recording stops there: played back from here)
+						prac.dummy_left = false;   // (the fight's start: the dummy on the right)
+						fprintf(stderr, "practice: %s: back to the start%s\n", prac.reset ? "Reset position" : "the round over (a ring out)", ok ? "" : " (failed)");
+						prac.reset = false;
 					}
 				}
 				m.set_practice_hud(prac.phase == practice_state::FIGHT);

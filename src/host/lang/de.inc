@@ -930,7 +930,13 @@ T(PR_HITBOXES_HELP, "Die Kollisionskugeln der Kämpfer über dem Kampf: Spieler 
 T(PR_RECORD, "Dummy aufnehmen")
 T(PR_RECORD_STOP, "Aufnahme beenden")
 T(PR_RECORD_HELP, "Deine Steuerung bewegt bis zu 10 Sekunden den Dummy, dein Kämpfer steht still (Menü öffnen zum Beenden). Dann spielt der Dummy es in Schleife ab.")
-T(PR_RECORDING, "Aufnahme: du steuerst den Dummy")
+T(PR_RECORDING, "Aufnahme {n}: du steuerst den Dummy")
+T(PR_SLOT, "Aufnahme")
+T(PR_SLOT_HELP, "Welche von 3 Aufnahmen Dummy aufnehmen macht und Wiedergabe abspielt. Zufall spielt eine der gemachten, jede Runde neu gewählt; Dummy aufnehmen füllt dann eine leere, sonst die älteste.")
+T(PR_SLOT_LEN, "{n} ({s} s)")
+T(PR_SLOT_EMPTY, "{n} (leer)")
+T(PR_RESET, "Position zurücksetzen")
+T(PR_RESET_HELP, "Beide Kämpfer zurück an den Start des Kampfes, in der Mitte. Im Kampf macht Münze dasselbe.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Anpassen")

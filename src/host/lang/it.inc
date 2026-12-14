@@ -930,7 +930,13 @@ T(PR_HITBOXES_HELP, "Le sfere di collisione dei lottatori sul combattimento: gio
 T(PR_RECORD, "Registra manichino")
 T(PR_RECORD_STOP, "Ferma registrazione")
 T(PR_RECORD_HELP, "I tuoi comandi muovono il manichino fino a 10 secondi mentre il tuo lottatore resta fermo (apri il menu per fermare). Poi il manichino lo ripete in loop.")
-T(PR_RECORDING, "Registrazione: controlli il manichino")
+T(PR_RECORDING, "Registrazione {n}: controlli il manichino")
+T(PR_SLOT, "Registrazione")
+T(PR_SLOT_HELP, "Quale delle 3 registrazioni crea Registra manichino e riproduce Riproduzione. Casuale riproduce una di quelle fatte, scelta di nuovo a ogni giro; Registra manichino ne riempie allora una vuota, o la più vecchia.")
+T(PR_SLOT_LEN, "{n} ({s} s)")
+T(PR_SLOT_EMPTY, "{n} (vuota)")
+T(PR_RESET, "Ripristina posizione")
+T(PR_RESET_HELP, "Entrambi i lottatori tornano all'inizio dell'incontro, al centro. Nell'incontro, Gettone fa lo stesso.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Personalizza")
