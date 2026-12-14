@@ -5855,7 +5855,7 @@ int main(int argc, char **argv)
 			if (prac.phase != practice_state::OFF && (g_match_board || online.playing())) practice_restarted();
 			// (the arcade's test menu asked for in Practice (F2, the menu's Service menu): Practice ends first, a restart, then the
 			// test button once past the boot, as the menu's row: the fight isn't the game's own)
-			if (prac.phase != practice_state::OFF && ((live[0] & IN0_TEST) || g_test_pending)) { practice_stop(); g_test_pending = true; fprintf(stderr, "practice: off (the test menu)\n"); }
+			if (prac.phase != practice_state::OFF && ((live[0] & IN0_TEST) || !(m.m_in0 & IN0_TEST) || g_test_pending)) { practice_stop(); g_test_pending = true; fprintf(stderr, "practice: off (the test menu)\n"); }
 			m.set_side_watch(prac.phase == practice_state::FIGHT);   // (Practice: the fighters' sides on screen, the picture's)
 			m.set_hitbox_watch(prac.phase == practice_state::FIGHT && cfg.practice_hitboxes);   // (Practice's hitboxes: the picture's, never online)
 			bool counter_hit = false;   // (Practice's Counter hit set for this frame: else the program as it is)
