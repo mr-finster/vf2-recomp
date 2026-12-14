@@ -4307,6 +4307,7 @@ int main(int argc, char **argv)
 		bool was_recording = false;
 		bool dummy_left = false;   // (the dummy on the left of the screen, facing right: the sides switched)
 		bool recording = false;       // (Record dummy: player 1's controls on the dummy, into dummy.recs[rec_into])
+		bool rec_wait = false;        // (Record dummy from the menu: nothing recorded, the dummy still, until the controls are let go once: the button that chose the row isn't the recording's first move)
 		int rec_into = 0;
 		bool start_was = false;       // (Start in the fight: Reset position)
 		bool reset = false;           // (Reset position asked: done with a ring out's way back, at once)
@@ -4403,6 +4404,7 @@ int main(int argc, char **argv)
 		m.set_practice_hud(false);
 		m.set_test_chamber(false);
 		m.set_side_watch(false);
+		m.set_hitbox_watch(false);   // (not left reading through an online match)
 	};
 	auto practice_stop = [&] {
 		if (prac.phase == practice_state::OFF) return;
@@ -4411,6 +4413,7 @@ int main(int argc, char **argv)
 		m.set_practice_hud(false);
 		m.set_test_chamber(false);
 		m.set_side_watch(false);
+		m.set_hitbox_watch(false);   // (not left reading through an online match)
 		reset_game();
 	};
 	std::function<menu_page()> practice_page;
@@ -4481,7 +4484,7 @@ int main(int argc, char **argv)
 				if (prac.recording) { prac.recording = false; menu.close(); return; }   // (stopped: the frame loop puts it on Playback)
 				prac.dummy.slot = cfg.practice_slot;
 				prac.rec_into = prac.dummy.record_slot();
-				prac.dummy.recs[prac.rec_into].clear(); prac.dummy.made[prac.rec_into] = 0; prac.recording = true;
+				prac.dummy.recs[prac.rec_into].clear(); prac.dummy.made[prac.rec_into] = 0; prac.recording = true; prac.rec_wait = true;
 				menu.close();
 				menu.toast(tr::fill(tr::PR_RECORDING, { { "n", std::to_string(prac.rec_into + 1) } }), 3);
 			} });
@@ -5951,9 +5954,11 @@ int main(int argc, char **argv)
 					}
 					const bool right = prac.dummy_left;
 					if (prac.recording) {   // (Record dummy: player 1's controls the dummy's, player 1 held still; 10 s at most)
-						const uint8_t mine = uint8_t(live[1] | uint8_t(~ports[input_script::IN1]));   // (the pad's or a script's)
+						const uint8_t held = uint8_t(live[1] | uint8_t(~ports[input_script::IN1]));   // (the pad's or a script's)
+						if (prac.rec_wait && !held) prac.rec_wait = false;
+						const uint8_t mine = prac.rec_wait ? 0 : held;
 						auto &rec = prac.dummy.recs[prac.rec_into];
-						rec.push_back(right ? practice::mirror(mine) : mine);   // (kept as if facing left: played back the way it then faces)
+						if (!prac.rec_wait) rec.push_back(right ? practice::mirror(mine) : mine);   // (kept as if facing left: played back the way it then faces)
 						live[2] = mine; live[1] = 0;
 						m.m_in1 = 0xff;   // (player 1 still: nothing pressed, a script's or the pad's)
 						m.m_in2 = ports[input_script::IN2] & ~live[2];
