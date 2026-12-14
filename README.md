@@ -64,6 +64,7 @@ screen's refresh rate.
 | The arcade's debug mode (Menu > Arcade settings > Debug mode): CPU load, polygon count, hits, and its debug menu | Working (new), offline only |
 | A stage select for a versus (Menu > Arcade settings > Stage select): the stage two players' first fight is on, the arcade's order on from it | Working (new), offline only |
 | Online play | Experimental: rollback netplay, a random opponent or a friend by room code, no setup (see [Online play](#online-play-experimental)) |
+| Practice mode (menu > Practice): a dummy to train on, recordings, input display, damage, hitboxes | Working (new), offline only: see [Practice](#practice) |
 
 ## Random fighters
 
@@ -182,6 +183,25 @@ fighter's other costume, the one player 2 wears in a mirror match.
   debug mode: Lion's first costume with a different vest (black for MUE, white for KOJAC), Akira's moves and voice,
   and Lion's idle and walking animations. They may have been debug test characters, or placeholders for fighters
   that were planned and never made.
+
+## Practice
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/mr-finster/vf2-recomp/media/v0.1.27/practice.jpg" alt="Practice in Virtua Fighter 2 Recomp: the input display on the left and a hit's damage under the energy bar" width="800">
+</p>
+
+**Practice**, on the menu's main page, is a fight against a dummy, with no clock or rounds. The dummy can stand,
+crouch, guard (low, or high and low), guard then counter with a move you choose, or play back what you record on it
+(**Record dummy**, up to 10 seconds, 3 recordings kept, one of them or a random one each time round).
+
+Its tools: the **input display** (yours and the dummy's, in the arcade's own button badges), each hit's **damage**
+and a combo's hits, **Counter hit**, **Hitboxes** (the game's own collision spheres over the fight), the stage, and
+a ring size up to Unlimited. Start in a Practice fight puts both fighters back where the fight began. Your fighter
+and the dummy's can each be Normal, Random or a Seed. Practice is offline only.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/mr-finster/vf2-recomp/media/v0.1.27/hitboxes.jpg" alt="Practice with Hitboxes on: the game's collision spheres drawn over both fighters" width="800">
+</p>
 
 ## Play
 
