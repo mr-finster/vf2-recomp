@@ -945,7 +945,7 @@ T(PR_SLOT_HELP, "Which of 3 recordings Record dummy makes and Playback plays. Ra
 T(PR_SLOT_LEN, "{n} ({s} s)")
 T(PR_SLOT_EMPTY, "{n} (empty)")
 T(PR_RESET, "Reset position")
-T(PR_RESET_HELP, "Both fighters back where the fight began, in the middle. In the fight, Coin does the same.")
+T(PR_RESET_HELP, "Both fighters back where the fight began, in the middle. In the fight, Start does the same.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Customize")   // Game > Customize: its row, and the screen's title (big, bold italic)

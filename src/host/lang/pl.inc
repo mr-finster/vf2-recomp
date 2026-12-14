@@ -936,7 +936,7 @@ T(PR_SLOT_HELP, "Które z 3 nagrań tworzy Nagraj manekina i odtwarza Odtwarzani
 T(PR_SLOT_LEN, "{n} ({s} s)")
 T(PR_SLOT_EMPTY, "{n} (puste)")
 T(PR_RESET, "Resetuj pozycję")
-T(PR_RESET_HELP, "Obaj zawodnicy wracają tam, gdzie zaczęła się walka, na środek. W walce Moneta robi to samo.")
+T(PR_RESET_HELP, "Obaj zawodnicy wracają tam, gdzie zaczęła się walka, na środek. W walce Start robi to samo.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Wygląd")

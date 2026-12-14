@@ -937,7 +937,7 @@ T(PR_SLOT_HELP, "Mankeni kaydet'in yaptığı ve Oynatma'nın çaldığı, 3 kay
 T(PR_SLOT_LEN, "{n} ({s} sn)")
 T(PR_SLOT_EMPTY, "{n} (boş)")
 T(PR_RESET, "Konumu sıfırla")
-T(PR_RESET_HELP, "İki dövüşçü de dövüşün başladığı yere, ortaya döner. Dövüşte Jeton da aynısını yapar.")
+T(PR_RESET_HELP, "İki dövüşçü de dövüşün başladığı yere, ortaya döner. Dövüşte Start da aynısını yapar.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Özelleştir")

@@ -936,7 +936,7 @@ T(PR_SLOT_HELP, "3개의 녹화 중 더미 녹화가 만들고 재생이 재생�
 T(PR_SLOT_LEN, "{n} ({s}초)")
 T(PR_SLOT_EMPTY, "{n} (비어 있음)")
 T(PR_RESET, "위치 초기화")
-T(PR_RESET_HELP, "두 캐릭터를 대전 시작 위치, 가운데로 되돌림. 대전 중에는 코인도 같음.")
+T(PR_RESET_HELP, "두 캐릭터를 대전 시작 위치, 가운데로 되돌림. 대전 중에는 스타트도 같음.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "커스터마이즈")

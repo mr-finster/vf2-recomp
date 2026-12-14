@@ -936,7 +936,7 @@ T(PR_SLOT_HELP, "Welche von 3 Aufnahmen Dummy aufnehmen macht und Wiedergabe abs
 T(PR_SLOT_LEN, "{n} ({s} s)")
 T(PR_SLOT_EMPTY, "{n} (leer)")
 T(PR_RESET, "Position zurücksetzen")
-T(PR_RESET_HELP, "Beide Kämpfer zurück an den Start des Kampfes, in der Mitte. Im Kampf macht Münze dasselbe.")
+T(PR_RESET_HELP, "Beide Kämpfer zurück an den Start des Kampfes, in der Mitte. Im Kampf macht Start dasselbe.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Anpassen")

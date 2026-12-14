@@ -936,7 +936,7 @@ T(PR_SLOT_HELP, "Cuál de las 3 grabaciones hace Grabar muñeco y cuál reproduc
 T(PR_SLOT_LEN, "{n} ({s} s)")
 T(PR_SLOT_EMPTY, "{n} (vacía)")
 T(PR_RESET, "Reiniciar posición")
-T(PR_RESET_HELP, "Ambos luchadores vuelven al inicio del combate, en el centro. En el combate, Moneda hace lo mismo.")
+T(PR_RESET_HELP, "Ambos luchadores vuelven al inicio del combate, en el centro. En el combate, Start hace lo mismo.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Personalizar")

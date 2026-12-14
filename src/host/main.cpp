@@ -4307,7 +4307,7 @@ int main(int argc, char **argv)
 		bool dummy_left = false;   // (the dummy on the left of the screen, facing right: the sides switched)
 		bool recording = false;       // (Record dummy: player 1's controls on the dummy, into dummy.recs[rec_into])
 		int rec_into = 0;
-		bool coin_was = false;        // (Coin in the fight: Reset position)
+		bool start_was = false;       // (Start in the fight: Reset position)
 		bool reset = false;           // (Reset position asked: done with a ring out's way back, at once)
 		bool redo_cpu = false;        // (the dummy to or from the CPU in a fight: the select again too)
 		bool redo = false;            // (the dummy's fighter or the stage changed in a fight: the select again once the menu's closed)
@@ -5565,7 +5565,7 @@ int main(int argc, char **argv)
 			if (menu.is_open()) practice_hide();
 			else if (prac.redo || prac.redo_cpu) {
 				practice::DummyInput kept = prac.dummy;
-				if (prac.recording && !kept.recs[prac.rec_into].empty()) { cfg.practice_dummy = practice::PLAYBACK; kept.made[prac.rec_into] = ++kept.n_made; }   // (a recording cut off: played back, as one stopped)
+				if ((prac.recording || prac.was_recording) && !kept.recs[prac.rec_into].empty()) { cfg.practice_dummy = practice::PLAYBACK; kept.made[prac.rec_into] = ++kept.n_made; }   // (a recording cut off: played back, as one stopped)
 				practice_reset();
 				prac = practice_state();
 				prac.phase = practice_state::STARTING;
@@ -5998,11 +5998,13 @@ int main(int argc, char **argv)
 				if (prac.phase == practice_state::FIGHT && mode == 9) {
 					if (ram[0x35] == 2 && prac.start_state.empty()) { m.save_state(prac.start_state); prac.music = m.last_music(); }
 					if (!prac.start_state.empty() && (ram[0x35] & 0xfc) && !prac.out_at) prac.out_at = prac.frame;
-					// Reset position (its row, or Coin in the fight, either player's: no coin goes in) the same, at once
-					const bool coin = (~m.m_in0 & (IN0_COIN1 | IN0_COIN2)) != 0;
-					m.m_in0 |= IN0_COIN1 | IN0_COIN2;
-					if (coin && !prac.coin_was) prac.reset = true;
-					prac.coin_was = coin;
+					// Reset position (its row, or Start in the fight, either player's: the game has no use for it there (kept
+					// from it: no challenger's Start on a CPU dummy either), and it's on every pad and keyboard, the PC way's
+					// too, where Coin isn't) the same, at once
+					const bool start = (~m.m_in0 & (IN0_START1 | IN0_START2)) != 0;
+					m.m_in0 |= IN0_START1 | IN0_START2;
+					if (start && !prac.start_was) prac.reset = true;
+					prac.start_was = start;
 					if (prac.reset && prac.start_state.empty()) prac.reset = false;   // (not yet: the fight's start not kept)
 					if ((prac.out_at && prac.frame - prac.out_at >= 60) || prac.reset) {
 						const bool ok = m.load_state_keep_clock(prac.start_state.data(), prac.start_state.size());   // (the clock kept: the sound carries on)

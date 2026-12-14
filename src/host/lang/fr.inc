@@ -936,7 +936,7 @@ T(PR_SLOT_HELP, "Lequel des 3 enregistrements Enregistrer le mannequin crée et 
 T(PR_SLOT_LEN, "{n} ({s} s)")
 T(PR_SLOT_EMPTY, "{n} (vide)")
 T(PR_RESET, "Replacer les combattants")
-T(PR_RESET_HELP, "Les deux combattants reviennent au début du combat, au centre. En combat, Pièce fait de même.")
+T(PR_RESET_HELP, "Les deux combattants reviennent au début du combat, au centre. En combat, Start fait de même.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Personnaliser")
