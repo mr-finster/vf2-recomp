@@ -5921,7 +5921,7 @@ int main(int argc, char **argv)
 				if (prac.was_recording && !prac.recording) {   // (a recording over, stopped or 10 s: played back)
 					prac.dummy.kind = cfg.practice_dummy = practice::PLAYBACK; prac.dummy.restart();
 					if (!prac.dummy.recs[prac.rec_into].empty()) prac.dummy.made[prac.rec_into] = ++prac.dummy.n_made;
-					fprintf(stderr, "practice: recorded %zu frames into recording %d, played back\n", prac.dummy.recs[prac.rec_into].size(), prac.rec_into + 1);
+					fprintf(stderr, "practice: recorded %zu frames into recording %d, played back (frame %llu)\n", prac.dummy.recs[prac.rec_into].size(), prac.rec_into + 1, (unsigned long long)prac.frame);
 				}
 				prac.was_recording = prac.recording;
 				prac.dummy.slot = cfg.practice_slot;
@@ -5931,7 +5931,7 @@ int main(int argc, char **argv)
 					return v;
 				}();
 				if (prac.phase == practice_state::FIGHT && std::find(test_record.begin(), test_record.end(), long(prac.frame - prac.phase_at)) != test_record.end()) {
-					prac.rec_into = prac.dummy.record_slot(); prac.dummy.recs[prac.rec_into].clear(); prac.recording = true;
+					prac.rec_into = prac.dummy.record_slot(); prac.dummy.recs[prac.rec_into].clear(); prac.recording = true; prac.rec_wait = getenv("VF2_TEST_RECORD_WAIT") != nullptr;   // (tests: as the menu's row)
 					fprintf(stderr, "practice: recording into %d\n", prac.rec_into + 1);
 				}
 				if (test_record.size() > 1 && prac.recording && prac.dummy.recs[prac.rec_into].size() >= 180) prac.recording = false;
@@ -5955,7 +5955,7 @@ int main(int argc, char **argv)
 					const bool right = prac.dummy_left;
 					if (prac.recording) {   // (Record dummy: player 1's controls the dummy's, player 1 held still; 10 s at most)
 						const uint8_t held = uint8_t(live[1] | uint8_t(~ports[input_script::IN1]));   // (the pad's or a script's)
-						if (prac.rec_wait && !held) prac.rec_wait = false;
+						if (prac.rec_wait && !held) { prac.rec_wait = false; fprintf(stderr, "practice: recording from here (the controls let go, frame %llu)\n", (unsigned long long)prac.frame); }
 						const uint8_t mine = prac.rec_wait ? 0 : held;
 						auto &rec = prac.dummy.recs[prac.rec_into];
 						if (!prac.rec_wait) rec.push_back(right ? practice::mirror(mine) : mine);   // (kept as if facing left: played back the way it then faces)
