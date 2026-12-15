@@ -1328,9 +1328,22 @@ bool Online::room2_repick_due()
 	const RoomMember &m = *r2;
 	if (!m.in_seat || ph != Phase::playing || !session || session->state() != vfnet::Session::State::running) return false;
 	if (!m.has_rules || !m.rule_change || !r2_peer_repick) return false;
-	if (decided_in != 1 && decided_in != 2) return false;   // (a won match: no draw)
 	if (m.next_ready() || m.phase != "PLAYING" || m.reported_n < 0 || m.n != m.reported_n + 1) return false;
-	return rematch_coming() && score.players_now() != 3;
+	if (decided_in == 1 || decided_in == 2) {   // (a won match: no draw)
+		if (rematch_coming() && score.players_now() != 3) return true;
+	}
+	// (VF2's quick Start: from the KO on a Start takes the loser out and straight to New Challenger, back in a few frames
+	// later and in through the select, before the held reading ever has them out: no decided_in, no rematch_coming, and
+	// the winner's fighter was kept (roomtest's playon_change_on, a Start within half a second). The same rematch read
+	// from the RAM's own reading as each frame ran (out_from): one player out since this match's decision and back in,
+	// the other never out, the select not over yet or the Start under 4 s ago)
+	if (score.players_now() != 3 || !m.decided_frame) return false;
+	const size_t at = session->inputs(local_player()).size();
+	int outs = 0, who = -1;
+	for (int p = 0; p < 2; p++)
+		if (out_from[p] != SIZE_MAX && out_from[p] + 10 >= m.decided_frame) { outs++; who = p; }
+	if (outs != 1) return false;
+	return vf2net::in_select(board) || at - out_from[who] < 240;
 }
 
 void Online::room2_repick()
