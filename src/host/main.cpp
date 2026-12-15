@@ -4417,6 +4417,7 @@ int main(int argc, char **argv)
 		reset_game();
 	};
 	std::function<menu_page()> practice_page;
+	std::function<menu_page()> practice_fighters_page;
 	// Your fighter and the dummy's: Normal, Random or a Seed, as Cheats' rows (add_fighter_rows), Practice's own
 	// (cfg.practice_random), given the game as Practice starts. The dummy's Normal: the fighter under it, picked for it
 	// at the select. Random's seed said under it while it plays, and kept (Seed offers it)
@@ -4425,7 +4426,7 @@ int main(int argc, char **argv)
 		auto fr = practice_rows[pl] = std::make_shared<fighter_rows>();
 		fr->setting = &cfg.practice_random[pl]; fr->named = &cfg.practice_named[pl];
 		fr->label = pl ? tr::PR_FIGHTER : tr::F_YOUR_FIGHTER; fr->help = pl ? tr::PR_DUMMY_FIGHTER_HELP : tr::PR_YOUR_FIGHTER_HELP; fr->seed_help = tr::C_SEED_HELP;
-		fr->rebuild = [&](int sel) { menu.replace(practice_page(), sel); };
+		fr->rebuild = [&](int sel) { menu.replace(practice_fighters_page(), sel); };
 		fr->changed = [&] { cfg_dirty = true; if (prac.phase != practice_state::OFF) prac.redo = true; };   // (in a fight: the select again once the menu's closed)
 		fr->in_use = [&, pl] { return prac.phase == practice_state::FIGHT && booted_random[pl] == "*" ? m.random_fighter_name(pl) : std::string(); };
 	}
@@ -4435,6 +4436,19 @@ int main(int argc, char **argv)
 			[&](int d) { cfg.practice_fighter = wrap(cfg.practice_fighter + d, practice::N_FIGHTERS); cfg_dirty = true; if (prac.phase != practice_state::OFF) prac.redo = true; } };
 		it.sub = true;
 		items.push_back(it);
+	};
+	// Practice > Fighters: your fighter and the dummy's, a page of their own (VF1's). The row's value both, "Random / Lau"
+	auto practice_fighter_value = [&](int pl) {
+		const std::string &v = cfg.practice_random[pl];
+		if (v == "*") return std::string(tr::FIGHTER_RANDOM);
+		if (!v.empty()) return v;
+		return pl ? std::string(practice::FIGHTER_NAME[cfg.practice_fighter]) : std::string(tr::FIGHTER_NORMAL);
+	};
+	practice_fighters_page = [&] {
+		menu_page p{ tr::PR_FIGHTERS, "", {} };
+		for (int pl = 0; pl < 2; pl++) add_fighter_rows(p.items, practice_rows[pl]);
+		p.items.push_back(back_item());
+		return p;
 	};
 	practice_page = [&] {
 		menu_page p{ tr::PR_PAGE, "", {} };
@@ -4494,10 +4508,12 @@ int main(int argc, char **argv)
 		p.items.push_back({ tr::PR_COUNTER_HIT, tr::PR_COUNTER_HIT_HELP,
 			[&] { return on_off(cfg.practice_counter_hit); },
 			[&](int) { cfg.practice_counter_hit = !cfg.practice_counter_hit; cfg_dirty = true; } });
-		p.items.push_back({ tr::PR_HITBOXES, tr::PR_HITBOXES_HELP,
-			[&] { return on_off(cfg.practice_hitboxes); },
-			[&](int) { cfg.practice_hitboxes = !cfg.practice_hitboxes; cfg_dirty = true; } });
-		for (int pl = 0; pl < 2; pl++) add_fighter_rows(p.items, practice_rows[pl]);
+		p.items.push_back({ tr::PR_FIGHTERS, tr::PR_FIGHTERS_HELP,   // (yours and the dummy's: a page of their own as VF1's, Practice's rows fitting whole)
+			[&] { return practice_fighter_value(0) + " / " + practice_fighter_value(1); },
+			{}, [&] {
+				for (auto &fr : practice_rows) fr->st.typing = fr->st.pending = false;   // (a Seed left with none typed plays as Random: shown as Random again)
+				menu.push(practice_fighters_page());
+			} });
 		p.items.push_back({ tr::PR_STAGE, tr::PR_STAGE_HELP,
 			[&] { return cfg.practice_stage ? tr::fill(tr::PR_STAGE_OF, { { "fighter", practice::STAGE_FIGHTER[cfg.practice_stage - 1] } }) : std::string(tr::FIGHTER_RANDOM); },
 			[&](int d) { cfg.practice_stage = wrap(cfg.practice_stage + d, 12); cfg_dirty = true; if (prac.phase != practice_state::OFF) prac.redo = true; } });
@@ -4513,6 +4529,9 @@ int main(int argc, char **argv)
 		p.items.push_back({ tr::PR_DAMAGE, tr::PR_DAMAGE_HELP,
 			[&] { return on_off(cfg.practice_damage); },
 			[&](int) { cfg.practice_damage = !cfg.practice_damage; cfg_dirty = true; } });
+		p.items.push_back({ tr::PR_HITBOXES, tr::PR_HITBOXES_HELP,
+			[&] { return on_off(cfg.practice_hitboxes); },
+			[&](int) { cfg.practice_hitboxes = !cfg.practice_hitboxes; cfg_dirty = true; } });
 		if (prac.phase != practice_state::OFF)
 			p.items.push_back({ tr::PR_STOP, tr::PR_STOP_HELP, {}, {}, [&] { practice_stop(); } });
 		p.items.push_back(back_item());
