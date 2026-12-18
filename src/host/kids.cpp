@@ -240,9 +240,10 @@ int run(const start &s)
 	// Render scale: Kids' own (kids_scale), not VF2's. VF2's is in its 384 lines and cheap there (its 3D); taken here it
 	// was in Kids' 448 lines on VDP2's compositing, a dot at a time: VF2's Auto 6x made 2688 lines a picture, 17.5 ms
 	// of an M4 Max's GPU at 16:9 (a 1152-line window showing a fifth of them), and smooth motion at 120 Hz fell to 80
-	// pictures a second (reports of VF Kids running slowly). None chosen yet: the window's fit (below). VF2's kept
+	// pictures a second (reports of VF Kids running slowly). None chosen yet: the window's fit (below), or on a Steam Deck
+	// its 2x, as VF2's (the fit, docked, would be 3x or 4x). VF2's kept
 	const int vf2_scale = cfg.scale;
-	cfg.scale = cfg.kids_scale > 0 ? cfg.kids_scale : 0;
+	cfg.scale = cfg.kids_scale > 0 ? cfg.kids_scale : getenv("SteamDeck") ? 2 : 0;
 	if (s.arg_scale) cfg.scale = std::clamp(s.arg_scale, 1, MAX_SCALE);
 	if (s.arg_aspect >= 0) cfg.aspect = s.arg_aspect;
 	if (s.arg_full >= 0) cfg.fullscreen = s.arg_full;

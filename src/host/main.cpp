@@ -1082,6 +1082,12 @@ int main(int argc, char **argv)
 			if (r != kids::PLAY_VF2) return r;
 			fprintf(stderr, "Virtua Fighter 2 this time\n");
 			cfg.game.clear();   // (kids.cpp has put VF2's settings.ini back to VF2: this run's saves keep it so)
+			{   // (Kids' own rows as Kids left them: VF2's saves from here on don't put back the ones read before it ran)
+				settings k;
+				k.load(settings_path);
+				cfg.backdrop_turns = k.backdrop_turns; cfg.crisp_3d = k.crisp_3d; cfg.sharp_texels = k.sharp_texels;
+				cfg.arcade_shadows = k.arcade_shadows; cfg.kids_window_scale = k.kids_window_scale; cfg.kids_scale = k.kids_scale;
+			}
 			links::running(data);
 		}
 #endif
