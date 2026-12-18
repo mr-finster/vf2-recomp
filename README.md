@@ -187,7 +187,7 @@ fighter's other costume, the one player 2 wears in a mirror match.
 ## Practice
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/mr-finster/vf2-recomp/media/v0.1.27/practice.jpg" alt="Practice in Virtua Fighter 2 Recomp: the input display on the left and a hit's damage under the energy bar" width="800">
+  <img src="https://raw.githubusercontent.com/mr-finster/vf2-recomp/media/v1.0.0/practice.jpg" alt="Practice in Virtua Fighter 2 Recomp: the input display on the left and a hit's damage under the energy bar" width="800">
 </p>
 
 **Practice**, on the menu's main page, is a fight against a dummy, with no clock or rounds. The dummy can stand,
@@ -200,7 +200,7 @@ a ring size up to Unlimited. Start in a Practice fight puts both fighters back w
 and the dummy's can each be Normal, Random or a Seed. Practice is offline only.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/mr-finster/vf2-recomp/media/v0.1.27/hitboxes.jpg" alt="Practice with Hitboxes on: the game's collision spheres drawn over both fighters" width="800">
+  <img src="https://raw.githubusercontent.com/mr-finster/vf2-recomp/media/v1.0.0/hitboxes.jpg" alt="Practice with Hitboxes on: the game's collision spheres drawn over both fighters" width="800">
 </p>
 
 ## Play
