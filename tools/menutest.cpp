@@ -611,6 +611,33 @@ int main(int argc, char **argv)
 	s.address.clear();
 	again();
 
+	// Host and Join on Play by address: the Online screen, one, More and Play by address under it gone (two Online pages)
+	{
+		const size_t depth = gm.depth();
+		gm.select_row(1);
+		for (int i = 0; i < 3; i++) key(SDL_SCANCODE_RIGHT);
+		key(SDL_SCANCODE_RETURN);   // (More)
+		key(SDL_SCANCODE_RETURN);   // (Play by address)
+		key(SDL_SCANCODE_RETURN);   // (Host)
+		check(top() == tr::P_ONLINE.c_str() && gm.depth() == depth && o.phase() == Online::Phase::hosting,
+		      ("Host by address: hosting, one Online page (" + std::to_string(gm.depth()) + " deep, " + std::to_string(depth) + " before)").c_str());
+		o.stop();
+		again();
+		gm.select_row(1);
+		for (int i = 0; i < 3; i++) key(SDL_SCANCODE_RIGHT);
+		key(SDL_SCANCODE_RETURN);   // (More)
+		key(SDL_SCANCODE_RETURN);   // (Play by address)
+		key(SDL_SCANCODE_DOWN);
+		key(SDL_SCANCODE_RETURN);   // (Join)
+		text("192.168.1.20");
+		key(SDL_SCANCODE_RETURN);
+		check(top() == tr::P_ONLINE.c_str() && gm.depth() == depth && o.phase() == Online::Phase::joining,
+		      ("Join by address: joining, one Online page (" + std::to_string(gm.depth()) + " deep, " + std::to_string(depth) + " before)").c_str());
+		o.stop();
+		s.address.clear();
+		again();
+	}
+
 	// Settings, in More under Play by address: Random's max ping, a step at a time (Any, 80, 100, ...), and the chime
 	gm.select_row(1);
 	for (int i = 0; i < 3; i++) key(SDL_SCANCODE_RIGHT);
@@ -1402,6 +1429,20 @@ int main(int argc, char **argv)
 			check(top() == tr::P_ONLINE.c_str() && gm.depth() == depth && (o.phase() == Online::Phase::joining || o.in_room2()),
 			      ("the code typed: joining, one Online page (" + std::to_string(gm.depth()) + " deep, " + std::to_string(depth) + " before)").c_str());
 			o.stop();
+			o.set_rooms({});
+			again();
+		}
+		{   // a Rooms 2 room kept selected as its table changes (its key the room's, not seat A's player's)
+			Online::RoomRow t;
+			t.v2 = true; t.room = "DOJO"; t.code = "R2DOJO"; t.name[0] = "AKIRA"; t.name[1] = "LAU"; t.country[0] = "JP";
+			o.set_rooms({ t });
+			again();
+			gm.select_row(8);   // (its row: B_ROW0)
+			const int was = gm.selected();
+			t.name[0] = "JACKY";   // (another at seat A)
+			o.set_rooms({ t });
+			again();
+			check(was == 8 && gm.selected() == was, ("Rooms 2: its row still selected as the table changes (" + std::to_string(was) + ", now " + std::to_string(gm.selected()) + ")").c_str());
 			o.set_rooms({});
 			again();
 		}
