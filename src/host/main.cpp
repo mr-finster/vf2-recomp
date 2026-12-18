@@ -807,35 +807,42 @@ bool first_launch(const std::string &data, const std::string &folder, romset::re
 		}
 		if (chosen.files.empty()) return false;
 		std::string f = chosen.files[0];
+		std::string picked;   // (Android: the picked set's copy, checked before it takes vf2.zip's place)
 #if defined(__ANDROID__)
 		// Android's picker hands back a content:// URI, which only SDL can read (not fopen): copy
-		// the set through SDL into roms/vf2.zip, then read it back as a plain file.
+		// the set through SDL into vf2.zip.part where it goes, read it back as a plain file, and only
+		// once it passes the check is it named vf2.zip (a bad pick never over a good set)
 		if (f.rfind("content://", 0) == 0) {
-			fs::create_directories(roms, ec);
+			fs::create_directories(dest, ec);
 			size_t n = 0;
 			void *d = SDL_LoadFile(f.c_str(), &n);
 			if (!d) {
 				note = tr::fill(tr::ROMS_NO_READ, { { "why", SDL_GetError() } });
 				continue;
 			}
-			const bool wrote = save_blob(zip.string(), d, n);
+			picked = (dest / "vf2.zip.part").string();
+			const bool wrote = save_blob(picked, d, n);
 			SDL_free(d);
 			if (!wrote) {
-				note = tr::fill(tr::ROMS_NO_COPY_HERE, { { "folder", roms.string() } });
+				fs::remove(picked, ec);
+				note = tr::fill(tr::ROMS_NO_COPY_HERE, { { "folder", dest.string() } });
 				continue;
 			}
-			f = zip.string();
+			f = picked;
 		}
 #endif
 		romset::result r = romset::load(f);
 		if (!r.ok) {
-			note = tr::fill(tr::ROMS_NOT_A_SET, { { "file", fs::path(f).filename().string() }, { "why", r.error }, { "where", where } });
+			if (!picked.empty()) fs::remove(picked, ec);
+			note = tr::fill(tr::ROMS_NOT_A_SET, { { "file", picked.empty() ? fs::path(f).filename().string() : std::string("vf2.zip") }, { "why", r.error }, { "where", where } });
 			continue;
 		}
 		fs::create_directories(dest, ec);
-		if (!fs::equivalent(f, dest / "vf2.zip", ec)) fs::copy_file(f, dest / "vf2.zip", fs::copy_options::overwrite_existing, ec);
+		if (!picked.empty()) fs::rename(picked, dest / "vf2.zip", ec);   // (it passed: now the set)
+		else if (!fs::equivalent(f, dest / "vf2.zip", ec)) fs::copy_file(f, dest / "vf2.zip", fs::copy_options::overwrite_existing, ec);
 		if (ec) {
 			note = tr::fill(tr::ROMS_NO_COPY, { { "folder", dest.string() }, { "why", ec.message() } });
+			if (!picked.empty()) fs::remove(picked, ec);
 			continue;
 		}
 		out = std::move(r);
@@ -5697,12 +5704,17 @@ int main(int argc, char **argv)
 					const std::string shots = data + "/Screenshots";
 					std::filesystem::create_directories(shots, ec);
 					char name[64];
-					do snprintf(name, sizeof name, "/vf2_%04d.png", ++shot);
-					while (std::filesystem::exists(shots + name, ec) && shot < 9999);
-					std::vector<uint32_t> px;
-					int w = 0, h = 0;
-					shown_pixels(px, w, h);
-					write_png((shots + name).c_str(), px.data(), w, h);
+					do snprintf(name, sizeof name, "/vf2_%04d.png", ++shot);   // (past 9999: five digits, vf2_10000.png)
+					while (std::filesystem::exists(shots + name, ec) && shot < 99999);
+					if (std::filesystem::exists(shots + name, ec)) {   // (no name free: none taken, none written over)
+						shot = 0;
+						fprintf(stderr, "screenshot: not taken: no free name left in %s (vf2_0001.png to vf2_99999.png there)\n", shots.c_str());
+					} else {
+						std::vector<uint32_t> px;
+						int w = 0, h = 0;
+						shown_pixels(px, w, h);
+						write_png((shots + name).c_str(), px.data(), w, h);
+					}
 				}
 			}
 		}
