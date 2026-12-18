@@ -1799,9 +1799,12 @@ int run(const start &s)
 					fs::create_directories(shots, ec);
 					static int shot = 0;
 					char name[64];
-					do snprintf(name, sizeof name, "/vfkids_%04d.png", ++shot);
-					while (fs::exists(shots + name, ec) && shot < 9999);
-					if (w > 0 && write_png((shots + name).c_str(), px.data(), w, h)) fprintf(stderr, "saved %s%s (%dx%d)\n", shots.c_str(), name, w, h);
+					do snprintf(name, sizeof name, "/vfkids_%04d.png", ++shot);   // (past 9999: five digits, vfkids_10000.png)
+					while (fs::exists(shots + name, ec) && shot < 99999);
+					if (fs::exists(shots + name, ec)) {   // (no name free: none taken, none written over)
+						shot = 0;
+						fprintf(stderr, "screenshot: not taken: no free name left in %s (vfkids_0001.png to vfkids_99999.png there)\n", shots.c_str());
+					} else if (w > 0 && write_png((shots + name).c_str(), px.data(), w, h)) fprintf(stderr, "saved %s%s (%dx%d)\n", shots.c_str(), name, w, h);
 				}
 			}
 		}
