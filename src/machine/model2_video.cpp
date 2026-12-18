@@ -205,6 +205,10 @@ inline u16 model2_video::float_to_zval(float floatval, s32 z_adjust)
 		return 0xffff; // above 14 is too large
 }
 
+// (the most vertices a clip can leave: a quad through the free camera's near plane and the 4 sides makes up to 9, and
+// a twisted one more; past this the rest left off, never written beyond the arrays)
+static constexpr int32_t CLIP_VERTS = 16;
+
 static int32_t clip_polygon(poly_vertex *v, int32_t num_vertices, poly_vertex *vout, model2_video::plane clip_plane)
 {
 	int32_t outcount = 0;
@@ -220,14 +224,14 @@ static int32_t clip_polygon(poly_vertex *v, int32_t num_vertices, poly_vertex *v
 		const int32_t nextvert = (i + 1) % num_vertices;
 
 		/* if the current point is inside the plane, add it */
-		if (curin)
+		if (curin && outcount < CLIP_VERTS)
 			out[outcount++] = *cur;
 
 		const float nextdot = dot_product(v[nextvert], clip_plane.normal);
 		const int32_t nextin = (nextdot >= clip_plane.distance) ? 1 : 0;
 
 		/* Add a clipped vertex if one end of the current edge is inside the plane and the other is outside */
-		if ((curin != nextin) && !std::isnan(curdot) && !std::isnan(nextdot))
+		if ((curin != nextin) && !std::isnan(curdot) && !std::isnan(nextdot) && outcount < CLIP_VERTS)
 		{
 			const float scale = (clip_plane.distance - curdot) / (nextdot - curdot);
 
@@ -775,7 +779,7 @@ void model2_video::model2_3d_process_polygon(raster_state *raster, u32 attr)
 	if (cull == false)
 	{
 		int32_t clipped_verts;
-		poly_vertex verts_in[8], verts_out[8];
+		poly_vertex verts_in[CLIP_VERTS], verts_out[CLIP_VERTS];
 
 		for (int i = 0; i < NumVerts; i++)
 			verts_in[i] = object.v[i];
@@ -817,45 +821,52 @@ void model2_video::model2_3d_process_polygon(raster_state *raster, u32 attr)
 			zpoly = raster->poly_sorted_list[object.z];
 
 			/* go through the clipped vertex list, adding polygons */
-			polygon *poly = &raster->poly_list[raster->poly_list_index++];
+			// (one of 8 vertices or fewer as ever; more (the free camera's near plane: up to 9) a fan of pieces of 8 at
+			// most, as each polygon holds, all from vertex 0: the same pixels for a convex one)
+			for (int s = 1, k; clipped_verts - s >= 2 && raster->poly_list_index < MAX_POLYGONS - 1; s += k - 1)
+			{
+				k = std::min(clipped_verts - s, 7);
+				polygon *poly = &raster->poly_list[raster->poly_list_index++];
 
-			/* copy the object information */
-			poly->z = object.z;
-			poly->texheader[0] = object.texheader[0];
-			poly->texheader[1] = object.texheader[1];
-			poly->texheader[2] = object.texheader[2];
-			poly->texheader[3] = object.texheader[3];
-			poly->luma = object.luma;
-			poly->texlod = object.texlod;
-			poly->build = raster->build_tint;
-			poly->hue = raster->hue;
+				/* copy the object information */
+				poly->z = object.z;
+				poly->texheader[0] = object.texheader[0];
+				poly->texheader[1] = object.texheader[1];
+				poly->texheader[2] = object.texheader[2];
+				poly->texheader[3] = object.texheader[3];
+				poly->luma = object.luma;
+				poly->texlod = object.texlod;
+				poly->build = raster->build_tint;
+				poly->hue = raster->hue;
 
-			/* set the viewport */
-			poly->viewport[0] = raster->viewport[0];
-			poly->viewport[1] = raster->viewport[1];
-			poly->viewport[2] = raster->viewport[2];
-			poly->viewport[3] = raster->viewport[3];
+				/* set the viewport */
+				poly->viewport[0] = raster->viewport[0];
+				poly->viewport[1] = raster->viewport[1];
+				poly->viewport[2] = raster->viewport[2];
+				poly->viewport[3] = raster->viewport[3];
 
-			/* set the center */
-			poly->center[0] = raster->center[raster->center_sel][0];
-			poly->center[1] = raster->center[raster->center_sel][1];
+				/* set the center */
+				poly->center[0] = raster->center[raster->center_sel][0];
+				poly->center[1] = raster->center[raster->center_sel][1];
 
-			/* set the window */
-			poly->window = raster->cur_window;
+				/* set the window */
+				poly->window = raster->cur_window;
 
-			poly->num_vertices = clipped_verts;
+				poly->num_vertices = k + 1;
 
-			for (int i = 0; i < clipped_verts; i++)
-				poly->v[i] = verts_out[i];
+				poly->v[0] = verts_out[0];
+				for (int i = 0; i < k; i++)
+					poly->v[i + 1] = verts_out[s + i];
 
-			/* add to our sorted list */
-			raster->poly_sorted_list[object.z] = poly;
-			poly->next = zpoly;
-			zpoly = poly;
+				/* add to our sorted list */
+				raster->poly_sorted_list[object.z] = poly;
+				poly->next = zpoly;
+				zpoly = poly;
 
-			/* keep around the min and max z values for this frame */
-			if (object.z < raster->min_z) raster->min_z = object.z;
-			if (object.z > raster->max_z) raster->max_z = object.z;
+				/* keep around the min and max z values for this frame */
+				if (object.z < raster->min_z) raster->min_z = object.z;
+				if (object.z > raster->max_z) raster->max_z = object.z;
+			}
 		}
 	}
 
