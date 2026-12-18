@@ -292,6 +292,12 @@ datafolder-test: $(BIN)/datafoldertest
 	$(BIN)/datafoldertest
 .PHONY: datafolder-test
 
+# shadertest: the CRT colours shader's DXIL inputs named as SDL's GPU renderer's vertex shader gives them (Direct3D 12)
+$(BIN)/shadertest: $(call objs,tools/shadertest.cpp)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(LDLIBS)
+$(OBJ)/tools/shadertest.o: CXXFLAGS += $(SDL_CFLAGS)
+
 # updatetest: the update check's versions compared and GitHub's answers read (src/host/update_check.h); no network
 $(BIN)/updatetest: $(call objs,tools/updatetest.cpp)
 	@mkdir -p $(dir $@)
@@ -311,8 +317,9 @@ $(BIN)/lookstest: $(call objs,tools/lookstest.cpp src/host/looks.cpp)
 # own), `make test` builds and runs them: langtest, updatetest (the update check's versions and answers), then
 # menutest in English into build/menutest. Build them with this before any run of theirs: a menutest left from before a
 # change tests the menu as it was (tools/langcheck.py stops on one older than what it's built from).
-tests: $(BIN)/langtest $(BIN)/menutest $(BIN)/updatetest $(BIN)/lookstest $(BIN)/lanhinttest
+tests: $(BIN)/shadertest $(BIN)/langtest $(BIN)/menutest $(BIN)/updatetest $(BIN)/lookstest $(BIN)/lanhinttest
 test: tests
+	$(BIN)/shadertest
 	$(BIN)/langtest
 	$(BIN)/updatetest
 	$(BIN)/lookstest
