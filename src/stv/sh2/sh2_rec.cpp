@@ -1048,6 +1048,7 @@ struct Gen
 			const uint32_t o = list[i];
 			next_emit = i + 1 < list.size() ? list[i + 1] : ~0u;
 			lab[o >> 1] = sljit_emit_label(C);
+			if (rec.hooked[o >> 1]) { exit_to(BASE + o); continue; }   // (a watched PC: Rec::execute's)
 			spin_start(o);
 			insn(o);
 		}
@@ -1097,6 +1098,8 @@ Rec::~Rec()
 				"%llu in a delay slot or with an interrupt check pending, %llu with no code (%zu WRAM-H addresses); made %llu times\n",
 				(unsigned long long)entries, (unsigned long long)steps_off, (unsigned long long)steps_delay, (unsigned long long)steps_unmapped,
 				unmapped.size(), (unsigned long long)builds);
+	if (report && stats_on && builds && !built_hooks.empty())
+		fprintf(stderr, "SH-2 recompiler: %zu watched PCs left to the interpreter with their hook: %llu steps there\n", built_hooks.size(), (unsigned long long)steps_hooked);
 	if (report && stats_on && builds) {
 		fprintf(stderr, "SH-2 recompiler: %zu wait loops; %llu rounds of them skipped (%llu cycles) in %llu calls\n", spins.size(),
 				(unsigned long long)spin_skips, (unsigned long long)spin_cycles, (unsigned long long)spin_calls);
@@ -1124,9 +1127,27 @@ bool Rec::build(uint8_t *r, const uint32_t *map, size_t count, Stats *stats)
 	std::vector<uint8_t> old_map = std::move(codemap);
 	codemap.assign(SIZE / 2 + 2, 0);
 	for (uint32_t o : l) codemap[o >> 1] = 1;
+	// the watched PCs (hook_pcs), and a delayed branch whose slot is one
+	std::vector<uint8_t> old_hooked = std::move(hooked);
+	hooked.assign(SIZE / 2, 0);
+	for (uint32_t pc : hook_pcs) {
+		if (pc - BASE >= SIZE || (pc & 1)) continue;
+		const uint32_t h = (pc - BASE) >> 1;
+		hooked[h] = 1;
+		if (h > 0) {
+			const Flow f = flow(op_at(r, (h - 1) * 2));
+			if (f == F_BTS || f == F_BFS || f == F_BRA || f == F_BSR || f == F_JMP || f == F_JSR || f == F_RTS || f == F_BRAF || f == F_BSRF) hooked[h - 1] = 1;
+		}
+	}
 	Gen g(*this, r);
-	// the wait loops (moved into `spins` below: the native code holds their addresses); STV_REC_NO_WAIT=1: none
+	// the wait loops (moved into `spins` below: the native code holds their addresses); STV_REC_NO_WAIT=1: none. Not
+	// one with a watched PC in it (its rounds skipped would skip the hook)
 	std::vector<Spin> new_spins = getenv("STV_REC_NO_WAIT") ? std::vector<Spin>() : find_spins(r, codemap);
+	new_spins.erase(std::remove_if(new_spins.begin(), new_spins.end(), [&](const Spin &sp) {
+		for (uint32_t a = std::min(sp.head, sp.exit); a <= std::max({ sp.head, sp.exit, sp.skip }) + 2 && a - BASE < SIZE; a += 2)
+			if (hooked[(a - BASE) >> 1]) return true;
+		return false;
+	}), new_spins.end());
 	for (Spin &sp : new_spins) {
 		g.spin_head[sp.head - BASE] = &sp;
 		g.spin_skip[sp.skip - BASE] = &sp;
@@ -1134,8 +1155,10 @@ bool Rec::build(uint8_t *r, const uint32_t *map, size_t count, Stats *stats)
 	}
 	if (!g.build(l)) {
 		codemap = std::move(old_map);
+		hooked = std::move(old_hooked);
 		return false;
 	}
+	built_hooks = hook_pcs;
 	spins = std::move(new_spins);
 	if (code) sljit_free_code(code, nullptr);
 	code = g.result;
@@ -1227,13 +1250,29 @@ void Rec::execute(sh2::cpu &c)
 				}
 			} else steps_outside++;
 		}
+		if (l && hooked[(s.pc - BASE) >> 1]) { l = 0; steps_hooked++; }   // (a watched PC: the hook, then the interpreter)
 		if (l) {
 			entries++;
 			gen++;
 			entry(&s, &c, l);
 		} else
-			c.step();
+			c.step_watched();
 	} while (s.icount > 0);
+}
+
+bool Rec::takes_watches(const sh2::cpu &c) const
+{
+	// (before any build: execute steps everything with the hooks; after: every PC c watches made an exit)
+	if (!code) return true;
+	const uint64_t key = uint64_t(c.watch_gen()) << 32 | (builds & 0xffffffffu);
+	auto &e = tw[0].c == &c || tw[0].c == nullptr ? tw[0] : tw[1];
+	if (e.c == &c && e.key == key) return e.ok;
+	bool ok = true;
+	const uint32_t *w = c.watched();
+	for (int i = 0; i < 64 && ok; i++)
+		if (w[i] != 1 && !std::binary_search(built_hooks.begin(), built_hooks.end(), w[i])) ok = false;
+	e.c = &c; e.key = key; e.ok = ok;
+	return ok;
 }
 
 } // namespace sh2rec

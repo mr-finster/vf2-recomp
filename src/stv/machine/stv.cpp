@@ -758,6 +758,30 @@ void board::rec_frame()
 	// BIOS's boot (its own code in WRAM-H before the game is copied over it), unless STV_REC_NO_BOOT=1
 	static const bool no_boot = getenv("STV_REC_NO_BOOT") != nullptr;
 	const bool game_in = rec_game || holds(game_map, game_count);
+	// the PCs the SH-2s watch (vertex3d's), made into exits to the dispatcher: the code made again when they change
+	// (a host turning the 3D models on mid-game). Without it a watch put both CPUs on the interpreter's hooked loop
+	// for the whole game: VF Kids and VF Remix with their 3D models crisp ran no native code at all
+	{
+		std::vector<uint32_t> w;
+		for (int c = 0; c < 2; c++)
+			if (cpu[c]->watching())
+				for (int i = 0; i < 64; i++)
+					if (cpu[c]->watched()[i] != 1) w.push_back(cpu[c]->watched()[i]);
+		std::sort(w.begin(), w.end());
+		w.erase(std::unique(w.begin(), w.end()), w.end());
+		if (w != r.hook_pcs) {
+			r.hook_pcs = std::move(w);
+			if (r.built()) {
+				const uint32_t *map = rec_game ? game_map : dh ? sh2rec::map_diehard_boot : kids ? sh2rec::map_vfkids_boot : sh2rec::map_vfremix_boot;
+				const size_t count = rec_game ? game_count : dh ? sh2rec::map_diehard_boot_count : kids ? sh2rec::map_vfkids_boot_count : sh2rec::map_vfremix_boot_count;
+				sh2rec::Stats st;
+				if (r.build(wram_h.data(), map, count, &st))
+					fprintf(stderr, "SH-2 recompiler: made again for %zu watched PCs: %zu instructions (%zu native) in %.0f ms (frame %llu)\n",
+							r.hook_pcs.size(), st.instructions, st.native, st.ms, (unsigned long long)frame);
+				return;
+			}
+		}
+	}
 	// the native code against RAM (also catches the host's own writes, which don't come through the bus); made from
 	// the boot's program, it is made again from the game's as soon as the game's is in
 	if (r.built() && r.recheck() == 0 && (rec_game || !game_in)) return;

@@ -57,6 +57,15 @@ public:
 	// code could be made (the interpreter then runs everything).
 	bool build(uint8_t *ram, const uint32_t *map, size_t count, Stats *stats = nullptr);
 	void execute(sh2::cpu &c) override;
+	// PC watches (sh2.h, watch_pc: vertex3d's, on both CPUs): the PCs given to the next build() leave the native code
+	// for the dispatcher, which calls the watch hook and runs that instruction on the interpreter (a delayed branch
+	// whose slot is watched too: the slot then runs on the interpreter after it). Watched PCs the code wasn't made
+	// for (outside WRAM-H, or a build before they were watched) put the CPU on the interpreter's hooked loop instead
+	std::vector<uint32_t> hook_pcs;    // (for the next build: sorted)
+	std::vector<uint32_t> built_hooks; // (the last build's)
+	bool takes_watches(const sh2::cpu &c) const override;
+	mutable struct { const sh2::cpu *c = nullptr; uint64_t key = ~0ull; bool ok = false; } tw[2];   // (takes_watches' answers, per CPU, by its watch_gen and the build)
+	uint64_t steps_hooked = 0;         // (STV_REC_STATS: the interpreter's steps at hooked PCs)
 
 	// A write to WRAM-H at offset off (size bytes) by anything but the native code (the interpreter, the other CPU,
 	// DMA, the host)
@@ -113,6 +122,7 @@ public:
 	std::vector<uint8_t> codemap;      // per halfword of WRAM-H: compiled (two guard entries at the end)
 	std::vector<uint16_t> compiled;    // per halfword: the opcode it was made from
 	std::vector<uint8_t> bad;          // per halfword: compiled, and RAM differs now
+	std::vector<uint8_t> hooked;       // per halfword: an exit to the dispatcher (hook_pcs)
 	std::vector<uintptr_t> label;      // per halfword: its native code, or 0
 	std::vector<uint32_t> list;        // the compiled halfwords' offsets
 	uint32_t chunk_lo = 0;             // (recheck's: the program's bytes from chunk_lo, 8 at a time, and which are compiled)

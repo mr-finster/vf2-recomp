@@ -111,6 +111,9 @@ struct recompiler
 {
 	virtual ~recompiler() = default;
 	virtual void execute(cpu &c) = 0;
+	// whether it calls c's watch hook itself, at every PC c watches (step_watched); else a watch puts c on the
+	// interpreter's hooked loop
+	virtual bool takes_watches(const cpu &c) const { (void)c; return false; }
 };
 
 class cpu : public sh_common_execution
@@ -167,9 +170,22 @@ public:
 		if (s != 1 && s != pc) return false;
 		s = pc;
 		m_watching = true;
+		m_watch_gen++;
 		return true;
 	}
-	void unwatch_all() { for (uint32_t &s : m_watch) s = 1; m_watching = false; }
+	void unwatch_all() { for (uint32_t &s : m_watch) s = 1; m_watching = false; m_watch_gen++; }
+	uint32_t watch_gen() const { return m_watch_gen; }   // (counts changes to the watched PCs)
+	bool watching() const { return m_watching; }
+	const uint32_t *watched() const { return m_watch; }   // (64 slots: a PC, or 1 when free)
+	// one instruction as the hooked loop runs it: the watch hook first where PC is watched (the recompiler's way past
+	// a watched PC, and its interpreter steps)
+	inline void step_watched()
+	{
+		const uint32_t pc = m_sh2_state->pc;
+		const uint16_t opcode = m_bus.read16(pc >= 0x40000000 ? pc : pc & m_am);
+		if (m_watching && watch && m_watch[(pc >> 1) & 63] == pc) watch(watch_ctx, *this, pc, opcode);
+		body(opcode);
+	}
 
 	uint8_t read_byte(offs_t offset) override;
 	uint16_t read_word(offs_t offset) override;
@@ -191,6 +207,7 @@ public:
 	uint32_t m_cpu_off = 0;
 	uint32_t m_watch[64];                  // watched PCs by (pc >> 1) & 63; 1 (odd, never a PC) when free
 	bool m_watching = false;
+	uint32_t m_watch_gen = 0;
 	int8_t m_irq_line_state[17] = {};
 
 protected:

@@ -155,7 +155,8 @@ void cpu::execute_run()
 		return;
 	}
 	// the hooks are looked at once a slice (set them between slices), so a machine without them pays nothing an instruction
-	const bool hooked = trace != nullptr || m_watching;
+	// (a recompiler that takes the watches calls them itself: the PCs watched are made into exits to its dispatcher)
+	const bool hooked = trace != nullptr || (m_watching && !(m_rec && m_rec->takes_watches(*this)));
 	if (!hooked)
 	{
 		if (m_rec)

@@ -139,9 +139,17 @@ void vdp1::clear_framebuffer(int which)
 	const int end_x = ((ewrr & 0xfe00) >> 9) * unit, end_y = ((ewrr & 0x01ff) + 1) * lines;
 	if (record) events.push_back(event(vdp1_event::erase, which));
 	auto &f = fb[which];
+	// (each line's span as MAME's loop writes it, x wrapping round the framebuffer's width: filled a run at a time)
+	const int w = (tvm() & 1) ? 1024 : 512;
+	if (end_x <= start_x) return;
 	for (int y = start_y; y < end_y; y++)
-		for (int x = start_x; x < end_x; x++)
-			f[(tvm() & 1) ? ((x & 1023) + (y & 511) * 1024) : ((x & 511) + (y & 511) * 512)] = m_ewdr;
+	{
+		auto row = f.begin() + (y & 511) * w;
+		if (end_x - start_x >= w) { std::fill(row, row + w, m_ewdr); continue; }
+		const int x0 = start_x & (w - 1), n = end_x - start_x;
+		if (x0 + n <= w) std::fill(row + x0, row + x0 + n, m_ewdr);
+		else { std::fill(row + x0, row + w, m_ewdr); std::fill(row, row + (x0 + n - w), m_ewdr); }
+	}
 }
 
 // vdp1_process_list: the command walk (jumps, one level of call, skips, the end code, illegal commands),
