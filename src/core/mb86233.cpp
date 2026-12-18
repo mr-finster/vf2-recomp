@@ -12,6 +12,17 @@ static void mb_log(const char *fmt, ...)
 	va_list ap; va_start(ap, fmt); vfprintf(stderr, fmt, ap); va_end(ap);
 }
 
+// (vf2-recomp: a float result stored as x86-64 stores it on every machine. A NaN the operation made (0/0, inf - inf)
+// is 0xffc00000 there but 0x7fc00000 on Apple silicon, and stset_set_sz_fp takes the sign flag from bit 31: a Mac and
+// a PC online could go out of step (as VF1's f2u and the i960's nan_fixed). Only such a NaN is changed: one passed
+// through from an input stays as it is, as on both, so a PC's results are exactly as before)
+static inline bool nan_bits(u32 u) { return (u & 0x7fffffffu) > 0x7f800000u; }
+static inline u32 fres(float r, u32 x, u32 y)
+{
+	const u32 u = f2u(r);
+	return nan_bits(u) && !nan_bits(x) && !nan_bits(y) ? 0xffc00000u : u;
+}
+
 void mb86233_device::reset()
 {
 	m_pc = 0;
@@ -133,7 +144,7 @@ void mb86233_device::alu_pre(u32 alu)
 	case 0x05: {
 		// fcpd
 		m_alu_stmask = F_ZRD|F_SGD|F_CPD|F_OVD|F_DVZD;
-		u32 r = f2u(u2f(m_d) - u2f(m_a));
+		u32 r = fres(u2f(m_d) - u2f(m_a), m_d, m_a);
 		stset_set_sz_fp(r);
 		break;
 	}
@@ -141,7 +152,7 @@ void mb86233_device::alu_pre(u32 alu)
 	case 0x06: {
 		// fadd
 		m_alu_stmask = F_ZRD|F_SGD|F_CPD|F_OVD|F_DVZD;
-		m_alu_r1 = f2u(u2f(m_d) + u2f(m_a));
+		m_alu_r1 = fres(u2f(m_d) + u2f(m_a), m_d, m_a);
 		stset_set_sz_fp(m_alu_r1);
 		break;
 	}
@@ -149,7 +160,7 @@ void mb86233_device::alu_pre(u32 alu)
 	case 0x07: {
 		// fsbd
 		m_alu_stmask = F_ZRD|F_SGD|F_CPD|F_OVD|F_DVZD;
-		m_alu_r1 = f2u(u2f(m_d) - u2f(m_a));
+		m_alu_r1 = fres(u2f(m_d) - u2f(m_a), m_d, m_a);
 		stset_set_sz_fp(m_alu_r1);
 		break;
 	}
@@ -157,7 +168,7 @@ void mb86233_device::alu_pre(u32 alu)
 	case 0x08: {
 		// fml
 		m_alu_stmask = 0;
-		m_alu_r1 = f2u(u2f(m_a) * u2f(m_b));
+		m_alu_r1 = fres(u2f(m_a) * u2f(m_b), m_a, m_b);
 		m_alu_stset = 0;
 		break;
 	}
@@ -165,8 +176,8 @@ void mb86233_device::alu_pre(u32 alu)
 	case 0x09: {
 		// fmsd
 		m_alu_stmask = F_ZRD|F_SGD|F_CPD|F_OVD|F_DVZD;
-		m_alu_r1 = f2u(u2f(m_d) + u2f(m_p));
-		m_alu_r2 = f2u(u2f(m_a) * u2f(m_b));
+		m_alu_r1 = fres(u2f(m_d) + u2f(m_p), m_d, m_p);
+		m_alu_r2 = fres(u2f(m_a) * u2f(m_b), m_a, m_b);
 		stset_set_sz_fp(m_alu_r1);
 		break;
 	}
@@ -174,8 +185,8 @@ void mb86233_device::alu_pre(u32 alu)
 	case 0x0a: {
 		// fmrd
 		m_alu_stmask = F_ZRD|F_SGD|F_CPD|F_OVD|F_DVZD;
-		m_alu_r1 = f2u(u2f(m_d) - u2f(m_p));
-		m_alu_r2 = f2u(u2f(m_a) * u2f(m_b));
+		m_alu_r1 = fres(u2f(m_d) - u2f(m_p), m_d, m_p);
+		m_alu_r2 = fres(u2f(m_a) * u2f(m_b), m_a, m_b);
 		stset_set_sz_fp(m_alu_r1);
 		break;
 	}
@@ -191,7 +202,7 @@ void mb86233_device::alu_pre(u32 alu)
 	case 0x0c: {
 		// fsmd
 		m_alu_stmask = F_ZRD|F_SGD|F_CPD|F_OVD|F_DVZD;
-		m_alu_r1 = f2u(u2f(m_d) + u2f(m_p));
+		m_alu_r1 = fres(u2f(m_d) + u2f(m_p), m_d, m_p);
 		stset_set_sz_fp(m_alu_r1);
 		break;
 	}
@@ -200,7 +211,7 @@ void mb86233_device::alu_pre(u32 alu)
 		// fspd
 		m_alu_stmask = F_ZRD|F_SGD|F_CPD|F_OVD|F_DVZD;
 		m_alu_r1 = m_p;
-		m_alu_r2 = f2u(u2f(m_a) * u2f(m_b));
+		m_alu_r2 = fres(u2f(m_a) * u2f(m_b), m_a, m_b);
 		stset_set_sz_fp(m_alu_r1);
 		break;
 	}
@@ -229,7 +240,7 @@ void mb86233_device::alu_pre(u32 alu)
 	case 0x10: {
 		// fdvd
 		m_alu_stmask = F_ZRD|F_SGD|F_CPD|F_OVD|F_DVZD;
-		m_alu_r1 = f2u(u2f(m_d) / u2f(m_a));
+		m_alu_r1 = fres(u2f(m_d) / u2f(m_a), m_d, m_a);
 		stset_set_sz_fp(m_alu_r1);
 		break;
 	}
@@ -245,7 +256,7 @@ void mb86233_device::alu_pre(u32 alu)
 	case 0x13: {
 		// d = b + a
 		m_alu_stmask = F_ZRD|F_SGD|F_CPD|F_OVD|F_DVZD;
-		m_alu_r1 = f2u(u2f(m_b) + u2f(m_a));
+		m_alu_r1 = fres(u2f(m_b) + u2f(m_a), m_b, m_a);
 		stset_set_sz_fp(m_alu_r1);
 		break;
 	}
@@ -253,7 +264,7 @@ void mb86233_device::alu_pre(u32 alu)
 	case 0x14: {
 		// d = b - a
 		m_alu_stmask = F_ZRD|F_SGD|F_CPD|F_OVD|F_DVZD;
-		m_alu_r1 = f2u(u2f(m_b) - u2f(m_a));
+		m_alu_r1 = fres(u2f(m_b) - u2f(m_a), m_b, m_a);
 		stset_set_sz_fp(m_alu_r1);
 		break;
 	}
