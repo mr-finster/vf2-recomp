@@ -237,6 +237,12 @@ int run(const start &s)
 		cfg.window_scale = std::max(1, 384 * vf2_window_scale / 448);
 		fprintf(stderr, "Kids: Window size %dx of VF2's 384 lines is %dx of Kids' 448\n", vf2_window_scale, cfg.window_scale);
 	}
+	// Render scale: Kids' own (kids_scale), not VF2's. VF2's is in its 384 lines and cheap there (its 3D); taken here it
+	// was in Kids' 448 lines on VDP2's compositing, a dot at a time: VF2's Auto 6x made 2688 lines a picture, 17.5 ms
+	// of an M4 Max's GPU at 16:9 (a 1152-line window showing a fifth of them), and smooth motion at 120 Hz fell to 80
+	// pictures a second (reports of VF Kids running slowly). None chosen yet: the window's fit (below). VF2's kept
+	const int vf2_scale = cfg.scale;
+	cfg.scale = cfg.kids_scale > 0 ? cfg.kids_scale : 0;
 	if (s.arg_scale) cfg.scale = std::clamp(s.arg_scale, 1, MAX_SCALE);
 	if (s.arg_aspect >= 0) cfg.aspect = s.arg_aspect;
 	if (s.arg_full >= 0) cfg.fullscreen = s.arg_full;
@@ -244,8 +250,8 @@ int run(const start &s)
 	if (s.arg_volume >= 0) cfg.volume = s.arg_volume;
 	if (s.arg_music >= 0) cfg.music = s.arg_music;
 	if (s.arg_effects >= 0) cfg.effects = s.arg_effects;
-	const bool scale_chosen = cfg.scale > 0;   // (VF2's 0: none chosen yet, the one that fits the window: below)
-	int scale_fit = 0;                         // (that one: saved as VF2's 0, none chosen, unless the player picks another)
+	const bool scale_chosen = cfg.scale > 0;   // (0: none chosen yet, the one that fits the window: below)
+	int scale_fit = 0;                         // (that one: saved as none chosen, unless the player picks another)
 	cfg.scale = std::clamp(cfg.scale, 1, MAX_SCALE);
 	cfg.aspect = std::clamp(cfg.aspect, 0, N_ASPECTS - 1);
 	use_language(cfg.language);
@@ -278,14 +284,15 @@ int run(const start &s)
 	std::atomic<uint64_t> rec_target{ rec.from };   // (the frames the machine may run to)
 	std::atomic<bool> rec_sound{ false };           // (the frames' sound to the recording's file)
 
-	// The shared settings.ini written: Kids' Window size as its own, VF2's left as it was; a scale that's only the fit
-	// one as VF2's none chosen. With no settings.ini before, it says version 4, so VF2's own once-only move of Rounds to
+	// The shared settings.ini written: Kids' Window size and Render scale as its own, VF2's left as they were; a render
+	// scale that's only the fit one as none chosen. With no settings.ini before, it says version 4, so VF2's own once-only move of Rounds to
 	// win (vs) to 3 (settings_version 5, made in VF2's own NVRAM as VF2 boots) still happens at VF2's next start.
 	auto save_cfg = [&] {
 		settings c = cfg;
 		c.kids_window_scale = cfg.window_scale;
 		c.window_scale = vf2_window_scale;
-		if (!scale_chosen && c.scale == scale_fit) c.scale = 0;
+		c.kids_scale = !scale_chosen && cfg.scale == scale_fit ? -1 : cfg.scale;
+		c.scale = vf2_scale;
 		if (!had_settings) c.version = std::min(c.version, 4);
 		return c.save(settings_path);
 	};
