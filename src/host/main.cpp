@@ -4678,6 +4678,7 @@ int main(int argc, char **argv)
 	const bool room2_spam = getenv("VF2_ROOM2_SPAM_START") != nullptr;   // (tests: Start pressed over and over in a Rooms 2 room, whatever's on)
 	bool room2_shot = false;   // (VF2_ROOM2_SHOT: the window, the ready check's banner on it)
 	std::string story_shot;    // (VF2_TEST_STORY_AT's shot: the window to build/<this>.png after this pass's drawing)
+	std::string room2_far_note;   // (Max ping's note as it was said: not kept for a later match once the room's own screen has said it)
 	constexpr uint16_t ONE_SHOT = vf2net::START_BUTTON | vf2net::COIN_BUTTON;
 	Online::Phase online_was = Online::Phase::off;
 	std::string online_code_was;   // (the room code: its page made again when the lobby gives it)
@@ -4782,7 +4783,12 @@ int main(int argc, char **argv)
 				}
 				continue;
 			}
-			if (n.kind == Online::Notice::tip && online.in_room2()) { menu.toast(n.text.str(), 6); fprintf(stderr, "online: %s\n", Online::log_masked(n.text.en()).c_str()); continue; }
+			if (n.kind == Online::Notice::tip && online.in_room2()) {
+				menu.toast(n.text.str(), 6);
+				room2_far_note = n.far ? n.text.str() : std::string();
+				fprintf(stderr, "online: %s\n", Online::log_masked(n.text.en()).c_str());
+				continue;
+			}
 			if (n.kind == Online::Notice::joined || n.kind == Online::Notice::watching) {
 				const bool watching = n.kind == Online::Notice::watching;
 				if (cfg.online.chime && !watching) chime::play(chime_stream, win, audio && !hidden ? float(cfg.volume) / 100.0f : 0.0f, coin.get(), coin_sound::RATE);
@@ -4898,9 +4904,19 @@ int main(int argc, char **argv)
 				if (!menu.is_open()) {
 					const bool two = im->has_a && im->has_b, seated = two && im->pos == 0;
 					const std::string left = im->has_a ? im->a.name : std::string("?"), right = im->has_b ? im->b.name : std::string("?");
+					// (Max ping: the next in line kept from the one at the table. Said here: the one passed over in place of
+					// "Waiting for a challenger" (they are one), the one at the table under it, where the room's code is. Its
+					// note is held back while this screen's up: after a while of this screen saying it, not kept for the next
+					// match, where it would come up late)
+					const std::string far = online.room2_far_line();
+					if (!far.empty() && !room2_far_note.empty() && SDL_GetTicks() - idle_since > 8000) {
+						if (menu.toast_text() == room2_far_note) menu.toast("");
+						room2_far_note.clear();
+					}
 					menu.show_versus({ tr::VS_PLAYER_1, left, tr::VS_PLAYER_2, right,
-					                   seated ? std::string(tr::ROOM2_CHIP_YOUR_TURN) + " \xC2\xB7 " + std::string(tr::ST_CONNECTING_OPPONENT) : two ? std::string() : std::string(tr::ROOM2_WAITING),
-					                   tr::fill(tr::ROOM2_CODE, { { "code", online.room_code() } }) + "  \xC2\xB7  " + std::string(tr::ROOM2_IDLE_HINT), false,
+					                   seated ? std::string(tr::ROOM2_CHIP_YOUR_TURN) + " \xC2\xB7 " + std::string(tr::ST_CONNECTING_OPPONENT) : two ? std::string() :
+					                   !far.empty() && im->pos != 0 ? far : std::string(tr::ROOM2_WAITING),
+					                   (!far.empty() && im->pos == 0 ? far : tr::fill(tr::ROOM2_CODE, { { "code", online.room_code() } })) + "  \xC2\xB7  " + std::string(tr::ROOM2_IDLE_HINT), false,
 					                   im->has_a ? im->a.country : std::string(), im->has_b ? im->b.country : std::string() }, 1.0);
 				}
 			}
