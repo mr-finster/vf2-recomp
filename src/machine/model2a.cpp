@@ -412,6 +412,17 @@ bool model2a::fighter_energy(int p, int &energy, int &full) const
 	return true;
 }
 
+bool model2a::fighter_drinks(int p, int &drinks) const
+{
+	if (game_mode() != 9 || m_workram.size() < 0x900 || m_workram[0x30] != 9) return false;
+	u32 rec = 0;
+	memcpy(&rec, &m_workram[p ? 0x808 : 0x804], 4);
+	if (rec < 0x500000 || rec - 0x500000 + 0x6a0 > m_workram.size()) return false;
+	if (m_workram[rec - 0x500000 + 0x1b1] % 13 != 8) return false;   // (the record's fighter: Shun, either costume)
+	drinks = m_workram[rec - 0x500000 + 0x69c];
+	return true;
+}
+
 // Practice's hitboxes. VF2's hit test (0x23524, each frame of a fight): each fighter's 30 spheres are put in its record
 // at +0xd00 (0x2396c: x, y, z, radius as floats, 16 bytes each; the places the TGP's bones, the radii from the data ROM's
 // table at 0x20078a8), and the TGP tests the attacker's spheres against the other's (command 0x1d803b3b; its answers at

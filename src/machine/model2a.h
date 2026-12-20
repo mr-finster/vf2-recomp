@@ -437,6 +437,9 @@ public:
 	void fight_cheats(int infinite, bool one_hit, bool no_time, int ring, int bird = 0);
 	// Practice: fighter p's energy in a fight (game_mode() 9, the round on) and the round's full energy; false if not known
 	bool fighter_energy(int p, int &energy, int &full) const;
+	// Practice: fighter p's drinks in a fight, when it's Shun (the game's own count, its test menu's SUI_PNT: the record's
+	// +0x69c); false for anyone else, or out of a fight
+	bool fighter_drinks(int p, int &drinks) const;
 	// Practice: player p's cursor at the select (its column 0-9), false when not at it
 	bool select_cursor(int p, int &col) const;
 	// Practice: fighter p's energy set (as fighter_energy finds it; nothing if it isn't there)

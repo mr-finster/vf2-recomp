@@ -925,6 +925,7 @@ T(PR_STOP_HELP, "トレーニングを終えて、ゲームを元どおり再起
 T(PR_NOT_ONLINE, "トレーニングはオフラインのみ。")
 T(PR_HIT_COMBO, "ヒットコンボ")
 T(PR_DMG, "ダメージ")
+T(PR_DRINKS, "ドリンク")
 T(PR_TOTAL, "総ダメージ")
 T(PR_BEST, "最大コンボダメージ")
 T(PR_STAGE, "ステージ")

@@ -6108,8 +6108,10 @@ int main(int argc, char **argv)
 				for (int p = 0; p < 2; p++) {
 					const bool in = fight && (cfg.practice_inputs == 2 || (cfg.practice_inputs == 1 && p == 0));
 					const std::string L_COMBO = menu_escape(tr::PR_HIT_COMBO), L_DMG = menu_escape(tr::PR_DMG), L_TOTAL = menu_escape(tr::PR_TOTAL), L_BEST = menu_escape(tr::PR_BEST);
-					menu.set_practice(p, in ? prac.log[p].rml() : std::string(),
-					                  fight && cfg.practice_damage && prac.dmg[p].shown(prac.frame) ? prac.dmg[p].rml(prac.dmg[p].shown(prac.frame), L_COMBO, L_DMG, L_TOTAL, L_BEST) : std::string());
+					std::string dmg = fight && cfg.practice_damage && prac.dmg[p].shown(prac.frame) ? prac.dmg[p].rml(prac.dmg[p].shown(prac.frame), L_COMBO, L_DMG, L_TOTAL, L_BEST) : std::string();
+					// (Shun's drinks, the game's own count, which the arcade never shows: a row under the damage's, always on)
+					if (int dr = 0; fight && m.fighter_drinks(p, dr)) dmg += "<div class=\"dr\"><span class=\"dv\">" + std::to_string(dr) + "</span><span class=\"dl\">" + menu_escape(tr::PR_DRINKS) + "</span></div>";
+					menu.set_practice(p, in ? prac.log[p].rml() : std::string(), dmg);
 				}
 			}
 			if (!counter_hit) m.set_counter_hit(false);
