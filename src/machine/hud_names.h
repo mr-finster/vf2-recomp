@@ -27,6 +27,14 @@ struct Flag { int w = 0, h = 0; std::vector<uint32_t> px; };
 // pixels; -1 for none drawn
 bool draw(const segas24_tile &tiles, bitmap_rgb32 &top, int ox, const std::string names[2], const Flag *flags[2] = nullptr, int flag_at[2][2] = nullptr);
 
+// VF2's player select: whether side 0's (player 1's) or 1's name box under its portrait (map 0, rows 30-32, columns
+// 8-20 or 41-53) has AKIRA's name picture (its tiles b001-b020; other names share a few of them, never most)
+bool select_name_is_akira(const segas24_tile &tiles, int side);
+// A name of the host's in that box's place (the box's own hidden: segas24_tile::hide_select_names), in the middle of
+// it: a picture of it in a bold leaning sans, black, as the select's own (DURAL, MUE, KOJAC: select_names.inc; any
+// other name, nothing). Drawing only
+void draw_select_name(bitmap_rgb32 &top, int ox, int side, const std::string &text);
+
 // A Rooms 2 room's run of wins ("3 WINS") where the game's CHAMPION n WIN(S) is, over side 0's (player 1's) bar or 1's,
 // in the game's own two-tile-tall heading letters (its tiles drawn into top, the arcade's column 0 at ox; no RAM
 // written), from the column the game starts CHAMPION at on that side. Only with the fight's HUD there (false if not);

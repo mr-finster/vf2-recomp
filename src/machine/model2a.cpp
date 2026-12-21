@@ -794,6 +794,7 @@ bool model2a::set_secret_character(int fighter)
 			lo = std::min(lo, a); hi = std::max(hi, a + 8);
 		}
 	if (m_rec && hi) m_rec->code_changed(lo, hi - lo);
+	m_secret = fighter;
 	return true;
 }
 
@@ -2657,6 +2658,13 @@ void model2a::draw_2d(bool polygons, bool parts)
 	const int s = m_scale, e = m_ext, w = WIDTH + 2 * e;
 	const bool wide = wide_frame();
 	const rectangle clip(0, WIDTH - 1, 0, HEIGHT - 1);
+	// (the Secret character, in Akira's slot: the select has no name for it and shows AKIRA under its portrait (MUE's
+	// and KOJAC's the game's own for them: Lion's head, small). Its own name there instead, in the picture only)
+	uint8_t secret_named = 0;
+	if (const int sc = m_secret.load(std::memory_order_relaxed); (sc == 9 || sc == 11 || sc == 12) && game_mode() == 7)
+		for (int p = 0; p < 2; p++) if (m2hud::select_name_is_akira(m_tiles, p)) secret_named |= uint8_t(1 << p);
+	m_tiles.hide_select_names(secret_named);
+	const char *const secret_name = m_secret.load(std::memory_order_relaxed) == 9 ? "DURAL" : m_secret.load(std::memory_order_relaxed) == 11 ? "MUE" : "KOJAC";
 	m_tiles.update(m_pens.data());
 	// the 2D at the arcade's resolution, its column 0 at e; in a wide frame the backdrop's maps
 	// (2 and 3) carry on to the sides, from the stage's panorama where it's known
@@ -2777,6 +2785,7 @@ void model2a::draw_2d(bool polygons, bool parts)
 				for (auto &a : m_hud_flag_at) a[0] = a[1] = -1;
 		} else
 			for (auto &a : m_hud_flag_at) a[0] = a[1] = -1;
+		for (int p = 0; p < 2; p++) if (secret_named >> p & 1) m2hud::draw_select_name(m_sys24_top, e, p, secret_name);
 		if (hide_champion && !hud_off)   // (a Rooms 2 room's run of wins where the game's CHAMPION was, over its holder's bar)
 			for (int p = 0; p < 2; p++) m2hud::draw_streak(m_tiles, m_sys24_top, e, p, m_hud_tags[p]);
 	}

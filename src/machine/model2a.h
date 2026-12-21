@@ -791,6 +791,7 @@ private:
 	void bd_pixels(int mode, double dh, double dv, int &dx, int &dy) const;
 	void draw_2d(bool polygons, bool parts);
 	bool m_2d_wide = false, m_2d_filter = false;   // what the last draw_2d drew
+	std::atomic<int> m_secret{0};   // (set_secret_character's fighter as last set: 9 Dural, 11 MUE, 12 KOJAC, named on the select, draw_2d)
 	bool m_hud_hidden = false;   // (set_hud_hidden: the host's, read when a picture's 2D is drawn)
 	std::atomic<bool> m_practice_hud{ false };   // (set_practice_hud)
 	std::atomic<bool> m_hide_champion{ false };   // (set_hide_champion: the host's, read while a picture's drawn alongside)

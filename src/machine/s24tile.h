@@ -39,6 +39,11 @@ public:
 	// (tiles af80-af8d on map 0, rows 34-44), bit 1 player 2's (af8e-af9b): a random player's, whose slot isn't its own)
 	void hide_frames(uint8_t h) { if (h != m_hide_frames) { m_hide_frames = h; m_dirty = true; } }
 	uint8_t hidden_frames() const { return m_hide_frames; }
+	// (VF2's player select, drawing only: a player's fighter's name under its portrait not drawn, bit 0 player 1's (map 0,
+	// rows 30-32, columns 8-20), bit 1 player 2's (columns 41-53), its tiles (b0xx) drawn as the name font's blank: the
+	// Secret character, in Akira's slot, whose own name is drawn there instead (m2hud::draw_select_name))
+	void hide_select_names(uint8_t h) { if (h != m_hide_names) { m_hide_names = h; m_dirty = true; } }
+	uint8_t hidden_select_names() const { return m_hide_names; }
 	// (drawing only: map entries drawn as other tiles, entry index -> its tile word: VF2's ranking's random fighters'
 	// names)
 	void substitute(std::map<uint16_t, uint16_t> &&s)
@@ -446,6 +451,7 @@ private:
 	bool m_entries_dirty = false, m_chars_dirty = false;
 
 	uint8_t m_hide_frames = 0;   // (hide_frames)
+	uint8_t m_hide_names = 0;   // (hide_select_names)
 	std::map<uint16_t, uint16_t> m_subst;   // (substitute)
 	void decode_entry(int e)
 	{
@@ -454,6 +460,7 @@ private:
 		auto &fm = flags[l];
 		uint16_t val = tile_ram[e];
 		if (m_hide_frames && l == 0 && ty >= 34 && ty <= 44 && val >= 0xaf80 && val <= 0xaf9b && (m_hide_frames >> (val >= 0xaf8e ? 1 : 0) & 1)) val = 0x0020;
+		if (m_hide_names && l == 0 && ty >= 30 && ty <= 32 && (val >> 8) == 0xb0 && (((m_hide_names & 1) && tx >= 8 && tx <= 20) || ((m_hide_names & 2) && tx >= 41 && tx <= 53))) val = 0xb000;
 		if (!m_subst.empty()) if (const auto it = m_subst.find(uint16_t(e)); it != m_subst.end()) val = it->second;
 		uint32_t code = val & tile_mask;
 		uint32_t color = (val >> 7) & 0xff;

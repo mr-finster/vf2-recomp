@@ -142,6 +142,45 @@ void letters(bitmap_rgb32 &top, const std::string &t, int &x, int ty)
 
 } // namespace
 
+bool select_name_is_akira(const segas24_tile &t, int side)
+{
+	const int x0 = side ? 41 : 8;
+	int n = 0;
+	for (int y = 30; y <= 32; y++)
+		for (int x = x0; x <= x0 + 12; x++) {
+			const uint16_t v = t.tile_r(uint32_t(y * 64 + x));
+			if (v >= 0xb001 && v <= 0xb020) n++;
+		}
+	return n >= 24;   // (AKIRA's is 32 tiles, b001 to b020, each once)
+}
+
+namespace {
+// (the Secret characters' names as pictures, select_names.inc: the select's own names are pictures too, a bold leaning
+// sans, with no letters to spell others from)
+struct NamePicture { const char *name; int w, h; const char *rows[24]; };
+const NamePicture SELECT_NAMES[] = {
+#include "select_names.inc"
+};
+}
+
+void draw_select_name(bitmap_rgb32 &top, int ox, int side, const std::string &text)
+{
+	for (const NamePicture &n : SELECT_NAMES) {
+		if (text != n.name) continue;
+		// (in the middle of the box, rows 240-263; black over the select's stone, a pixel partly covered a grey between)
+		const int x0 = ox + (side ? 41 : 8) * 8 + (13 * 8 - n.w) / 2, y0 = 30 * 8 + (24 - n.h) / 2;
+		for (int y = 0; y < n.h; y++)
+			for (int x = 0; x < n.w; x++) {
+				const char ch = n.rows[y][x];
+				const int c = ch <= '9' ? ch - '0' : ch - 'a' + 10, yy = y0 + y, xx = x0 + x;
+				if (c < 4 || yy < 0 || yy >= top.height() || xx < 0 || xx >= top.width()) continue;
+				const uint32_t g = uint32_t(0x98 * (15 - c) / 15);
+				top.pix(yy, xx) = 0xFF000000u | g << 16 | g << 8 | std::min<uint32_t>(255, g + g / 12);
+			}
+		return;
+	}
+}
+
 bool champion_at(const segas24_tile &t, int side, int &c0, int &c1)
 {
 	// CHAMPION's top row as the game's map has it (its letters' tiles, the palette and priority bits as they come)
