@@ -951,6 +951,8 @@ T(PR_SLOT_LEN, "{n} ({s} s)")
 T(PR_SLOT_EMPTY, "{n} (vuota)")
 T(PR_RESET, "Ripristina posizione")
 T(PR_RESET_HELP, "Entrambi i lottatori tornano all'inizio dell'incontro, al centro. Nell'incontro, Start fa lo stesso.")
+T(PR_CHANGE, "Cambia lottatori")
+T(PR_CHANGE_HELP, "Torna alla selezione dei lottatori, l'allenamento continua.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Personalizza")

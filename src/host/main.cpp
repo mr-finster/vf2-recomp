@@ -3270,7 +3270,7 @@ int main(int argc, char **argv)
 				return listed({ std::string(aspect_i ? ASPECT_NAMES[aspect_i] : tr::D_SUM_FIT.c_str()),
 				                is_fullscreen() ? std::string(tr::D_FULLSCREEN)
 				                : cfg.window_scale > 0 ? tr::fill(tr::D_SUM_WINDOW_N, { { "n", std::to_string(cfg.window_scale) } }) : std::string(tr::D_SUM_WINDOW) });
-			}, {}, [&] { menu.push(picture_page()); } });
+			}, {}, [&] { menu.push(picture_page()); } }); p.items.back().opens = true;
 		// Quality: the render scale, the antialiasing in use if any, and the 3D renderer drawing ("3x, AA 2x, GPU")
 		p.items.push_back({ tr::D_QUALITY,
 			listed({ tr::D_SCALE, tr::D_AA, tr::D_RENDERER,
@@ -3289,13 +3289,13 @@ int main(int argc, char **argv)
 				return listed({ x_n(scale),
 				                aa == 0 ? tr::fill(tr::D_SUM_AA, { { "n", std::string(tr::D_AA_LOW) } }) : k > 1 ? tr::fill(tr::D_SUM_AA, { { "n", x_n(k) } }) : std::string(),
 				                std::string(g3.on ? tr::R3D_GPU : tr::R3D_CPU) });
-			}, {}, [&] { menu.push(quality_page()); } });
+			}, {}, [&] { menu.push(quality_page()); } }); p.items.back().opens = true;
 		// Screen filter and colours: the filter, and the CRT colours if on ("Scanlines", "Off, CRT colours")
 		p.items.push_back({ tr::D_SCREEN, listed({ tr::D_SCREEN_FILTER, tr::D_CRT_COLOURS, tr::D_BRIGHTNESS, tr::D_GAMMA }),
 			[&] {
 				const tr::text names[] = { tr::OFF, tr::D_SCANLINES, tr::D_CRT };
 				return listed({ std::string(names[cfg.filter]), cfg.crt_colours ? std::string(tr::D_CRT_COLOURS) : std::string() });
-			}, {}, [&] { menu.push(screen_page()); } });
+			}, {}, [&] { menu.push(screen_page()); } }); p.items.back().opens = true;
 		p.items.push_back({ tr::D_FREECAM, tr::D_FREECAM_HELP,
 			[&] { return fc_blocked() ? std::string(tr::D_FREECAM_NOT_ONLINE) : on_off(fc_menu); },
 			[&](int) { if (fc_blocked()) menu.toast(tr::FREECAM_NOT_ONLINE); else fc_menu = !fc_menu; } });   // (on or off as the menu closes; in a match of the player's own, the toast)
@@ -3913,7 +3913,7 @@ int main(int argc, char **argv)
 		heading(tr::C_FIGHT_HEAD);
 		p.items.push_back({ tr::C_FIGHT_SWITCHES, listed({ tr::C_INFINITE, tr::C_ONE_HIT, tr::C_NO_TIME, tr::C_RING, tr::C_BIRD, tr::C_KAGE_MASK }),
 			[&] { return on_off(cfg.infinite_energy || cfg.one_hit_ko || cfg.no_time_limit || cfg.ring_cheat || cfg.jacky_bird || cfg.kage_mask); },
-			{}, [&] { menu.push(fight_page()); } });
+			{}, [&] { menu.push(fight_page()); } }); p.items.back().opens = true;
 		heading(tr::C_SECRET_HEAD);
 		static const int SECRET[] = { 0, 9, 11, 12 };
 		static const char *SECRET_NAMES[] = { "Off", "Dural", "MUE", "KOJAC" };   // (the fighters' names as they are; Off the language's)
@@ -4085,9 +4085,9 @@ int main(int argc, char **argv)
 	auto controls_page = [&] {
 		menu_page pg{ tr::P_CONTROLS, "", {} };
 		pg.items.push_back({ tr::P_PLAYER_1, tr::CTL_P1_HELP, [&] { return pad_name(0); }, {},
-							 [&] { menu.push(player_page(0)); } });
+							 [&] { menu.push(player_page(0)); } }); pg.items.back().opens = true;
 		pg.items.push_back({ tr::P_PLAYER_2, tr::CTL_P2_HELP, [&] { return pad_name(1); }, {},
-							 [&] { menu.push(player_page(1)); } });
+							 [&] { menu.push(player_page(1)); } }); pg.items.back().opens = true;
 		pg.items.push_back({ tr::CTL_SWAP, tr::CTL_SWAP_HELP, {}, {},
 							 [&] {
 								 auto choice = [&](int p) { return pads[p] ? guid_of(SDL_GetGamepadID(pads[p])) : std::string("none"); };
@@ -4323,6 +4323,7 @@ int main(int argc, char **argv)
 		bool rec_wait = false;        // (Record dummy from the menu: nothing recorded, the dummy still, until the controls are let go once: the button that chose the row isn't the recording's first move)
 		int rec_into = 0;
 		bool start_was = false;       // (Start in the fight: Reset position)
+		int reset_log = 0;            // (tests: frames still to log after a reset)
 		bool reset = false;           // (Reset position asked: done with a ring out's way back, at once)
 		bool redo_cpu = false;        // (the dummy to or from the CPU in a fight: the select again too)
 		bool redo = false;            // (the dummy's fighter or the stage changed in a fight: the select again once the menu's closed)
@@ -4518,6 +4519,8 @@ int main(int argc, char **argv)
 		}
 		if (prac.phase == practice_state::FIGHT)
 			p.items.push_back({ tr::PR_RESET, tr::PR_RESET_HELP, {}, {}, [&] { prac.reset = true; menu.close(); } });
+			// (the select again without ending Practice, to change who you play: foops' ask. It was only reached by changing a Fighters row)
+			p.items.push_back({ tr::PR_CHANGE, tr::PR_CHANGE_HELP, {}, {}, [&] { prac.redo = true; menu.close(); } });
 		p.items.push_back({ tr::PR_COUNTER_HIT, tr::PR_COUNTER_HIT_HELP,
 			[&] { return on_off(cfg.practice_counter_hit); },
 			[&](int) { cfg.practice_counter_hit = !cfg.practice_counter_hit; cfg_dirty = true; } });
@@ -4526,7 +4529,7 @@ int main(int argc, char **argv)
 			{}, [&] {
 				for (auto &fr : practice_rows) fr->st.typing = fr->st.pending = false;   // (a Seed left with none typed plays as Random: shown as Random again)
 				menu.push(practice_fighters_page());
-			} });
+			} }); p.items.back().opens = true;
 		p.items.push_back({ tr::PR_STAGE, tr::PR_STAGE_HELP,
 			[&] { return cfg.practice_stage ? tr::fill(tr::PR_STAGE_OF, { { "fighter", practice::STAGE_FIGHTER[cfg.practice_stage - 1] } }) : std::string(tr::FIGHTER_RANDOM); },
 			[&](int d) { cfg.practice_stage = wrap(cfg.practice_stage + d, 12); cfg_dirty = true; if (prac.phase != practice_state::OFF) prac.redo = true; } });
@@ -6061,6 +6064,11 @@ int main(int argc, char **argv)
 				// phase: 2 fighting, more after), put back a second after the round ends)
 				if (prac.phase == practice_state::FIGHT && mode == 9) {
 					if (ram[0x35] == 2 && prac.start_state.empty()) { m.save_state(prac.start_state); prac.music = m.last_music(); }
+					if (static uint64_t t_was = 0; getenv("VF2_TEST_PRACTICE_LOG")) {   // (tests: each frame's time around a reset, and a round's end)
+						const uint64_t t = SDL_GetTicksNS();
+						if (prac.reset_log > 0 || prac.out_at) { if (prac.reset_log > 0) prac.reset_log--; fprintf(stderr, "practice: frame %llu after %.2f ms%s\n", (unsigned long long)prac.frame, double(t - t_was) / 1e6, prac.out_at ? " (the round over)" : ""); }
+						t_was = t;
+					}
 					if (!prac.start_state.empty() && (ram[0x35] & 0xfc) && !prac.out_at) prac.out_at = prac.frame;
 					// Reset position (its row, or Start in the fight, either player's: the game has no use for it there (kept
 					// from it: no challenger's Start on a CPU dummy either), and it's on every pad and keyboard, the PC way's
@@ -6071,7 +6079,10 @@ int main(int argc, char **argv)
 					prac.start_was = start;
 					if (prac.reset && prac.start_state.empty()) prac.reset = false;   // (not yet: the fight's start not kept)
 					if ((prac.out_at && prac.frame - prac.out_at >= 60) || prac.reset) {
+						const uint64_t t_load = SDL_GetTicksNS();
 						const bool ok = m.load_state_keep_clock(prac.start_state.data(), prac.start_state.size());   // (the clock kept: the sound carries on)
+						const double load_ms = double(SDL_GetTicksNS() - t_load) / 1e6;
+						prac.reset_log = 40;
 						m.play_music(prac.music);   // (the stage's music again: the ring out's tune ended on a note held)
 						prac.out_at = 0;
 						for (auto &d : prac.dmg) d.reset();
@@ -6079,7 +6090,7 @@ int main(int argc, char **argv)
 						prac.dummy.restart();   // (Playback from a recording's top again)
 						prac.recording = false;   // (a recording stops there: played back from here)
 						prac.dummy_left = false;   // (the fight's start: the dummy on the right)
-						fprintf(stderr, "practice: %s: back to the start%s\n", prac.reset ? "Reset position" : "the round over (a ring out)", ok ? "" : " (failed)");
+						fprintf(stderr, "practice: %s: back to the start%s (%.2f ms)\n", prac.reset ? "Reset position" : "the round over (a ring out)", ok ? "" : " (failed)", load_ms);
 						prac.reset = false;
 					}
 				}
@@ -6096,12 +6107,14 @@ int main(int argc, char **argv)
 				if (cfg.practice_ring == 2 && prac.phase == practice_state::FIGHT && mode == 9) memset(&ram[0xa024], 0, 4);   // (Huge, the plain floor: Shun's raft (0xa024, the rocking's count, only moved on his stage) held level)
 				m.set_test_chamber(cfg.practice_ring == 2);   // (the stages as they are, the ring's edge seen; Huge, wider than the scenery: the sky over a plain floor)
 				// (the energy bars show the damage: a fighter's refilled once not hit for SHOW frames, or at once when low,
-				// under two thirds (more than any one hit, a counter hit's too), so no hit or combo ever knocks them out. The ring: Practice's Ring size)
+				// under two thirds (more than any one hit, a counter hit's too), so no hit or combo ever knocks them out; in a
+				// combo, not till it's under a third, so the bar shows the combo whole (a throw, a knee, three punches: it
+				// was put back full in the middle). The ring: Practice's Ring size)
 				m.fight_cheats(0, false, true, cfg.practice_ring == 2 ? 3 : cfg.practice_ring, cfg.jacky_bird);   // (Huge: Practice's own, endless)
 				for (int p = 0; p < 2; p++) {
 					int e, full;
 					if (!m.fighter_energy(p, e, full)) continue;
-					if (e < full && (e * 3 < full * 2 || !prac.dmg[p].shown(prac.frame))) { m.set_fighter_energy(p, full); e = full; }
+					if (e < full && (e * 3 < full || (prac.dmg[p].free && e * 3 < full * 2) || !prac.dmg[p].shown(prac.frame))) { m.set_fighter_energy(p, full); e = full; }
 					prac.dmg[p].refilled(e);
 				}
 				const bool fight = prac.phase == practice_state::FIGHT && mode == 9;

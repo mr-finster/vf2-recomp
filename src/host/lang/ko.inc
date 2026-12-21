@@ -951,6 +951,8 @@ T(PR_SLOT_LEN, "{n} ({s}초)")
 T(PR_SLOT_EMPTY, "{n} (비어 있음)")
 T(PR_RESET, "위치 초기화")
 T(PR_RESET_HELP, "두 캐릭터를 대전 시작 위치, 가운데로 되돌림. 대전 중에는 스타트도 같음.")
+T(PR_CHANGE, "캐릭터 바꾸기")
+T(PR_CHANGE_HELP, "캐릭터 선택으로 돌아감. 연습은 계속됨.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "커스터마이즈")

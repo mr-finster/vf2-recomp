@@ -951,6 +951,8 @@ T(PR_SLOT_LEN, "{n} ({s} s)")
 T(PR_SLOT_EMPTY, "{n} (vide)")
 T(PR_RESET, "Replacer les combattants")
 T(PR_RESET_HELP, "Les deux combattants reviennent au début du combat, au centre. En combat, Start fait de même.")
+T(PR_CHANGE, "Changer de combattants")
+T(PR_CHANGE_HELP, "Retour à la sélection des combattants, l'entraînement continue.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Personnaliser")

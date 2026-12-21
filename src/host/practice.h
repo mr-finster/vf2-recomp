@@ -152,7 +152,10 @@ struct Damage {
 	// a state (+0x1a5, and +0x1a4 in bits 8-15) that keeps a combo going: in a hit's stun, in the air, in a throw. The
 	// stun's last step, +0x1a4 4, is its recovery: a fighter holding Guard blocks a jab landing in it (from its first
 	// frame), so a hit then isn't a true combo; 3, 1, 5 before it can't be guarded
-	static bool helpless(int state) { return ((state & 0xff) == 0 && (state >> 8) != 4) || ((state & 0xc0) == 0x40 && (state & 0x5000)); }
+	// On the floor after a knockdown, lying or not yet up (+0x1a4 0x21 with +0x1a5's 0x40 or 0x80; logged: 4021 lying,
+	// 14221, 18021 and 18821 till it stands, 8825 then): a hit there (a pounce, a slide, a low kick on the bounce) is
+	// the combo's, as VF3's
+	static bool helpless(int state) { return ((state & 0xff) == 0 && (state >> 8) != 4) || ((state & 0xc0) == 0x40 && (state & 0x5000)) || ((state & 0xc0) && ((state >> 8) & 0x7d) == 0x21); }   // (0x23 a frame as it changes)
 	// a frame's energy: a fall is a hit. state: the fighter's record's +0x1a5 | +0x1a4 << 8 (-1 not known: hits COMBO_GAP apart at most)
 	void frame(int energy, uint64_t now, int state = -1)
 	{

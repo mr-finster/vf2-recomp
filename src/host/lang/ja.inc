@@ -951,6 +951,8 @@ T(PR_SLOT_LEN, "{n}（{s}秒）")
 T(PR_SLOT_EMPTY, "{n}（空）")
 T(PR_RESET, "位置リセット")
 T(PR_RESET_HELP, "両者を対戦開始時の中央の位置に戻す。対戦中はスタートでも同じ。")
+T(PR_CHANGE, "キャラクター変更")
+T(PR_CHANGE_HELP, "キャラクター選択に戻る。練習はそのまま続く。")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "カスタマイズ")

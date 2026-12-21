@@ -951,6 +951,8 @@ T(PR_SLOT_LEN, "{n} ({s} с)")
 T(PR_SLOT_EMPTY, "{n} (пусто)")
 T(PR_RESET, "Сбросить позицию")
 T(PR_RESET_HELP, "Оба бойца возвращаются к началу боя, в центр. В бою Start делает то же.")
+T(PR_CHANGE, "Сменить бойцов")
+T(PR_CHANGE_HELP, "Назад к выбору бойцов, тренировка продолжается.")
 
 // ---- Game > Customize (VF4 Recomp's screen by way of VF1 Recomp's port, the same IDs: docs/CUSTOMIZE-FAMILY.md in the private repo) ----
 T(G_CUSTOMISE, "Внешний вид")
