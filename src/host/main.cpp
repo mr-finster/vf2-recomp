@@ -852,6 +852,21 @@ bool first_launch(const std::string &data, const std::string &folder, romset::re
 
 } // namespace
 
+// log.txt kept from the last three runs, as log.1.txt (the newest) to log.3.txt, so a report's log survives the game being
+// opened again (VF4 Recomp's). A log another copy still has open stays as it is.
+static void keep_logs(const std::string &folder)
+{
+	std::error_code ec;
+	const std::filesystem::path d(folder);
+	if (!std::filesystem::exists(d / "log.txt", ec)) return;
+	for (int i = 3; i >= 1; i--) {
+		const std::filesystem::path from = d / (i == 1 ? std::string("log.txt") : "log." + std::to_string(i - 1) + ".txt"), to = d / ("log." + std::to_string(i) + ".txt");
+		if (!std::filesystem::exists(from, ec)) continue;
+		std::filesystem::remove(to, ec);
+		std::filesystem::rename(from, to, ec);
+	}
+}
+
 // settings.ini's log line, read before the settings are (the log's opened first): false for log = 0
 static bool log_wanted(const std::string &path)
 {
@@ -983,6 +998,7 @@ int main(int argc, char **argv)
 		if (!freopen(NULL_DEVICE, "w", stderr)) {}
 	} else if (!isatty(fileno(stderr))) {
 		std::filesystem::create_directories(data, ec);
+		keep_logs(data);
 		if (freopen((data + "/log.txt").c_str(), "w", stderr)) setvbuf(stderr, nullptr, _IONBF, 0);
 	}
 	sysinfo::tune();
@@ -6790,6 +6806,30 @@ int main(int argc, char **argv)
 					pipe_look = {};
 				}
 			}
+		}
+		// (a pass much longer than the screen's refresh, in play: where its time went, for a report of a hitch no line above
+		// has. foops' ring outs (an RTX 5090 at 240 Hz) lost about 225 ms in a few passes that no timer of the pace line's
+		// covered. None in the first 5 s)
+		if (const uint64_t end = SDL_GetTicksNS(); true) {
+			static uint64_t last_end = 0;
+			static int told = 0;
+			static double usual = 0;   // (this computer's usual pass here, ms: one that's always slow isn't a hitch)
+			const double ms = last_end ? double(end - last_end) / 1e6 : 0;
+			const double was_usual = usual;
+			usual += (std::min(ms, 100.0) - usual) * 0.05;
+			static uint64_t ten_s = 0;
+			static int told_ten = 0;   // (8 lines in any 10 s at most: a computer slow all through leaves room for what comes later)
+			if (end - ten_s > 10000000000ull) { ten_s = end; told_ten = 0; }
+			if (ms > 15 && ms > 3 * was_usual && told < 400 && told_ten < 8 && !stopped && !hidden && !paused && !menu.is_open() && !menu_was_open && !ff && shown && SDL_GetTicksNS() - start_ns > 5000000000ull) {
+				told++; told_ten++;
+				auto d = [&](uint64_t a, uint64_t b) { return double(a - b) / 1e6; };
+				fprintf(stderr, "slow pass: %.0f ms at frame %llu (scene %d, round %02x%s): before %.1f, events and menu %.1f, frames run %.1f (%d%s), draw %.1f, upload %.1f, hud and menu drawn %.1f, present %.1f, wait %.1f; %s, 3D %s, %d texture words, sound %d ms queued%s%s\n",
+						ms, (unsigned long long)game_frame, m.game_mode(), m.workram()[0x35], prac.out_at ? ", the round over" : "", d(pass_t0, last_end), d(work_t0, pass_t0), d(pace.emu, pace0.emu), due, took_ahead ? " and one ahead" : "",
+						d(pace.draw, pace0.draw), d(pace.upload, pace0.upload), d(pace.blit, pace0.blit), d(pace.present, pace0.present), d(pace.delay, pace0.delay),
+						held ? "held" : new_shown ? "a new picture" : "the same picture", g3.on ? "GPU" : "CPU", int(ws.ram_changes),
+						audio ? int(SDL_GetAudioStreamQueued(audio) * 1000.0 / (frame_bytes * FRAME_HZ)) : -1, pass_note.empty() ? "" : "; ", pass_note.c_str());
+			}
+			last_end = end;
 		}
 		if (picture_log) {
 			auto d = [&](uint64_t a, uint64_t b) { return double(a - b) / 1e6; };
