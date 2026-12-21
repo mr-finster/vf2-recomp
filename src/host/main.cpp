@@ -6130,7 +6130,7 @@ int main(int argc, char **argv)
 				for (int p = 0; p < 2; p++) {
 					int e, full;
 					if (!m.fighter_energy(p, e, full)) continue;
-					if (e < full && (e * 3 < full || (prac.dmg[p].free && e * 3 < full * 2) || !prac.dmg[p].shown(prac.frame))) { m.set_fighter_energy(p, full); e = full; }
+					if (e < full && (e * 3 < full || (prac.dmg[p].free && (e * 5 < full * 2 || (e * 3 < full * 2 && prac.dmg[p].free_for >= practice::Damage::REFILL_WAIT))) || !prac.dmg[p].shown(prac.frame))) { m.set_fighter_energy(p, full); e = full; }
 					prac.dmg[p].refilled(e);
 				}
 				const bool fight = prac.phase == practice_state::FIGHT && mode == 9;

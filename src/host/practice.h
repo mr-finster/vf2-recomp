@@ -144,7 +144,11 @@ struct DummyInput {
 // taken since practice started, and the best combo's
 struct Damage {
 	static constexpr int COMBO_GAP = 24, SHOW = 150;   // (frames: a combo's hits apart at most when the state isn't known; shown 2.5 s after the last)
+	// The bar put back early (before it's hidden, SHOW after the last hit) only once the fighter's been able to act this
+	// long: it filled at once as it could, and a late hit after a knee combo found it full (foops' and Gazuaaa's report)
+	static constexpr int REFILL_WAIT = 60;   // (frames, about a second)
 	int last = -1;              // (the energy last frame; -1 not known yet)
+	int free_for = 0;           // (frames since it was)
 	int hit = 0, hits = 0, total = 0, all = 0, best = 0;
 	uint64_t at = 0;            // (the frame of the last hit)
 	bool any = false;
@@ -166,7 +170,9 @@ struct Damage {
 			else { hits = 1; total = d; }
 			hit = d; at = now; any = true; all += d; free = false;
 			if (total > best) best = total;
+			free_for = 0;
 		} else if (state >= 0 && !helpless(state)) free = true;
+		if (free) free_for++;
 		last = energy;
 	}
 	void refilled(int energy) { last = energy; }   // (Infinite energy put it back: not a hit)
