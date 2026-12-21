@@ -26,6 +26,8 @@ std::string register_scheme();
 bool hand_over(const std::string &data, const std::string &url);
 void running(const std::string &data);       // (this copy is the one running: links handed to it)
 void stopped(const std::string &data);
+long this_pid();
+bool copy_alive(long pid);   // (another copy of this program, running now)
 bool take(const std::string &data, std::string &url);   // (a link handed to this copy, now and then)
 
 } // namespace links

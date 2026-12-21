@@ -415,6 +415,17 @@ int run(const start &s)
 			marker_there = true;
 			size_t n = 0;
 			if (void *d = SDL_LoadFile(marker.c_str(), &n)) { marker_build.assign(static_cast<const char *>(d), n); SDL_free(d); }
+				// (its second line: the copy that left it. That one still running: its start is only slow (a graphics driver
+			// building the shaders the first time, a minute or more on some), not a crash (foops' report: the switch to
+			// Kids "closed and never restarted", a second start then said the GPU had crashed, and the first came up after))
+			if (const size_t nl = marker_build.find('\n'); nl != std::string::npos) {
+				const long pid = atol(marker_build.c_str() + nl + 1);
+				marker_build.resize(nl);
+				if (links::copy_alive(pid)) {
+					fprintf(stderr, "Kids: another copy (process %ld) is still starting on the GPU: not a crash\n", pid);
+					marker_there = false;
+				}
+			}
 		}
 		if (want_gpu && marker_there && marker_build == settings::BUILD) {
 			fprintf(stderr, "Kids: SDL's gpu renderer: the last start closed while starting it (%s): SDL's usual renderer, the picture on the CPU (a new build tries it again)\n", marker.c_str());
@@ -425,7 +436,7 @@ int run(const start &s)
 			fprintf(stderr, "Kids: SDL's gpu renderer: %s closed while starting it: this build tries it again\n", marker_build.empty() ? "an older build" : marker_build.c_str());
 		if (want_gpu) {
 			fs::create_directories(kdir, ec);
-			if (write_marker(marker, settings::BUILD)) marker_live = marker;   // (flushed to the disk: a crash that takes the machine down keeps it)
+			if (write_marker(marker, (std::string(settings::BUILD) + "\n" + std::to_string(links::this_pid())).c_str())) marker_live = marker;   // (flushed to the disk: a crash that takes the machine down keeps it)
 		}
 	}
 	// SDL's "gpu" renderer, whose SDL_GPU device the board's GPU renderer draws on, straight into textures the window
@@ -485,6 +496,19 @@ int run(const start &s)
 	// or GPU: as VF2's, the setting kept, the row saying so). The crash marker is down already, so a driver that closes
 	// the game here is caught too. (VF2_KIDS_CHECK_WRONG=1: tests, taken as wrong)
 	bool gpu_failed = false;
+	// (the first GPU start of a build here: the window shown now, black, saying what it's doing. The driver may take long to
+	// build the shaders, kept by it after that, and a hidden window looked like a game that had closed for good)
+	const std::string gpu_known = kdir + "/gpu-started.txt";
+	bool known = false;
+	if (size_t n = 0; void *d = SDL_LoadFile(gpu_known.c_str(), &n)) { known = std::string(static_cast<const char *>(d), n) == settings::BUILD; SDL_free(d); }
+	if (gpu_dev && want_gpu && !known && !window_shown) {
+		SDL_SetWindowTitle(win, "Virtua Fighter Kids ...");
+		SDL_ShowWindow(win);
+		SDL_RaiseWindow(win);
+		SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+		for (int i = 0; i < 2; i++) { SDL_PumpEvents(); SDL_RenderClear(ren); SDL_RenderPresent(ren); }
+		fprintf(stderr, "Kids: this build's first start on the GPU here: the window shown while its shaders are made\n");
+	}
 	if (gpu_dev && want_gpu) {
 		std::string sc_why;
 		const double t_sc = now_s();
@@ -1907,6 +1931,8 @@ int run(const start &s)
 			SDL_RaiseWindow(win);
 			window_shown = true;
 			fprintf(stderr, "Kids: first picture %.1f s after launch\n", now_s() - t_launch);
+			SDL_SetWindowTitle(win, "Virtua Fighter Kids");
+			if (gpu_dev && want_gpu && !gpu_failed && !known) write_marker(gpu_known, settings::BUILD);
 		}
 		if (shown && !unseen && !marker_until) marker_until = SDL_GetTicks() + 15000;   // (the GPU's marker: 15 s of play from here)
 		marker_done(false);

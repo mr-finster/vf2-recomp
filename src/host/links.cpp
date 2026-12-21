@@ -232,6 +232,9 @@ long own_pid()
 }
 } // namespace
 
+long this_pid() { return own_pid(); }
+bool copy_alive(long pid) { return alive(pid); }
+
 bool hand_over(const std::string &data, const std::string &url)
 {
 #if defined(__APPLE__) || defined(__ANDROID__)
