@@ -30,6 +30,7 @@
 // the real one (smooth motion's in-betweens), the window's whole picture to dir/video.mp4 (by ffmpeg) and the sound, as
 // heard, to dir/sound.wav, in step (through a pause too: a picture each pass, silence for its time). Use with VF2_HIDDEN
 // and VF2_WINDOW; the machine's frames by the recording's clock meanwhile. VF2_RECORD_HZ=n: n pictures a second instead
+#include "pad_seats.h"
 #include "../stv/machine/romset.h"
 #include "kids.h"
 #include "board.h"
@@ -772,32 +773,43 @@ int run(const start &s)
 	bool pads_swapped = false;           // two pads that look alike (same GUID): swapped by hand (Controls > Swap pads, VF2's)
 	SDL_Joystick *test_pad = nullptr;   // (VF2_TEST_PAD's, below)
 	auto guid_of = [](SDL_JoystickID id) { char g[64]; SDL_GUIDToString(SDL_GetGamepadGUIDForID(id), g, sizeof g); return std::string(g); };
-	auto open_pads = [&] {   // (each player's chosen pad if it's there, else the next free one: as VF2's)
-		for (auto &pd : pads) if (pd) { SDL_CloseGamepad(pd); pd = nullptr; }
-		give_unknown_sticks();
+	pad_seats seats;                     // (who holds which: pad_seats.h)
+	bool pads_looked = false;
+	auto seat_pressed = [&](const SDL_Event &e) {   // (a pad being played on is never taken for another player; a stick from where read_inputs has it moving)
+		if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) seats.pressed(e.gbutton.which);
+		else if (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && std::abs(int(e.gaxis.value)) > 12000) seats.pressed(e.gaxis.which);
+	};
+	auto open_pads = [&](bool afresh = true) {   // (afresh: the player's choice in the menu, all dealt out and opened again; else pads came or went: only those)
+		if (afresh) {
+			for (auto &pd : pads) if (pd) { SDL_CloseGamepad(pd); pd = nullptr; }
+			seats.forget();
+		}
+		const uint64_t t0 = SDL_GetTicksNS();
+		give_unknown_sticks();   // (a joystick that came without its own event)
 		int n = 0;
 		SDL_JoystickID *ids = SDL_GetGamepads(&n);
-		std::vector<bool> used(n, false);
-		if (test_pad) {   // (tests: the virtual pad is player 1's, and no other's taken)
-			for (int i = 0; i < n; i++) if (SDL_GetJoystickFromID(ids[i]) == test_pad) pads[0] = SDL_OpenGamepad(ids[i]);
-			n = 0;
-		}
-		for (int pass = 0; pass < 3; pass++)
-			for (int p = 0; p < 2; p++) {
-				const std::string &c = cfg.ctl[p].pad_choice;
-				if (pads[p] || c == "none") continue;
-				const bool chosen = c != "auto";
-				if ((pass == 0 && !chosen) || (pass == 1 && chosen)) continue;
-				for (int stick = 0; stick < (pass == 0 ? 1 : 2) && !pads[p]; stick++)
-					for (int i = 0; i < n && !pads[p]; i++)
-						if (!used[i] && (pass == 0 ? guid_of(ids[i]) == c : g_stick_guids.count(guid_of(ids[i])) == size_t(stick))) {
-							pads[p] = SDL_OpenGamepad(ids[i]);
-							used[i] = true;
-						}
-			}
+		std::vector<pad_seats::seen> there;
+		for (int i = 0; i < n; i++) if (!test_pad || SDL_GetJoystickFromID(ids[i]) == test_pad) there.push_back({ ids[i], guid_of(ids[i]), g_stick_guids.count(guid_of(ids[i])) != 0 });
 		SDL_free(ids);
-		if (pads_swapped && pads[0] && pads[1]) std::swap(pads[0], pads[1]);
-		for (int p = 0; p < 2; p++) if (pads[p]) fprintf(stderr, "player %d: %s\n", p + 1, SDL_GetGamepadName(pads[p]));
+		const uint32_t was[2] = { seats.held[0], seats.held[1] };
+		const std::string choice[2] = { cfg.ctl[0].pad_choice, cfg.ctl[1].pad_choice };
+		seats.deal(there, choice);
+		if (afresh && pads_swapped && seats.held[0] && seats.held[1]) seats.swap();
+		SDL_Gamepad *const old[2] = { pads[0], pads[1] };
+		for (int p = 0; p < 2; p++) {   // (one still held is kept open, whoever's it is now: closing and opening it lets its buttons go)
+			pads[p] = nullptr;
+			for (int q = 0; q < 2; q++) if (old[q] && seats.held[p] && was[q] == seats.held[p]) pads[p] = old[q];
+			if (!pads[p] && seats.held[p] && !(pads[p] = SDL_OpenGamepad(seats.held[p]))) {
+				fprintf(stderr, "player %d's pad: couldn't be opened: %s\n", p + 1, SDL_GetError());
+				seats.held[p] = 0;   // (tried again as the next one comes or goes)
+			}
+		}
+		for (int q = 0; q < 2; q++) if (old[q] && old[q] != pads[0] && old[q] != pads[1]) SDL_CloseGamepad(old[q]);
+		for (int p = 0; p < 2; p++)
+			if (pads[p] && pads[p] != old[p]) fprintf(stderr, "player %d: %s\n", p + 1, SDL_GetGamepadName(pads[p]));
+			else if (!pads[p] && old[p]) fprintf(stderr, "player %d: no pad now\n", p + 1);
+		if (const double ms = double(SDL_GetTicksNS() - t0) / 1e6; pads_looked && ms > 15) fprintf(stderr, "pads: %.0f ms to open what came\n", ms);
+		pads_looked = true;
 	};
 	// testing: VF2_TEST_PAD="a@600,start@400,...": a virtual pad, each button held 8 frames from that game frame
 	// testing: VF2_TEST_KEYS="1@600,x@700,...": keys held 8 frames from that game frame, as if pressed (SDL's names)
@@ -1692,7 +1704,7 @@ int run(const start &s)
 				std::string a = choice(0), c = choice(1);
 				if (a == c) {          // alike (same model, Steam Input): swap who holds which
 					pads_swapped = !pads_swapped;
-					std::swap(pads[0], pads[1]);
+					std::swap(pads[0], pads[1]); seats.swap();
 					return;
 				}
 				cfg.ctl[0].pad_choice = c;
@@ -1820,13 +1832,14 @@ int run(const start &s)
 					menu.refresh();
 				}
 			}
+			seat_pressed(e);
 			if (e.type == SDL_EVENT_JOYSTICK_ADDED) give_unknown_sticks();
 			else if (e.type == SDL_EVENT_RENDER_DEVICE_RESET) { drop_textures(); crt_paint.lost(); }   // (made again as they're shown)   // (made again as they're shown)
 			else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && menu.is_open() && !menu.capturing()
 					 && (e.key.scancode == SDL_SCANCODE_F11 || (e.key.scancode == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT))))
 				set_fullscreen(!is_fullscreen());
 			else if (menu.handle_event(e)) continue;
-			else if (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED) open_pads();
+			else if (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_REMOVED) open_pads(false);
 			else if (e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED && ASPECTS[aspect_i] <= 0) apply_aspect();
 			else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
 				const SDL_Scancode k = e.key.scancode;
