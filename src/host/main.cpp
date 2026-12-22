@@ -221,6 +221,7 @@
 //                        quits (tools/launchtest.sh: the preview starts however the player gave the ROM)
 //   VF2_TEST_PREVIEW_MS=n  Customize's preview: each picture's time taken as n ms, whatever it took (a fast or a slow
 //                        machine's: the scale its pictures are drawn at, preview_shape; said with VF2_TEST_LOG)
+#include "log_thread.h"
 #include "pad_seats.h"
 #include "version.h"      // VF2_VERSION, VF2_DATE (made by the Makefile from git)
 #include "update_check.h"
@@ -1000,7 +1001,7 @@ int main(int argc, char **argv)
 	} else if (!isatty(fileno(stderr))) {
 		std::filesystem::create_directories(data, ec);
 		keep_logs(data);
-		if (freopen((data + "/log.txt").c_str(), "w", stderr)) setvbuf(stderr, nullptr, _IONBF, 0);
+		if (freopen((data + "/log.txt").c_str(), "w", stderr)) { setvbuf(stderr, nullptr, _IONBF, 0); log_thread::start(); }
 	}
 	sysinfo::tune();
 	fprintf(stderr, "Virtua Fighter 2 Recomp %s%s%s%s (%s, online %s) on %s\n", VF2_VERSION, *BUILD_MARK ? " (" : "", BUILD_MARK, *BUILD_MARK ? ")" : "", VF2_DATE, vf2net::online_version(VF2_VERSION).c_str(), sysinfo::describe().c_str());
