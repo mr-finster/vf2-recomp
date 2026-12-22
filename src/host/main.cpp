@@ -4343,6 +4343,7 @@ int main(int argc, char **argv)
 		practice::InputLog log[2];
 		uint64_t frame = 0, phase_at = 0;
 		bool picked = false;
+		int stage = 0;                // (this fight's, as cfg.practice_stage's: Random's drawn as the select comes; 0 the game's own)
 		std::vector<uint8_t> start_state;   // (the machine as the fight began: a ring out goes back to it)
 		int music = -1;               // (the stage's music as the fight began, the sound board's number)
 		uint64_t out_at = 0;          // (the frame the round ended, a ring out; 0 none)
@@ -5936,17 +5937,18 @@ int main(int argc, char **argv)
 					for (auto &d : prac.dmg) d.reset();
 					for (auto &l : prac.log) l.reset();
 					prac.dummy_left = false;
-					fprintf(stderr, "practice: the fight's on\n");
+					fprintf(stderr, "practice: the fight's on (stage %d)\n", int(m.workram()[0x64]));
 				} else if (mode == 7 && prac.phase == practice_state::STARTING) {
 					prac.phase = practice_state::SELECT; prac.phase_at = prac.frame; prac.picked = false;
+					prac.stage = cfg.practice_stage ? cfg.practice_stage : getenv("VF2_SCRIPT") ? 0 : practice::random_stage(10);   // (not Dural's)
 				}
 				if (prac.phase == practice_state::STARTING && mode >= 3 && since % 40 < 4) {   // (player 1 in: a coin unless free play, Start)
 					if (!m.free_play() && since % 80 < 4) press(m.m_in0, 0x01);
 					else press(m.m_in0, 0x10);
 				}
 				auto &ram = const_cast<std::vector<u8> &>(m.workram());
-				if (prac.phase == practice_state::SELECT && cfg.practice_stage && (mode == 7 || mode == 8))   // (the stage asked for: the first select after Start, as online's random stage)
-					{ ram[0x64] = u8(cfg.practice_stage == 11 ? 11 : cfg.practice_stage - 1); if (!cpu) ram[0x5b] = ram[0x64]; }   // (CPU: 0x5b is the 1P run's count, its next opponent's: left as it is)
+				if (prac.phase == practice_state::SELECT && prac.stage && (mode == 7 || mode == 8))   // (the stage asked for: the first select after Start, as online's random stage)
+					{ ram[0x64] = u8(prac.stage == 11 ? 11 : prac.stage - 1); if (!cpu) ram[0x5b] = ram[0x64]; }   // (CPU: 0x5b is the 1P run's count, its next opponent's: left as it is)
 				// (CPU, or Dural (not on the select): the Dummy's fighter: its number in player 2's block (+1b0, +1b1 without the
 				// costume) at the VS screen, as the match loads it from there; the other costume if player 1 has it)
 				// (the CPU on Random or a Seed: its random fighter made on that number (set_random_cpu_side, as Random opponents'),
@@ -6115,15 +6117,17 @@ int main(int argc, char **argv)
 							}
 				if (cfg.practice_ring == 2 && prac.phase == practice_state::FIGHT && mode == 9) memset(&ram[0xa024], 0, 4);   // (Huge, the plain floor: Shun's raft (0xa024, the rocking's count, only moved on his stage) held level)
 				m.set_test_chamber(cfg.practice_ring == 2);   // (the stages as they are, the ring's edge seen; Huge, wider than the scenery: the sky over a plain floor)
-				// (the energy bars show the damage: a fighter's refilled once not hit for SHOW frames, or at once when low,
-				// under two thirds (more than any one hit, a counter hit's too), so no hit or combo ever knocks them out; in a
-				// combo, not till it's under a third, so the bar shows the combo whole (a throw, a knee, three punches: it
-				// was put back full in the middle). The ring: Practice's Ring size)
+				// (the energy bars show the damage: nothing put back while a combo's on (the fighter in it till it can act again,
+				// however long: a high pounce lands over 2.5 s after the throw before it). The bar held at two fifths instead when a hit
+				// takes it lower, more than any one hit of a combo, so none ever knocks them out. It was put back full there, in the
+				// middle: at the hit that took it under a third (foops' report). The combo over: full at once from under two fifths,
+				// from under two thirds once it's been able to act REFILL_WAIT frames, else SHOW after the last hit.
+				// The ring: Practice's Ring size)
 				m.fight_cheats(0, false, true, cfg.practice_ring == 2 ? 3 : cfg.practice_ring, cfg.jacky_bird);   // (Huge: Practice's own, endless)
 				for (int p = 0; p < 2; p++) {
 					int e, full;
 					if (!m.fighter_energy(p, e, full)) continue;
-					if (e < full && (e * 3 < full || (prac.dmg[p].free && (e * 5 < full * 2 || (e * 3 < full * 2 && prac.dmg[p].free_for >= practice::Damage::REFILL_WAIT))) || !prac.dmg[p].shown(prac.frame))) { m.set_fighter_energy(p, full); e = full; }
+					if (const int to = prac.dmg[p].bar(e, full, prac.frame); to != e) { m.set_fighter_energy(p, to); e = to; }
 					prac.dmg[p].refilled(e);
 				}
 				const bool fight = prac.phase == practice_state::FIGHT && mode == 9;

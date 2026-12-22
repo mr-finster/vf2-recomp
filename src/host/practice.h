@@ -3,6 +3,7 @@
 // fight (Cheats > Fight switches, the select); this is what practice adds: the dummy's inputs, the damage read off the
 // energies before they're refilled, and the inputs' history. No board here: the host feeds it each frame.
 #pragma once
+#include <random>
 #include <cstdio>
 #include <cstdint>
 #include <deque>
@@ -135,6 +136,17 @@ struct DummyInput {
 	bool any() const { for (const auto &r : recs) if (!r.empty()) return true; return false; }
 };
 
+// Practice's Random stage: 1 to n, never the last one's again (the game's own first stage came every time: its counter
+// starts over with each Start)
+inline int random_stage(int n)
+{
+	static int last = 0;
+	static std::mt19937 rng{ std::random_device{}() };
+	int s = std::uniform_int_distribution<int>(1, last ? n - 1 : n)(rng);
+	if (last && s >= last) s++;
+	return last = s;
+}
+
 // Each hit's damage and a combo's total, read off a fighter's energy each frame before it's refilled. A hit carries
 // the combo on only while the fighter has been in a hit's stun, in the air or in a throw every frame since the one
 // before. Its record's +0x1a5, the game's state: 0 in a hit's stun (+0x1a4 3, 1, 5; then 4, its recovery, guardable), 0x40 knocked off its feet
@@ -176,6 +188,13 @@ struct Damage {
 		last = energy;
 	}
 	void refilled(int energy) { last = energy; }   // (Infinite energy put it back: not a hit)
+	// What the energy's to be this frame, of `full` (the note at its use)
+	int bar(int e, int full, uint64_t now) const
+	{
+		const int low = (full * 2 + 4) / 5;
+		if (any && !free) return e < low ? low : e;
+		return e <= low || (e * 3 < full * 2 && free_for >= REFILL_WAIT) || !shown(now) ? full : e;
+	}
 	void reset() { *this = Damage(); }
 	bool shown(uint64_t now) const { return any && now - at <= uint64_t(SHOW); }
 	std::string text() const
