@@ -3347,6 +3347,7 @@ int main(int argc, char **argv)
 #ifdef VF2_KIDS
 	// Game > Version: the program started again as it quits, the other game (Virtua Fighter Kids: kids.h)
 	bool restart = false;
+	bool inputs_ready = false;   // (the next frame's inputs read already: frame_inputs)
 	// (Kids' files there: Version offered; else Add Virtua Fighter Kids, whose file picker answers on its own thread:
 	// what it wrote is read once done is set)
 	const bool kids_ready = !kids_start.data.empty() && !kids::find_files(kids_start).empty();
@@ -5879,35 +5880,14 @@ int main(int argc, char **argv)
 			sysinfo::note_frame();   // (on the thread that ran it)
 			m.set_draw_3d(true);
 		};
-		// what follows a frame, here: scene sync, the picture to draw (into, held_now), the next frame's
-		// inputs, its sound, the hotkeys (false: no more frames this pass, the menu opened or a restart)
-		auto frame_done = [&](bool last, bool &into, bool &held_now) -> bool {
-			if (test_ko.player && game_frame >= test_ko.from && game_frame <= test_ko.to && m.workram()[0x2b] == 9 && m.workram()[0x31] == 9) {
-				const u32 block = test_ko.player == 1 ? 0x510980 : 0x512980;   // (as vf2run's --ko)
-				if (int16_t(m.peek32(block + 0x1ac)) > 0 && !(m.peek32(block) & 0x20)) {
-					m.write_word(block + 0x1ac, 0);
-					m.write_dword(block, m.peek32(block) | 0x20);
-					pass_note += "ko,";
-				}
-			}
-			if (m.newest_3d_cut()) pass_cut = true;
-			const bool show = sync.show(m);   // (every frame: it follows the scene)
-			if (show && !last_shown) m.smooth_cut();   // (a hold over: the new scene isn't blended from the old)
-			last_shown = show;
-			held_now = last && !show;
-			hold_on = held_now;
-			if (last && script.shots.count(game_frame)) {   // a shot to write: as a bitmap
-				const uint64_t td = SDL_GetTicksNS();
-				show_drawn(m.render(true));
-				pace.draw += SDL_GetTicksNS() - td;
-				into = false;
-			} else if (last) {
-				into = show;
-				// (held: a picture made meanwhile, at a new size, still goes up; pipelined too, as this
-				// frame's goes up only at the next pass: else the new size's texture, still empty, shows)
-				if (show && !pipelined) new_picture = false;
-			}
-			load.frames++;
+		// what comes just before a frame, here: its inputs (the script's, the player's as they are now), Practice's part,
+		// the cheats, the hotkeys (false: the frame isn't run yet, the menu opened). It was done right after the frame
+		// before, so a press waited a whole frame more, about 17 ms, than in VF1, VF3 or a match online (the VF4 session's tip).
+		// Once a frame: one asked for but not run (the menu) is run later on what was read here (inputs_ready)
+		auto frame_inputs = [&]() -> bool {
+			if (inputs_ready) return true;
+			if (!game_frame) return true;   // (the first frame after a power-on: nothing read before it, as ever)
+			game_frame--;   // (numbered as the frame before's end: a script's inputs "at frame F" are what F + 1 reads)
 			// the inputs the game reads during the next frame: the script's, then the player's
 			uint8_t ports[input_script::N_PORTS];
 			script.apply(game_frame, ports);
@@ -6154,18 +6134,8 @@ int main(int argc, char **argv)
 					else if (forced) { wr[0x230] = wr[0x231] = wr[0x232] = wr[0x233] = 0; forced = false; }
 				}
 			}
-			auto [shot_first, shot_last] = script.shots.equal_range(game_frame);
-			for (auto it = shot_first; it != shot_last; ++it)
-				write_png(("build/host_" + it->second + ".png").c_str(), picture->data(), picture->width(), picture->height());
-			if (rec.wav && rec.on && !m.m_audio_out.empty()) {   // (a recording's: to its file)
-				fwrite(m.m_audio_out.data(), sizeof(int16_t), m.m_audio_out.size(), rec.wav);
-				rec.wav_bytes += uint32_t(m.m_audio_out.size() * sizeof(int16_t));
-			}
-			if (audio && !ff && !m.m_audio_out.empty() && rec.dir.empty()) {
-				SDL_PutAudioStreamData(audio, m.m_audio_out.data(), int(m.m_audio_out.size() * sizeof(int16_t)));
-			}
-			m.m_audio_out.clear();
 			game_frame++;
+			inputs_ready = true;
 			// (tests: the game's work RAM hashed every 30 frames, with the polygon counts it read, VF2_TEST_RAM_LOG=file: the game the same whatever the
 			// display's settings, Display > HUD's, V-Sync's, the frame limit's)
 			if (static const char *pk = getenv("VF2_TEST_POKE"); pk) {   // (tests: addr=byte@frame, a work RAM byte written once)
@@ -6180,15 +6150,58 @@ int main(int argc, char **argv)
 					(unsigned long long)m.video().m_polygon_count_sum);   // (and every polygon count the game read from the 3D so far)
 				fflush(rl);
 			}
-			if (pace_log && game_frame % 60 == 0)
-				fprintf(stderr, "frame %llu at %.3f s, queued %d bytes, made %zu\n", (unsigned long long)game_frame, double(SDL_GetTicksNS() - start_ns) / 1e9, audio ? SDL_GetAudioStreamQueued(audio) : -1, m.m_audio_out.size());
-			if (quit_after >= 0 && int64_t(game_frame) >= quit_after) running = false;
 			switch (hk) {
 			case hotkey::menu: open_menu(); break;
 			case hotkey::scale: set_scale(scale_wanted % MAX_SCALE + 1); break;   // (as F5: 1x to 6x)
 			case hotkey::aspect: set_shape((aspect_i + 1) % N_ASPECTS); break;
 			case hotkey::none: break;
 			}
+			return !menu.is_open() && running;
+		};
+		// what follows a frame, here: scene sync, the picture to draw (into, held_now), its sound (false: no more frames
+		// this pass, the menu opened or a restart)
+		auto frame_done = [&](bool last, bool &into, bool &held_now) -> bool {
+			if (test_ko.player && game_frame >= test_ko.from && game_frame <= test_ko.to && m.workram()[0x2b] == 9 && m.workram()[0x31] == 9) {
+				const u32 block = test_ko.player == 1 ? 0x510980 : 0x512980;   // (as vf2run's --ko)
+				if (int16_t(m.peek32(block + 0x1ac)) > 0 && !(m.peek32(block) & 0x20)) {
+					m.write_word(block + 0x1ac, 0);
+					m.write_dword(block, m.peek32(block) | 0x20);
+					pass_note += "ko,";
+				}
+			}
+			if (m.newest_3d_cut()) pass_cut = true;
+			const bool show = sync.show(m);   // (every frame: it follows the scene)
+			if (show && !last_shown) m.smooth_cut();   // (a hold over: the new scene isn't blended from the old)
+			last_shown = show;
+			held_now = last && !show;
+			hold_on = held_now;
+			if (last && script.shots.count(game_frame)) {   // a shot to write: as a bitmap
+				const uint64_t td = SDL_GetTicksNS();
+				show_drawn(m.render(true));
+				pace.draw += SDL_GetTicksNS() - td;
+				into = false;
+			} else if (last) {
+				into = show;
+				// (held: a picture made meanwhile, at a new size, still goes up; pipelined too, as this
+				// frame's goes up only at the next pass: else the new size's texture, still empty, shows)
+				if (show && !pipelined) new_picture = false;
+			}
+			load.frames++;
+			auto [shot_first, shot_last] = script.shots.equal_range(game_frame);
+			for (auto it = shot_first; it != shot_last; ++it)
+				write_png(("build/host_" + it->second + ".png").c_str(), picture->data(), picture->width(), picture->height());
+			if (rec.wav && rec.on && !m.m_audio_out.empty()) {   // (a recording's: to its file)
+				fwrite(m.m_audio_out.data(), sizeof(int16_t), m.m_audio_out.size(), rec.wav);
+				rec.wav_bytes += uint32_t(m.m_audio_out.size() * sizeof(int16_t));
+			}
+			if (audio && !ff && !m.m_audio_out.empty() && rec.dir.empty()) {
+				SDL_PutAudioStreamData(audio, m.m_audio_out.data(), int(m.m_audio_out.size() * sizeof(int16_t)));
+			}
+			m.m_audio_out.clear();
+			game_frame++;
+			if (pace_log && game_frame % 60 == 0)
+				fprintf(stderr, "frame %llu at %.3f s, queued %d bytes, made %zu\n", (unsigned long long)game_frame, double(SDL_GetTicksNS() - start_ns) / 1e9, audio ? SDL_GetAudioStreamQueued(audio) : -1, m.m_audio_out.size());
+			if (quit_after >= 0 && int64_t(game_frame) >= quit_after) running = false;
 			// leaving the service menu: the PC way restarts at once, past the boot
 			if (g_left_test_menu) {
 				g_left_test_menu = false;
@@ -6302,6 +6315,8 @@ int main(int argc, char **argv)
 			const bool last = (i == due - 1 && frame_picture) || script.shots.count(game_frame) ||
 				(quit_after >= 0 && int64_t(game_frame) + 1 >= quit_after);
 			if (audio && !ff && SDL_GetAudioStreamQueued(audio) == 0 && shown) load.starved++, pass_starved++;
+			if (!frame_inputs()) { if (i > 0) draw_into_texture = last_shown; break; }
+			inputs_ready = false;
 			const uint64_t te = SDL_GetTicksNS(), waited = m.render_waited_ns();
 			run_one(last);
 			pace.emu += SDL_GetTicksNS() - te;
@@ -6686,7 +6701,8 @@ int main(int argc, char **argv)
 		uint64_t ahead_ns = 0, ahead_waited = 0;
 		if (emu_threaded && running && shown && smooth_on() && !paused && !menu.is_open() && !ff && !sound_full && !online.playing() && !capped_low &&
 			!script.shots.count(game_frame) && !(quit_after >= 0 && int64_t(game_frame) + 1 >= quit_after) &&
-			frame_clock + FRAME_HZ / (hidden || screen_hz_now <= 0 ? 120.0 : double(screen_hz_now)) >= double(frames_run + 1)) {
+			frame_clock + FRAME_HZ / (hidden || screen_hz_now <= 0 ? 120.0 : double(screen_hz_now)) >= double(frames_run + 1) && frame_inputs()) {
+			inputs_ready = false;
 			if (audio && SDL_GetAudioStreamQueued(audio) == 0) load.starved++, pass_starved++;
 			frames_run++;
 			ran_ahead = true;
