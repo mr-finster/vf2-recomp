@@ -197,6 +197,10 @@ T(UPD_OUT_HELP, "Opens its page on GitHub in your browser, where you download it
 T(UPD_TOAST, "Version {v} is out. Get it from the menu.")   // (a note once, over the game, at the start)
 T(G_UPDATES, "Check for updates")   // Game > Check for updates: On / Off
 T(G_UPDATES_HELP, "Once a day at the start, asks GitHub whether a newer version is out and says so in the menu. It never downloads or installs anything. Off: no request at all.")
+T(G_REGION, "Region")   // (VF Kids: Game > Region, the BIOS's)
+T(G_REGION_HELP, "The game's own text as in that region's arcades. Auto: Japan with the menus in Japanese, else USA. A change restarts the game.")
+T(REGION_JAPAN, "Japan")
+T(REGION_USA, "USA")
 T(G_VERSION, "Version")   // Game > Version: which game, Virtua Fighter 2 or Virtua Fighter Kids (the games' names aren't translated)
 T(G_VERSION_HELP, "Virtua Fighter 2 (Model 2, 1994) or Virtua Fighter Kids (ST-V, 1996). Each keeps its own settings and saves. Changing it starts the game again.")
 T(G_SWITCH_Q, "Play {game}?")   // (a page's name: the switch asked; {game}: a game's name)

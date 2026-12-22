@@ -89,6 +89,10 @@ public:
 	virtual bool power_on(const std::vector<uint8_t> &nvram, std::string &why) = 0;
 	// Off and on again, its NVRAM kept: the game from its boot
 	virtual void power_cycle() = 0;
+	// The BIOS's region, which the game's own text goes by (VF Kids: Japanese in Japan, else English): whether the
+	// player's zips have both, and the one from the next power-on or power cycle on (the machine's thread)
+	virtual bool has_regions() const = 0;
+	virtual void set_japan(bool on) = 0;
 	// One frame, with these inputs (the bits above), then its picture handed to the picture side and its sound to
 	// on_sound
 	virtual void run_frame(const uint8_t pressed[3]) = 0;

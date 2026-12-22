@@ -1102,7 +1102,7 @@ int main(int argc, char **argv)
 				settings k;
 				k.load(settings_path);
 				cfg.backdrop_turns = k.backdrop_turns; cfg.crisp_3d = k.crisp_3d; cfg.sharp_texels = k.sharp_texels;
-				cfg.arcade_shadows = k.arcade_shadows; cfg.kids_window_scale = k.kids_window_scale; cfg.kids_scale = k.kids_scale;
+				cfg.arcade_shadows = k.arcade_shadows; cfg.kids_window_scale = k.kids_window_scale; cfg.kids_scale = k.kids_scale; cfg.kids_region = k.kids_region;
 			}
 			links::running(data);
 		}

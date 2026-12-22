@@ -588,6 +588,7 @@ int run(const start &s)
 	cabinet cab;
 	cab.pc_mode = !cfg.arcade;
 	std::atomic<bool> quit{ false }, stopped{ false }, cycle{ false };
+	std::atomic<int> region_next{ -1 };   // (Region changed: 1 Japan, 0 not, told to the board as it's cycled)
 	std::atomic<double> emu_fps{ 0 };
 	std::atomic<uint64_t> frames_done{ 0 };
 	const int64_t quit_after = getenv("VF2_QUIT_AFTER") ? atoll(getenv("VF2_QUIT_AFTER")) : -1;
@@ -614,6 +615,10 @@ int run(const start &s)
 		if (save_blob(coins_path, t.data(), t.size())) coins_kept = now;
 	};
 	b->set_free_play(!cfg.arcade, coins_kept);
+	// (Game > Region: the BIOS's, which the game's own text goes by. Auto: Japan with the menus in Japanese, else USA)
+	auto region_japan = [&] { return cfg.kids_region == 1 || (cfg.kids_region == 0 && tr::current() == tr::lang::ja); };
+	bool japan_now = region_japan();
+	b->set_japan(japan_now);
 	// F9's timings, VF2's (the machine's thread counts, the window's shows them every 2 s): the frames' time in the
 	// game, the worst, and the frames run with the sound's queue empty (a dropout heard)
 	struct { std::atomic<uint64_t> work{ 0 }, frames{ 0 }, worst{ 0 }, starved{ 0 }; } perf;
@@ -674,6 +679,7 @@ int run(const start &s)
 		while (!quit) {
 			if (cycle.exchange(false)) {
 				fprintf(stderr, "Kids: off and on again at frame %llu\n", (unsigned long long)b->frames());
+				if (const int r = region_next.exchange(-1); r >= 0) b->set_japan(r == 1);
 				b->power_cycle(); f0 = 0; t0 = now_s(); if (audio) SDL_ClearAudioStream(audio);
 				booting = boot_unseen && !cfg.arcade;
 				game_run = 0;   // (the boot's count of the game's frames from the start again: else it ended at once)
@@ -1516,6 +1522,13 @@ int run(const start &s)
 		p.items.push_back({ tr::G_PLAY_STYLE, tr::G_PLAY_STYLE_HELP,
 			[&] { return std::string(cfg.arcade ? tr::G_ARCADE : tr::G_PC); },
 			[&](int) { cfg.arcade = !cfg.arcade; cfg_dirty = true; } });   // (as the menu closes: the game restarts in it)
+		if (b->has_regions())   // (both regions' BIOSes in the player's zips; applied as the menu closes: the game restarts)
+			p.items.push_back({ tr::G_REGION, tr::G_REGION_HELP,
+				[&] {
+					const tr::text at = region_japan() ? tr::REGION_JAPAN : tr::REGION_USA;
+					return cfg.kids_region == 0 ? tr::fill(tr::AUTO_IS, { { "what", std::string(at) } }) : std::string(at);
+				},
+				[&](int d) { cfg.kids_region = (cfg.kids_region + d + 3) % 3; cfg_dirty = true; } });
 		p.items.push_back({ tr::G_RESET, tr::G_RESET_HELP, {}, {}, power_cycle });
 		// (log.txt is the program's, read before either game starts: VF2's settings.ini holds it)
 		auto toggle_log = [&] { cfg.log = !cfg.log; cfg_dirty = true; };   // (saved as the menu closes, as every row)
@@ -1866,7 +1879,12 @@ int run(const start &s)
 				set_options(o);   // (the notices blanked or not from the restarted game's frames on)
 				restart = true;
 			}
-			if (restart) { fprintf(stderr, "Kids: the arcade settings or Play style changed: the game restarts\n"); power_cycle(); }
+			if (b->has_regions() && region_japan() != japan_now) {
+				japan_now = region_japan();
+				region_next = japan_now ? 1 : 0;   // (told to the board on its own thread, as it's cycled)
+				restart = true;
+			}
+			if (restart) { fprintf(stderr, "Kids: the arcade settings, the region or Play style changed: the game restarts\n"); power_cycle(); }
 			save_coins();
 		}
 		if (!menu.is_open()) {

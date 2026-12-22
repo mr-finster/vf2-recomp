@@ -141,6 +141,13 @@ public:
 	}
 
 	void power_cycle() override { restart_with(m_board->save_nvram()); }
+	bool has_regions() const override { return !m_rom.bios_japan.empty() && !m_rom.bios_is_japan; }
+	void set_japan(bool on) override
+	{
+		if (!has_regions() || on == m_japan) return;
+		m_japan = on;
+		fprintf(stderr, "%s: the ST-V BIOS from the next start: %s\n", m_name, on ? m_rom.bios_japan_name.c_str() : m_rom.bios_name.c_str());
+	}
 
 	void run_frame(const uint8_t pressed[3]) override
 	{
@@ -419,7 +426,7 @@ private:
 	{
 		m_v3d.reset();   // (its hooks off the old board first)
 		m_board.reset();
-		m_board = std::make_unique<stv::board>(m_rom.bios, m_rom.cart, m_rom.eeprom, m_game);
+		m_board = std::make_unique<stv::board>(m_japan ? m_rom.bios_japan : m_rom.bios, m_rom.cart, m_rom.eeprom, m_game);
 		stv::board &b = *m_board;
 		b.rec_wanted = !m_interp;
 		b.v1.record = true;
@@ -512,6 +519,7 @@ private:
 	const stv::game m_game;
 	const char *const m_name;
 	stv::romset::result m_rom;
+	bool m_japan = false;   // (set_japan)
 	std::unique_ptr<stv::board> m_board;
 	std::unique_ptr<stv::gpu_renderer> m_gpu;
 	std::unique_ptr<stv::gpu_renderer> m_gpu_parked;   // (use_cpu: the GPU's, kept to the end, not drawn with)

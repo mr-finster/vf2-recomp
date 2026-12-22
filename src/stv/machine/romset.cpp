@@ -110,10 +110,10 @@ std::vector<part> cart_parts(game g)
 	};
 }
 
-struct bios_rev { const char *name; uint32_t crc; };
+struct bios_rev { const char *name; uint32_t crc; bool japan = false; };   // (japan: VF Kids seen in Japanese on it)
 const bios_rev BIOSES[] = {
 	{ "epr-17952a.ic8", 0xd1be2adf }, // USA 95/04/25 (the reference's)
-	{ "epr-20091.ic8", 0x59ed40f4 }, { "epr-19730.ic8", 0xd0e0889d }, { "epr-17951a.ic8", 0x2672f9d8 },
+	{ "epr-20091.ic8", 0x59ed40f4, true }, { "epr-19730.ic8", 0xd0e0889d, true }, { "epr-17951a.ic8", 0x2672f9d8, true },
 	{ "epr-17740a.ic8", 0x3e23c81f }, { "epr-23603.ic8", 0xf688ae60 },
 };
 
@@ -157,8 +157,10 @@ result load(const std::string &folder, game g, const std::string &bios)
 	for (auto &b : BIOSES)
 	{
 		if (!bios.empty() && bios != b.name) continue;
-		if (get(b.crc, data) && data.size() == 0x80000) { r.bios.assign(0x80000, 0); place(r.bios, data, 0x80000, how::word_swap, 0); r.bios_name = b.name; break; }
+		if (get(b.crc, data) && data.size() == 0x80000) { r.bios.assign(0x80000, 0); place(r.bios, data, 0x80000, how::word_swap, 0); r.bios_name = b.name; r.bios_is_japan = b.japan; break; }
 	}
+	for (auto &b : BIOSES)   // (Japan's too, for the host's Region)
+		if (b.japan && get(b.crc, data) && data.size() == 0x80000) { r.bios_japan.assign(0x80000, 0); place(r.bios_japan, data, 0x80000, how::word_swap, 0); r.bios_japan_name = b.name; break; }
 	if (r.bios.empty()) { r.error = "no ST-V BIOS found in stvbios.zip" + (bios.empty() ? std::string() : " (" + bios + ")"); return r; }
 	// the EEPROM's default: MAME gives only its "stvbios" set an "eeprom" region (stvbios.nv); the games' sets have
 	// none, so their EEPROM starts as all ones (nvram_default). r.eeprom stays empty.

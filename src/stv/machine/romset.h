@@ -17,6 +17,9 @@ struct result
 	std::vector<uint8_t> bios;    // 512 KB at 0x00000000
 	std::vector<uint8_t> cart;    // 48 MB at 0x02000000 (the A-bus cartridge area)
 	std::string bios_name;        // which BIOS revision was used
+	std::vector<uint8_t> bios_japan;   // a Japanese BIOS, if the zips have one: VF Kids is in Japanese on it (empty: none)
+	std::string bios_japan_name;
+	bool bios_is_japan = false;   // (the one used is Japan's itself: no other there)
 	std::vector<uint8_t> eeprom;  // the 93C46's "eeprom" region, if the set has one (VF Remix, VF Kids and Die Hard don't)
 };
 
