@@ -201,4 +201,13 @@ holds identify(const std::string &zip, game g)
 	return holds::neither;
 }
 
+bool has_bios(const std::string &zip)
+{
+	std::vector<uint8_t> z;
+	std::vector<entry> dir;
+	if (!read_file(zip, z) || !read_dir(z, dir)) return false;
+	for (auto &e : dir) for (auto &b : BIOSES) if (e.crc == b.crc) return true;
+	return false;
+}
+
 } // namespace stv::romset

@@ -31,5 +31,7 @@ result load(const std::string &folder, game g, const std::string &bios = "");
 // carries the BIOS too), an ST-V BIOS, or neither (not a zip, another game's)
 enum class holds { neither, bios, cart };
 holds identify(const std::string &zip, game g);
+// Whether a zip has an ST-V BIOS inside (a game's zip may carry it too)
+bool has_bios(const std::string &zip);
 
 } // namespace stv::romset

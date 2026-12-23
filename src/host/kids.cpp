@@ -68,7 +68,8 @@ std::string find_files(const start &s, std::string *why)
 {
 	std::error_code ec;
 	for (const std::string &f : rom_folders(s))
-		if (fs::is_regular_file(fs::path(f) / KIDS_ZIPS[0], ec) && fs::is_regular_file(fs::path(f) / KIDS_ZIPS[1], ec)) return f;
+		if (const fs::path g = fs::path(f) / KIDS_ZIPS[1]; fs::is_regular_file(g, ec) &&
+			(fs::is_regular_file(fs::path(f) / KIDS_ZIPS[0], ec) || stv::romset::has_bios(g.string()))) return f;   // (the BIOS in the game's own zip: Add took it, the loader does)
 	if (why) *why = "no stvbios.zip and vfkids.zip in " + rom_folders(s)[0];
 	return {};
 }
