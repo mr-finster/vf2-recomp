@@ -5655,6 +5655,7 @@ int main(int argc, char **argv)
 		if (prac.phase != practice_state::OFF) {   // (Practice: its overlay hidden while paused; the dummy's fighter or the stage changed: the select again once the menu's closed, the recording kept)
 			if (menu.is_open()) { practice_hide(); prac.start_was = true; }   // (a Start still held as the menu closes isn't a new press: no Reset position)
 			else if (prac.redo || prac.redo_cpu) {
+				set_freecam(false, false);   // (left on, the free camera kept the stick from the select's cursor)
 				practice::DummyInput kept = prac.dummy;
 				if ((prac.recording || prac.was_recording) && !kept.recs[prac.rec_into].empty()) { cfg.practice_dummy = practice::PLAYBACK; kept.made[prac.rec_into] = ++kept.n_made; }   // (a recording cut off: played back, as one stopped)
 				practice_reset();
