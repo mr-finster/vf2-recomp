@@ -205,6 +205,25 @@ and the dummy's can each be Normal, Random or a Seed. Practice is offline only.
 
 ## Play
 
+### What you need
+
+| System | Minimum | Recommended |
+| --- | --- | --- |
+| Windows 10 or 11 (64-bit) | A 2-core, 4-thread processor (a Core i5-4570T), any graphics | A 4-core processor, a GeForce GTX 970 or Radeon RX 570 |
+| Linux (x86-64) | The same | The same, with a Vulkan driver |
+| Mac (Apple silicon) | Any M1 | Any M1 or newer |
+| Mac (Intel), macOS 11+ | A dual-core Core i5 or i7 | A quad-core Core i5 or i7 with Radeon graphics |
+| Steam Deck | Any model, Render scale 1x or 2x | Any model, Render scale 2x |
+| Linux on ARM (ARM64) | A Raspberry Pi 5, Render scale 1x | An 8-core board with a Vulkan driver |
+
+**Minimum** plays at full speed most of the time at 1x. **Recommended** is for a steady 60 at 4x (2x on the Steam Deck). Every system needs 4 GB of memory and about 200 MB of free space with Virtua Fighter Kids.
+
+The graphics card needs Vulkan or Direct3D 12 (Metal on a Mac). Without them the processor draws the 3D (Display > Quality > 3D renderer: CPU), which is fine at 1x.
+
+The Windows minimum and the GTX 970 come from players' reports. The rest are estimates, so please tell us how yours runs.
+
+### Download
+
 From the [latest release](https://github.com/mr-finster/vf2-recomp/releases/latest), or the
 [site](https://vf2-recomp.pages.dev/):
 
