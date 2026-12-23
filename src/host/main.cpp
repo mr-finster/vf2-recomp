@@ -981,6 +981,7 @@ int main(int argc, char **argv)
 			{ "settings.ini", "backup1", "eeprom", "arcade_coins", "ranking_names.txt", "gamecontrollerdb.txt", "looks.ini", "kids/nvram.sav", "kids/arcade_coins" },
 			{ "backgrounds" },
 			{ "roms_folder" },
+			false, "roms/vf2_data",
 		};
 		where = data_folder::choose(GAME, arg_roms.empty() && !getenv("VF2_ROMS"));
 		data = where.folder;
