@@ -3721,6 +3721,9 @@ int main(int argc, char **argv)
 				menu.push(q);
 			};
 			p.items.push_back({ tr::G_VERSION, tr::G_VERSION_HELP, [] { return std::string("Virtua Fighter 2"); }, [ask](int) { ask(); }, ask });
+			// (its name under it, always there: the row alone read as this program's version (AdriM1985, #48))
+			p.items.back().below = [] { return tr::fill(tr::G_SWITCH_Q, { { "game", "Virtua Fighter Kids" } }); };
+			p.items.back().good = [] { return true; };   // (not a mistake's red)
 		} else if (!kids_start.data.empty()) {
 			p.items.push_back({ tr::G_ADD_KIDS, tr::G_ADD_KIDS_HELP,
 				[&] { return add_pick ? std::string(tr::G_CHOOSING) : std::string("vfkids.zip"); }, {},
@@ -5938,6 +5941,11 @@ int main(int argc, char **argv)
 					for (auto &d : prac.dmg) d.reset();
 					for (auto &l : prac.log) l.reset();
 					prac.dummy_left = false;
+					if (u32 b[2]; getenv("VF2_TEST_PRACTICE")) {   // (tests: each fighter's record: 13 on the other outfit)
+						memcpy(b, &m.workram()[0x804], 8);
+						if (b[0] >= 0x500000 && b[1] >= 0x500000 && b[0] - 0x500000 + 0x200 < m.workram().size() && b[1] - 0x500000 + 0x200 < m.workram().size())
+							fprintf(stderr, "practice: the records %d, the dummy's %d\n", m.workram()[b[0] - 0x500000 + 0x1b0], m.workram()[b[1] - 0x500000 + 0x1b0]);
+					}
 					fprintf(stderr, "practice: the fight's on (stage %d)\n", int(m.workram()[0x64]));
 				} else if (mode == 7 && prac.phase == practice_state::STARTING) {
 					prac.phase = practice_state::SELECT; prac.phase_at = prac.frame; prac.picked = false;
@@ -5969,10 +5977,12 @@ int main(int argc, char **argv)
 						if (cpu_random) m.make_random_cpu_now();
 					}
 				}
-				if (static const int tp1 = getenv("VF2_TEST_PRACTICE_P1") ? atoi(getenv("VF2_TEST_PRACTICE_P1")) : -1; tp1 >= 0 && prac.phase == practice_state::SELECT && mode == 7) {   // (tests: player 1 steered to that fighter (0-9, Practice's numbers))
+				static const int tp1_late = getenv("VF2_TEST_PRACTICE_LATE") ? atoi(getenv("VF2_TEST_PRACTICE_LATE")) : 0;   // (tests: only from that frame of the select; and it picks once there)
+				if (static const int tp1 = getenv("VF2_TEST_PRACTICE_P1") ? atoi(getenv("VF2_TEST_PRACTICE_P1")) : -1; tp1 >= 0 && prac.phase == practice_state::SELECT && mode == 7 && since > tp1_late) {   // (tests: player 1 steered to that fighter (0-9, Practice's numbers))
 					int col = -1, want = -1;
 					for (int k = 0; k < 10; k++) if (m.select_slot_fighter(k) == practice::FIGHTER_ID[tp1]) { want = k; break; }
 					if (m.select_cursor(0, col) && want >= 0 && col != want && since % 12 < 2) press(m.m_in1, col < want ? practice::RIGHT : practice::LEFT);
+					else if (tp1_late && col == want && since % 12 >= 6 && since % 12 < 8) press(m.m_in1, practice::P);
 				}
 				if (prac.phase == practice_state::SELECT && !cpu && mode == 7) {   // (player 2 in, steered to the dummy's fighter)
 					int col = -1;
@@ -5984,7 +5994,21 @@ int main(int argc, char **argv)
 						for (int k = 0; k < 10; k++) if (m.select_slot_fighter(k) == practice::FIGHTER_ID[cfg.practice_fighter]) { want = k; break; }
 						const int c = since % 12;
 						if (want >= 0 && col != want) { if (c < 2) press(m.m_in2, col < want ? practice::RIGHT : practice::LEFT); }
-						else if (c >= 4 && c < 6) { press(m.m_in2, practice::P); prac.picked = true; }
+						else {
+							// (a cursor that lands on the fighter the other's on takes their other outfit (the record's +0x1b0, 13
+							// on) and keeps it when the other moves off, so the dummy wore it by how soon you'd moved (as VF1's,
+							// foops' report, 23 Dec). So it waits there while you're on its fighter, still choosing, and, you gone,
+							// steps off and back. Yours picked the same: the dummy's in the other outfit, as ever)
+							int theirs = -1;
+							const bool choosing = m.select_cursor(0, theirs);
+							u32 b1 = 0, b2 = 0; memcpy(&b1, &ram[0x804], 4); memcpy(&b2, &ram[0x808], 4);
+							const bool recs = b1 >= 0x500000 && b2 >= 0x500000 && b1 - 0x500000 + 0x200 < ram.size() && b2 - 0x500000 + 0x200 < ram.size();
+							const bool other = recs && ram[b2 - 0x500000 + 0x1b0] >= 13;
+							const bool same = recs && ram[b1 - 0x500000 + 0x1b1] % 13 == ram[b2 - 0x500000 + 0x1b1] % 13;
+							if (choosing && theirs == want) {}
+							else if (other && !same) { if (c < 2) press(m.m_in2, want ? practice::LEFT : practice::RIGHT); }
+							else if (c >= 4 && c < 6) { press(m.m_in2, practice::P); prac.picked = true; if (recs) fprintf(stderr, "practice: the dummy's fighter picked (record %d)\n", ram[b2 - 0x500000 + 0x1b0]); }
+						}
 					}
 				}
 				if (prac.was_recording && !prac.recording) {   // (a recording over, stopped or 10 s: played back)
