@@ -213,7 +213,7 @@
 //                        a seed's name), the game restarted with them as Practice's Start does
 //   VF2_TEST_CH_LOG=1    with VF2_TEST_PRACTICE: each fighter's +0x1a4 word, energy, height (+0x1c) and rise (+0x30) a
 //                        frame, "chlog" lines (Counter hit's checks: a float's height)
-//   VF2_TEST_POKE=a=v@f  the work RAM's byte a (hex, from 0x500000) set to v (hex) at game frame f (tests)
+//   VF2_TEST_POKE=a=v@f  the work RAM's byte a (hex, from 0x500000) set to v (hex) at game frame f (tests; more after commas)
 //   VF2_TEST_CHIME_WAV=f the match found chime's sound (the game's coin, made at the start) to f, a .wav
 //   VF2_TEST_ADD_KIDS=a.zip,b.zip  Game > Add Virtua Fighter Kids' file picker answering with these at pass 60
 //                        (Kids' own test variables: src/host/kids.cpp)
@@ -6141,7 +6141,10 @@ int main(int argc, char **argv)
 					menu.set_practice(p, in ? prac.log[p].rml() : std::string(), dmg);
 				}
 			}
-			if (!counter_hit) m.set_counter_hit(false);
+			// (Counter hit's code stays in the program from Practice's select on, for nobody (0) outside a round: put in and taken
+			// out at each round's start and end it made the whole program again, twice each: a freeze of 100 ms at every ring
+			// out (foops' report))
+			if (!counter_hit) m.set_counter_hit(cfg.practice_counter_hit && (prac.phase == practice_state::SELECT || prac.phase == practice_state::FIGHT) && !g_match_board && !online.playing(), 0);
 			if (prac.phase == practice_state::OFF && !g_match_board && !online.playing())   // (all off too: Ring back to Normal puts the game's width back)
 				m.fight_cheats(cfg.infinite_energy, cfg.one_hit_ko, cfg.no_time_limit, cfg.ring_cheat, cfg.jacky_bird);
 			if (!g_match_board && !online.playing()) {   // (Kage's mask: the flag 20 wins in a row with Kage toggles, 0x500230, held on; off again: cleared as power-on has it. Offline only: it changes the fight)
@@ -6156,9 +6159,10 @@ int main(int argc, char **argv)
 			inputs_ready = true;
 			// (tests: the game's work RAM hashed every 30 frames, with the polygon counts it read, VF2_TEST_RAM_LOG=file: the game the same whatever the
 			// display's settings, Display > HUD's, V-Sync's, the frame limit's)
-			if (static const char *pk = getenv("VF2_TEST_POKE"); pk) {   // (tests: addr=byte@frame, a work RAM byte written once)
+			if (static const char *pk = getenv("VF2_TEST_POKE"); pk) {   // (tests: addr=byte@frame, a work RAM byte written once; more after commas)
 				unsigned a = 0, v = 0; unsigned long long at = 0;
-				if (sscanf(pk, "%x=%x@%llu", &a, &v, &at) == 3 && game_frame == at && a < m.workram().size()) const_cast<std::vector<u8> &>(m.workram())[a] = u8(v);
+				for (const char *q = pk; q; q = strchr(q, ','), q = q ? q + 1 : nullptr)
+					if (sscanf(q, "%x=%x@%llu", &a, &v, &at) == 3 && game_frame == at && a < m.workram().size()) const_cast<std::vector<u8> &>(m.workram())[a] = u8(v);
 			}
 			if (static const char *rd = getenv("VF2_TEST_RAM_DUMP"); rd) {   // (tests: the work RAM to dir/ram_<frame>.bin every 10 frames)
 				if (game_frame % 10 == 0) if (FILE *f = fopen((std::string(rd) + "/ram_" + std::to_string(game_frame) + ".bin").c_str(), "wb")) { fwrite(m.workram().data(), 1, m.workram().size(), f); fclose(f); }

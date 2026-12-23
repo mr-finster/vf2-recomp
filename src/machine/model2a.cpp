@@ -743,9 +743,11 @@ void model2a::set_counter_hit(bool want, u32 rec)
 			put(c + 24, ctrl(0x08, c + 24, no));   // b no
 			if (m_rec) m_rec->code_changed(c, 28);
 		}
-		for (int k = 0; k < 2; k++) { put(CH_AT[k], ctrl(0x08, CH_AT[k], cave[k])); if (m_rec) m_rec->code_changed(CH_AT[k], 4); }
+		for (int k = 0; k < 2; k++) put(CH_AT[k], ctrl(0x08, CH_AT[k], cave[k]));
+		if (m_rec) m_rec->code_changed(CH_AT[1], CH_AT[0] + 4 - CH_AT[1]);   // (both at once: each is a whole native rebuild)
 	} else if (!want && on) {
-		for (int k = 0; k < 2; k++) { put(CH_AT[k], CH_ORIG[k]); if (m_rec) m_rec->code_changed(CH_AT[k], 4); }
+		for (int k = 0; k < 2; k++) put(CH_AT[k], CH_ORIG[k]);
+		if (m_rec) m_rec->code_changed(CH_AT[1], CH_AT[0] + 4 - CH_AT[1]);
 		memset(&rom[CH_FLAG], 0, CH_THROW + 32 - CH_FLAG);
 	}
 	if (want) put(CH_FLAG, rec);

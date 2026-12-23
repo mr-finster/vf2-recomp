@@ -2,6 +2,8 @@
 #include "i960_ops.h"
 #include "i960_decode.h"
 #include "i960_native.h"
+#include <chrono>
+#include <cstdio>
 
 namespace i960rec {
 
@@ -77,8 +79,11 @@ void runtime::code_changed(uint32_t addr, uint32_t n)
 		for (auto &[a, d] : native_program->insns)
 			if (a < addr + n && addr < a + uint32_t(d.len) && (rd(rd_ctx, a) != d.op || (d.len == 8 && rd(rd_ctx, a + 4) != d.disp))) { hit = true; break; }
 		if (hit) {
+			const auto t = std::chrono::steady_clock::now();
 			hints m = map;
 			if (!build_native(*this, rd, rd_ctx, limit, m)) { nentry = nullptr; table.assign(LIMIT / 4, nullptr); }
+			// (in the log: a rebuild in a fight is a freeze seen)
+			fprintf(stderr, "the program changed at %x: recompiled in %.0f ms\n", addr, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
 		}
 		return;
 	}
