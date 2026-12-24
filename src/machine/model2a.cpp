@@ -418,7 +418,7 @@ bool model2a::clear_ghost_hit(int p, u32 &word, int &act, int &move)
 	if (rec < 0x500000 || rec - 0x500000 + 0x824 > m_workram.size()) return false;
 	u8 *r = &m_workram[rec - 0x500000];
 	memcpy(&word, r + 0x1a4, 4);
-	if ((word & 0x2100) != 0x2100) return false;
+	if ((word & 0x2100) != 0x2100 && (word & 0x103) != 0x100) return false;   // (a real move's has bit 0, or bit 1 at its edges)
 	act = r[0x1a8] | r[0x1a9] << 8; move = r[0x820];
 	r[0x1a5] &= u8(~1);
 	return true;

@@ -437,9 +437,10 @@ public:
 	void fight_cheats(int infinite, bool one_hit, bool no_time, int ring, int bird = 0);
 	// Practice: fighter p's energy in a fight (game_mode() 9, the round on) and the round's full energy; false if not known
 	bool fighter_energy(int p, int &energy, int &full) const;
-	// Practice: the dummy's hit switched off when it's live while it guards (a "ghost punch": player 1 hit by a move the
-	// dummy isn't doing, reported once, never made to happen here). Its record's state +0x1a4: bit 13 guarding, bit 8 its
-	// move can hit; none of the game's actions has both. True when it was so; word, act, move: what it was
+	// Practice: the dummy's hit switched off when it's live with no move of its own (a "ghost punch": player 1 hit by a
+	// dummy standing or guarding; early December's test builds, whose Counter hit set bit 8 in its record, did it). Its
+	// record's state +0x1a4: bit 13 guarding, bit 8 its move can hit, bit 0 attacking, bit 1 a move's edges; the game's
+	// own moves never have bit 8 with neither bit 0 nor 1, nor with 13. True when it was so; word, act, move: what it was
 	bool clear_ghost_hit(int p, u32 &word, int &act, int &move);
 	// Practice: fighter p's drinks in a fight, when it's Shun (the game's own count, its test menu's SUI_PNT: the record's
 	// +0x69c); false for anyone else, or out of a fight

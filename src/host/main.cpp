@@ -6075,7 +6075,7 @@ int main(int argc, char **argv)
 							fprintf(stderr, "practice: frame %llu playing recording %d (%zu frames)\n", (unsigned long long)prac.frame, prac.dummy.playing + 1, prac.dummy.recs[prac.dummy.playing].size());
 						if (prac.dummy.kind == practice::COUNTER && prac.dummy.fire == 3) fprintf(stderr, "practice: the dummy guarded, counters with %s\n", practice::COUNTERS[prac.dummy.counter].name);
 						m.m_in2 = ports[input_script::IN2] & ~live[2];
-						// (a guarding dummy's hit live: a "ghost punch", player 1 hit by a move it isn't doing (Gazuaaa's report).
+						// (a dummy's hit live while it guards or stands idle: a "ghost punch", player 1 hit by a move it isn't doing (Gazuaaa's report).
 						// Off before it lands, and what led to it in the log)
 						static std::string led[90]; static unsigned at = 0;
 						auto of = [&](int p) { u32 r = 0; memcpy(&r, &ram[p ? 0x808 : 0x804], 4); u32 w = 0; int a = 0, n = 0; if (r >= 0x500000 && r - 0x500000 + 0x228 <= ram.size()) { const u8 *q = &ram[r - 0x500000]; memcpy(&w, q + 0x1a4, 4); a = q[0x1a8] | q[0x1a9] << 8; n = q[0x1aa] | q[0x1ab] << 8; } char b[40]; snprintf(b, sizeof b, "%x/%x@%d", w, a, n); return std::string(b); };
@@ -6085,7 +6085,7 @@ int main(int argc, char **argv)
 						static uint64_t said = 0; static int told = 0;
 						if (m.clear_ghost_hit(1, word, act, move) && (told == 0 || prac.frame > said + 300) && told < 5) {
 							told++; said = prac.frame;
-							fprintf(stderr, "practice: a guarding dummy's hit was live, switched off (frame %llu, state %08x, action %x, move %d; counter hit %d, version %s). The 90 frames before, player 1 and the dummy (state/action@frame:input):\n", (unsigned long long)prac.frame, word, act, move, int(cfg.practice_counter_hit), (ram[0x99000 + 0x3351] & 0x40) ? "2.1" : "the first");
+							fprintf(stderr, "practice: an idle dummy's hit was live, switched off (frame %llu, state %08x, action %x, move %d; counter hit %d, version %s). The 90 frames before, player 1 and the dummy (state/action@frame:input):\n", (unsigned long long)prac.frame, word, act, move, int(cfg.practice_counter_hit), (ram[0x99000 + 0x3351] & 0x40) ? "2.1" : "the first");
 							for (unsigned k = 0; k < 90; k++) fprintf(stderr, "%s%s", led[(at + k) % 90].c_str(), k % 6 == 5 ? "\n" : "  ");
 						}
 					}
