@@ -1298,7 +1298,10 @@ int main(int argc, char **argv)
 		apply_looks();
 		const bool random_players = !booted_random[0].empty() || !booted_random[1].empty() || look_book.any();
 		const int secret = random_players && (cfg.secret == 11 || cfg.secret == 12) ? 0 : cfg.secret;
-		if (!m.set_secret_character(secret)) fprintf(stderr, "secret character: not the program known\n");
+		// (Practice: yours only. In the dummy's Akira's place too, a dummy set to Akira wasn't on the select, and it took
+		// the fighter its cursor stood on, Lion. A Dural dummy keeps her there, her portrait shown)
+		const bool both = !practice_boot || (secret == practice::DURAL && practice::FIGHTER_ID[cfg.practice_fighter] == practice::DURAL);
+		if (!m.set_secret_character(secret, both)) fprintf(stderr, "secret character: not the program known\n");
 		if (!m.apply_random_fighters()) fprintf(stderr, "random fighters: not the program known\n");
 		// The PC way plays free: the arcade's coin setting is kept (settings.ini's arcade_coins) before
 		// FREE PLAY replaces it, and the arcade way gives it back. Free play the PC way set before it
@@ -5993,7 +5996,7 @@ int main(int argc, char **argv)
 					} else if (!booted_random[1].empty()) prac.picked = true;   // (Random or a Seed: in, the random fighters' own pick, select_inputs)
 					else {
 						int want = -1;
-						for (int k = 0; k < 10; k++) if (m.select_slot_fighter(k) == practice::FIGHTER_ID[cfg.practice_fighter]) { want = k; break; }
+						for (int k = 0; k < 10; k++) if (m.select_slot_fighter(k, 1) == practice::FIGHTER_ID[cfg.practice_fighter]) { want = k; break; }
 						const int c = since % 12;
 						if (want >= 0 && col != want) { if (c < 2) press(m.m_in2, col < want ? practice::RIGHT : practice::LEFT); }
 						else {

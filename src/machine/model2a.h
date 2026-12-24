@@ -416,12 +416,13 @@ public:
 	// menu), 0 Akira himself. The select shows the fighter's portrait with Akira's name and
 	// profile. Takes effect as a cursor next moves onto him: set before the game starts (the
 	// menu restarts it). False for another number, or if the program isn't the one known.
-	bool set_secret_character(int fighter);
+	// both false: only player 1's Akira (Practice: the dummy's own fighter stays on the select)
+	bool set_secret_character(int fighter, bool both = true);
 	// Practice's Counter hit: the game's own counter (a strike's at 0x22a28, a throw's at 0x14598: the defender in a
 	// move of its own) also, while `on`, for the fighter whose record is at `rec` (0x5xxxxx; 0 none for now), as if it
 	// were in a standing K's startup. Off: the program as it is. Offline only (the program changed: never online)
 	void set_counter_hit(bool on, u32 rec = 0);
-	int select_slot_fighter(int slot) const;   // (the fighter the select's slot 0-9 sets, as its code reads the table (the Secret character's copy or not); -1 not known)
+	int select_slot_fighter(int slot, int player = 0) const;   // (the fighter the select's slot 0-9 sets for that player, as its code reads the table (the Secret character's copy or not); -1 not known)
 	// Arcade settings > Debug mode: the arcade's own debug mode, as its secret code gives it (hold Service, then P1 Left, P, K,
 	// Right, Right, Down, P, Up, K, K: bit 14 of 0x508000, which lets the game read all of the board's switches) with
 	// switch 1 on (bit 0 of port G, which turns it on: the CPU load, the polygon count and the hits on the screen; P2
@@ -796,6 +797,7 @@ private:
 	void bd_pixels(int mode, double dh, double dv, int &dx, int &dy) const;
 	void draw_2d(bool polygons, bool parts);
 	bool m_2d_wide = false, m_2d_filter = false;   // what the last draw_2d drew
+	std::atomic<bool> m_secret_both{true};   // (both players' Akira, or player 1's only)
 	std::atomic<int> m_secret{0};   // (set_secret_character's fighter as last set: 9 Dural, 11 MUE, 12 KOJAC, named on the select, draw_2d)
 	bool m_hud_hidden = false;   // (set_hud_hidden: the host's, read when a picture's 2D is drawn)
 	std::atomic<bool> m_practice_hud{ false };   // (set_practice_hud)

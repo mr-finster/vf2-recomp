@@ -771,9 +771,11 @@ void model2a::set_counter_hit(bool want, u32 rec)
 // the select loads it by, and its portrait) and for the name and profile it shows (3, ldob). The
 // first ones are pointed at a copy past the program's end (in the 2 MB ROM space, zeros there),
 // Akira's slot the secret character; the name and profile stay Akira's. 0 puts it all back.
-int model2a::select_slot_fighter(int slot) const
+// Six of the 12 are player 1's cursor's, six player 2's (its record at 0x500804 or 0x500808 loaded just before each)
+int model2a::select_slot_fighter(int slot, int player) const
 {
-	static constexpr u32 FIRST_SET = 0x3213c, TABLE = 0x33e4c, COPY = 0x1fff00;
+	const u32 FIRST_SET = player ? 0x322b4 : 0x3213c;
+	static constexpr u32 TABLE = 0x33e4c, COPY = 0x1fff00;
 	const auto &rom = m_roms.regions[romset::MAINCPU];
 	if (slot < 0 || slot >= 10 || rom.size() < COPY + 11) return -1;
 	u32 t = 0;
@@ -781,11 +783,12 @@ int model2a::select_slot_fighter(int slot) const
 	return t == TABLE || t == COPY ? rom[t + u32(slot)] : -1;
 }
 
-bool model2a::set_secret_character(int fighter)
+bool model2a::set_secret_character(int fighter, bool both)
 {
 	static constexpr u32 TABLE = 0x33e4c, COPY = 0x1fff00, N = 11;
 	static constexpr u32 SETS[] = { 0x3213c, 0x322b4, 0x32508, 0x32680, 0x32800, 0x3297c, 0x32b30, 0x32cf4,
 		0x32e6c, 0x32fec, 0x33168, 0x3331c };
+	auto player2s = [](u32 a) { return a >= 0x322b4 && a <= 0x32b30; };
 	if (fighter != 0 && fighter != 9 && fighter != 11 && fighter != 12) return false;
 	auto &rom = m_roms.regions[romset::MAINCPU];
 	auto word = [&](u32 a) { u32 v; memcpy(&v, &rom[a], 4); return v; };
@@ -800,15 +803,15 @@ bool model2a::set_secret_character(int fighter)
 		if (m_rec) m_rec->code_changed(COPY, N);
 	}
 	// (the code made again once for all of them, not once each: each is a whole native rebuild)
-	const u32 to = fighter ? COPY : TABLE;
 	u32 lo = ~0u, hi = 0;
 	for (u32 a : SETS)
-		if (word(a + 4) != to) {
+		if (const u32 to = fighter && (both || !player2s(a)) ? COPY : TABLE; word(a + 4) != to) {
 			memcpy(&rom[a + 4], &to, 4);
 			lo = std::min(lo, a); hi = std::max(hi, a + 8);
 		}
 	if (m_rec && hi) m_rec->code_changed(lo, hi - lo);
 	m_secret = fighter;
+	m_secret_both = both;
 	return true;
 }
 
@@ -2676,7 +2679,7 @@ void model2a::draw_2d(bool polygons, bool parts)
 	// and KOJAC's the game's own for them: Lion's head, small). Its own name there instead, in the picture only)
 	uint8_t secret_named = 0;
 	if (const int sc = m_secret.load(std::memory_order_relaxed); (sc == 9 || sc == 11 || sc == 12) && game_mode() == 7)
-		for (int p = 0; p < 2; p++) if (m2hud::select_name_is_akira(m_tiles, p)) secret_named |= uint8_t(1 << p);
+		for (int p = 0; p < (m_secret_both.load(std::memory_order_relaxed) ? 2 : 1); p++) if (m2hud::select_name_is_akira(m_tiles, p)) secret_named |= uint8_t(1 << p);
 	m_tiles.hide_select_names(secret_named);
 	const char *const secret_name = m_secret.load(std::memory_order_relaxed) == 9 ? "DURAL" : m_secret.load(std::memory_order_relaxed) == 11 ? "MUE" : "KOJAC";
 	m_tiles.update(m_pens.data());
