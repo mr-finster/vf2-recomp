@@ -412,6 +412,18 @@ bool model2a::fighter_energy(int p, int &energy, int &full) const
 	return true;
 }
 
+bool model2a::clear_ghost_hit(int p, u32 &word, int &act, int &move)
+{
+	u32 rec; memcpy(&rec, &m_workram[p ? 0x808 : 0x804], 4);
+	if (rec < 0x500000 || rec - 0x500000 + 0x824 > m_workram.size()) return false;
+	u8 *r = &m_workram[rec - 0x500000];
+	memcpy(&word, r + 0x1a4, 4);
+	if ((word & 0x2100) != 0x2100) return false;
+	act = r[0x1a8] | r[0x1a9] << 8; move = r[0x820];
+	r[0x1a5] &= u8(~1);
+	return true;
+}
+
 bool model2a::fighter_drinks(int p, int &drinks) const
 {
 	if (game_mode() != 9 || m_workram.size() < 0x900 || m_workram[0x30] != 9) return false;

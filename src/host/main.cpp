@@ -6064,13 +6064,30 @@ int main(int argc, char **argv)
 						u32 rec = 0; memcpy(&rec, &ram[0x808], 4);   // (the dummy's record: its stun at +0x1a4)
 						if (rec >= 0x500000 && rec - 0x500000 + 0x228 <= ram.size())
 							stun = ram[rec - 0x500000 + 0x1a4];   // (its guard stuns are 3, 1, 5, 4, 2)
+						int16_t left = 0;   // (and the stun's own countdown, +0x5de)
+						if (rec >= 0x500000 && rec - 0x500000 + 0x5e0 <= ram.size()) memcpy(&left, &ram[rec - 0x500000 + 0x5de], 2);
 						if (m.fighter_energy(1, e, full)) hurt = prac.dmg[1].last >= 0 && e < prac.dmg[1].last;
+						bool attacked = false;   // (player 1's own attack starting or out, not its recovery: 0x23, 0x21; 0x25, 0x24)
+						if (u32 r1 = 0; memcpy(&r1, &ram[0x804], 4), r1 >= 0x500000 && r1 - 0x500000 + 0x228 <= ram.size()) attacked = (ram[r1 - 0x500000 + 0x1a4] & 0x25) == 0x21;
 						prac.dummy.counter = cfg.practice_counter;
-						live[2] = prac.dummy.next(stun, hurt, right);
+						live[2] = prac.dummy.next(stun, hurt, right, attacked, left);
 						if (static const bool pl = getenv("VF2_TEST_PRACTICE_LOG") != nullptr; pl && prac.dummy.kind == practice::PLAYBACK && prac.dummy.playing >= 0 && prac.dummy.at == 1)
 							fprintf(stderr, "practice: frame %llu playing recording %d (%zu frames)\n", (unsigned long long)prac.frame, prac.dummy.playing + 1, prac.dummy.recs[prac.dummy.playing].size());
 						if (prac.dummy.kind == practice::COUNTER && prac.dummy.fire == 3) fprintf(stderr, "practice: the dummy guarded, counters with %s\n", practice::COUNTERS[prac.dummy.counter].name);
 						m.m_in2 = ports[input_script::IN2] & ~live[2];
+						// (a guarding dummy's hit live: a "ghost punch", player 1 hit by a move it isn't doing (Gazuaaa's report).
+						// Off before it lands, and what led to it in the log)
+						static std::string led[90]; static unsigned at = 0;
+						auto of = [&](int p) { u32 r = 0; memcpy(&r, &ram[p ? 0x808 : 0x804], 4); u32 w = 0; int a = 0, n = 0; if (r >= 0x500000 && r - 0x500000 + 0x228 <= ram.size()) { const u8 *q = &ram[r - 0x500000]; memcpy(&w, q + 0x1a4, 4); a = q[0x1a8] | q[0x1a9] << 8; n = q[0x1aa] | q[0x1ab] << 8; } char b[40]; snprintf(b, sizeof b, "%x/%x@%d", w, a, n); return std::string(b); };
+						char now[100]; snprintf(now, sizeof now, "%s:%02x %s:%02x", of(0).c_str(), live[1] | uint8_t(~ports[input_script::IN1]), of(1).c_str(), live[2]);
+						led[at++ % 90] = now;
+						u32 word; int act, move;
+						static uint64_t said = 0; static int told = 0;
+						if (m.clear_ghost_hit(1, word, act, move) && (told == 0 || prac.frame > said + 300) && told < 5) {
+							told++; said = prac.frame;
+							fprintf(stderr, "practice: a guarding dummy's hit was live, switched off (frame %llu, state %08x, action %x, move %d; counter hit %d, version %s). The 90 frames before, player 1 and the dummy (state/action@frame:input):\n", (unsigned long long)prac.frame, word, act, move, int(cfg.practice_counter_hit), (ram[0x99000 + 0x3351] & 0x40) ? "2.1" : "the first");
+							for (unsigned k = 0; k < 90; k++) fprintf(stderr, "%s%s", led[(at + k) % 90].c_str(), k % 6 == 5 ? "\n" : "  ");
+						}
 					}
 					prac.log[0].frame(uint8_t(~m.m_in1));   // (what the game reads: the pad's, a script's, the dummy's)
 					prac.log[1].frame(cpu ? 0 : uint8_t(~m.m_in2));
@@ -6090,7 +6107,9 @@ int main(int argc, char **argv)
 						if (static const bool chl = getenv("VF2_TEST_CH_LOG") != nullptr; chl && r >= 0x500000 && r - 0x500000 + 0x1a8 <= ram.size()) {   // (tests: each fighter's +0x1a4 word, energy, height a frame)
 							u32 w = 0; memcpy(&w, &ram[r - 0x500000 + 0x1a4], 4);
 							float y = 0, vy = 0; memcpy(&y, &ram[r - 0x500000 + 0x1c], 4); memcpy(&vy, &ram[r - 0x500000 + 0x30], 4);   // (its height, its rise a frame)
-							fprintf(stderr, "chlog %llu g%llu p%d w=%08x e=%d y=%.3f vy=%.3f\n", (unsigned long long)(prac.frame - prac.phase_at), (unsigned long long)game_frame, p + 1, w, e, y, vy);
+							const u32 o = r - 0x500000;
+							u16 at_ = 0, from_ = 0; if (o + 0x822 <= ram.size()) { memcpy(&at_, &ram[o + 0x1aa], 2); memcpy(&from_, &ram[o + 0x808], 2); }   // (its move's frame, the first it can hit, and the move)
+							fprintf(stderr, "chlog %llu g%llu p%d w=%08x e=%d y=%.3f vy=%.3f at=%d from=%d move=%d in=%02x\n", (unsigned long long)(prac.frame - prac.phase_at), (unsigned long long)game_frame, p + 1, w, e, y, vy, at_, from_, o + 0x822 <= ram.size() ? ram[o + 0x820] : -1, uint8_t(~(p ? m.m_in2 : m.m_in1)));
 						}
 						prac.dmg[p].frame(e, prac.frame, st);
 						if (prac.dmg[p].at != at || prac.dmg[p].hits != was)
@@ -6124,7 +6143,7 @@ int main(int argc, char **argv)
 						m.play_music(prac.music);   // (the stage's music again: the ring out's tune ended on a note held)
 						prac.out_at = 0;
 						for (auto &d : prac.dmg) d.reset();
-						prac.dummy.stunned = prac.dummy.guarded = prac.dummy.hit = false; prac.dummy.fire = prac.dummy.rest = 0;
+						prac.dummy.guarded = prac.dummy.hit = false; prac.dummy.fire = prac.dummy.rest = 0;
 						prac.dummy.restart();   // (Playback from a recording's top again)
 						prac.recording = false;   // (a recording stops there: played back from here)
 						prac.dummy_left = false;   // (the fight's start: the dummy on the right)
