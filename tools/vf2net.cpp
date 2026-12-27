@@ -131,6 +131,17 @@ bool tail_bytes(const std::vector<uint8_t> &x, uint32_t &first, uint32_t &n, std
 
 } // namespace
 
+// GAME ASSIGNMENT's CRC in a backup RAM changed by hand
+static void sign_again(std::vector<uint8_t> &b)
+{
+	uint16_t crc = 0;
+	for (size_t i = 0x3340; i < 0x335d; i++) {
+		crc ^= uint16_t(b[i] << 8);
+		for (int k = 0; k < 8; k++) crc = (crc & 0x8000) ? uint16_t((crc << 1) ^ 0x1021) : uint16_t(crc << 1);
+	}
+	b[0x3302] = uint8_t(crc), b[0x3303] = uint8_t(crc >> 8);
+}
+
 int main(int argc, char **argv)
 {
 	std::string rom, script_path;
@@ -142,6 +153,7 @@ int main(int argc, char **argv)
 	int watchers = 0;
 	long watch_late = 1500;
 	double watch_ms = 60;
+	int host_level = 0;  // --host-colours N: the host's test mode colours, their level (0x40 the factory's), set before the match (tests: neither side plays it)
 	int vs_rounds = 0;   // --vs-rounds N: the host's Rounds to win (vs player), set before the match (tests: the guest plays it)
 	const char *hashes_path = nullptr, *blob_out = nullptr, *blob_in = nullptr, *snap_out = nullptr, *replay_dir = nullptr;
 	bool watch_snap = false;
@@ -164,6 +176,7 @@ int main(int argc, char **argv)
 		else if (a == "--delay" && i + 1 < argc) delay = atoi(argv[++i]);
 		else if (a == "--stage" && i + 1 < argc) stage = atoi(argv[++i]);
 		else if (a == "--vs-rounds" && i + 1 < argc) vs_rounds = atoi(argv[++i]);
+		else if (a == "--host-colours" && i + 1 < argc) host_level = int(strtol(argv[++i], nullptr, 0));
 		else if (a == "--hashes" && i + 1 < argc) hashes_path = argv[++i];
 		else if (a == "--blob-out" && i + 1 < argc) blob_out = argv[++i];
 		else if (a == "--mix") mix = true;
@@ -304,6 +317,12 @@ int main(int argc, char **argv)
 		if (!A.adapter->begin(vf2net::start_blob(*A.m))) { fprintf(stderr, "vf2net: the host's board didn't start\n"); return 1; }   // (its first boot writes its settings)
 		A.m->set_assignment(model2a::game_assignment::match_vs, vs_rounds);
 		printf("the host's Rounds to win (vs player): %d\n", A.m->assignment(model2a::game_assignment::match_vs));
+	}
+	if (host_level) {   // (as the test mode's colour page leaves them: the level of each colour)
+		if (!A.adapter->begin(vf2net::start_blob(*A.m))) { fprintf(stderr, "vf2net: the host's board didn't start\n"); return 1; }
+		for (int k = 0; k < 3; k++) A.m->backup_ram()[0x3356 + k] = uint8_t(host_level);
+		sign_again(A.m->backup_ram());
+		printf("the host's colour level: %02x\n", A.m->backup_ram()[0x3356]);
 	}
 	// (each player's fighter as the handshake has it: the host's in its blob and its hello, the guest's in its hello)
 	auto extra = [&](const std::string &v) {
@@ -487,6 +506,11 @@ int main(int argc, char **argv)
 		if (!connected && sa.state() == vfnet::Session::State::running && sb.state() == vfnet::Session::State::running) {
 			connected = true;
 			printf("connected (both boots run) after %.1f s\n", std::chrono::duration<double>(Clock::now() - t0).count());
+			if (host_level) {
+				const auto &ba = A.m->backup_ram(), &bb = B.m->backup_ram();
+				printf("the match's colour levels: the host's board %02x %02x, the guest's %02x %02x\n", ba[0x3356], ba[0x3359], bb[0x3356], bb[0x3359]);
+				if (ba[0x3356] != 0x40 || bb[0x3356] != 0x40) { printf("FAILED: the host's test mode colours reached the match\n"); return 1; }
+			}
 			if (vs_rounds) printf("the guest's board plays Rounds to win (vs player): %d\n", B.m->assignment(model2a::game_assignment::match_vs));
 		}
 		if (t >= next_a) {

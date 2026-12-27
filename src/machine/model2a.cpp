@@ -347,6 +347,16 @@ bool model2a::set_vs_rounds_in(std::vector<u8> &backup, int rounds)
 	return true;
 }
 
+bool model2a::set_factory_colours_in(std::vector<u8> &backup)
+{
+	constexpr u32 AT = SETTINGS + 0x56;
+	constexpr u8 FACTORY[7] = { 0x40, 0x40, 0x40, 0x25, 0x25, 0x25, 0x1f };   // (as the game's first boot writes them)
+	if (backup.size() < ASSIGN_END || !assignments_valid(backup) || !memcmp(&backup[AT], FACTORY, sizeof FACTORY)) return false;
+	memcpy(&backup[AT], FACTORY, sizeof FACTORY);
+	assignments_sign(backup);
+	return true;
+}
+
 bool model2a::set_assignment(game_assignment a, int v)
 {
 	const int now = assignment(a);

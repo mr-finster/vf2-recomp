@@ -105,6 +105,9 @@ std::vector<uint8_t> start_blob(const model2a &b, int secret)
 	// (tests: VF2_TEST_VS_ROUNDS=n, shorter matches for a run with many of them; the host's, which both play)
 	static const int test_rounds = getenv("VF2_TEST_VS_ROUNDS") ? std::clamp(atoi(getenv("VF2_TEST_VS_ROUNDS")), 1, 5) : 0;
 	model2a::set_vs_rounds_in(backup, test_rounds ? test_rounds : ONLINE_VS_ROUNDS);
+	// (and the test mode's colours at the factory's: a host who'd set theirs brighter there washed out the guest's picture too,
+	// vf2-recomp#53. Display's brightness and gamma are each player's own)
+	model2a::set_factory_colours_in(backup);
 	out.insert(out.end(), backup.begin(), backup.end());
 	const uint8_t *e = reinterpret_cast<const uint8_t *>(b.eeprom_cells());
 	out.insert(out.end(), e, e + 64 * 2);

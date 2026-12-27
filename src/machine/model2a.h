@@ -316,6 +316,10 @@ public:
 	// untouched: an online match's start blob (every match first to 3, whatever the host plays offline). False when
 	// the copy has no settings yet or already has it.
 	static bool set_vs_rounds_in(std::vector<u8> &backup, int rounds);
+	// The test mode's colour page (0x3356-0x335c: a level and a contrast each for red, green and blue, and one for all) at the
+	// factory's in a copy of the backup RAM, its CRC with it: the game makes every colour through them, so in an online
+	// match's start blob the host's monitor set-up was the guest's picture too (vf2-recomp#53). False when they already are.
+	static bool set_factory_colours_in(std::vector<u8> &backup);
 	// The ring's width (1300-1600) whatever the difficulty, or 0 for the arcade's (by difficulty:
 	// 1600 on EASY down to 1300 on HARDEST, the test mode's STAGE WIDTH). Written into the
 	// settings (the game takes it from there as it starts); false when there are none yet.
